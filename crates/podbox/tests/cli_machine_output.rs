@@ -102,6 +102,22 @@ fn status_json_has_base_image() {
     assert!(v["base_image"].is_string(), "base_image missing: {v}");
 }
 
+/// `installed` answers the documented Quadlet question for every runtime
+/// state, not merely for `unbuilt` containers.
+#[test]
+fn status_json_installed_reflects_quadlet_files() {
+    let sb = Sandbox::new(&["alpha"]);
+    let out = sb
+        .cmd()
+        .args(["-C", "alpha", "status", "--output", "json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+    assert_eq!(v["installed"], false, "{v}");
+}
+
 /// Contract P3: `info --output json` reports versions and capabilities,
 /// needing no config and no container.
 #[test]

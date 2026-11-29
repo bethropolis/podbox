@@ -25,22 +25,52 @@ pub(crate) fn application_container_path(name: &str) -> PathBuf {
     quadlet_dir().join(name).join(format!("{name}.container"))
 }
 
-/// True if a `.container` Quadlet exists in either flat or application layout.
-pub fn is_installed(name: &str) -> bool {
-    container_unit_path(name).is_some()
+/// Explicit installation state for a container's Quadlet artifacts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallState {
+    Absent,
+    /// A container unit exists, but required companion units are missing.
+    Partial,
+    Flat,
+    Application,
+    /// Both flat and application container units exist.
+    Conflicted,
 }
 
-/// Path to the installed `.container` unit, if any (flat preferred, then app dir).
-pub(crate) fn container_unit_path(name: &str) -> Option<PathBuf> {
-    let flat = flat_container_path(name);
-    if flat.exists() {
-        return Some(flat);
+impl InstallState {
+    fn from_presence(flat: bool, application: bool, companions_complete: bool) -> Self {
+        match (flat, application) {
+            (true, true) => Self::Conflicted,
+            (true, false) if companions_complete => Self::Flat,
+            (false, true) if companions_complete => Self::Application,
+            (true, false) | (false, true) => Self::Partial,
+            (false, false) => Self::Absent,
+        }
     }
-    let app = application_container_path(name);
-    if app.exists() {
-        return Some(app);
+
+    /// Whether any container unit is present, including a partial install.
+    pub fn is_present(self) -> bool {
+        !matches!(self, Self::Absent)
     }
-    None
+}
+
+/// Classify the installed Quadlet layout and companion-unit completeness.
+pub fn install_state(name: &str) -> InstallState {
+    let flat = flat_container_path(name).exists();
+    let application = application_container_path(name).exists();
+    let sdir = systemd_user_dir();
+    let companions_complete = [format!("{name}.socket"), format!("{name}-host.service")]
+        .iter()
+        .all(|file| sdir.join(file).is_file())
+        && sdir
+            .join(format!("{name}.service.d/99-podbox-clean-stop.conf"))
+            .is_file();
+    InstallState::from_presence(flat, application, companions_complete)
+}
+
+/// True if a `.container` Quadlet exists in either flat or application layout.
+pub fn is_installed(name: &str) -> bool {
+    install_state(name).is_present()
 }
 
 /// Names of installed `.container` units under the Quadlet dir (flat + one app level).
@@ -82,4 +112,33 @@ pub(crate) fn systemd_user_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| config::expand_tilde("~/.config"))
         .join("systemd/user")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_layout_and_companion_completeness() {
+        assert_eq!(
+            InstallState::from_presence(false, false, false),
+            InstallState::Absent
+        );
+        assert_eq!(
+            InstallState::from_presence(true, false, false),
+            InstallState::Partial
+        );
+        assert_eq!(
+            InstallState::from_presence(true, false, true),
+            InstallState::Flat
+        );
+        assert_eq!(
+            InstallState::from_presence(false, true, true),
+            InstallState::Application
+        );
+        assert_eq!(
+            InstallState::from_presence(true, true, true),
+            InstallState::Conflicted
+        );
+    }
 }

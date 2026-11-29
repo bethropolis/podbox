@@ -10,7 +10,7 @@ use crate::xdg::ResolvedXdgDirs;
 
 use super::paths::{quadlet_dir, systemd_user_dir};
 use super::preflight::preflight_check;
-use super::transaction::{restore_prior_units, snapshot_prior_units};
+use super::transaction::InstallTransaction;
 use super::units::{
     finalize_units, podman_quadlet_install_application, podman_quadlet_install_files,
     remove_application_dir, remove_flat_units,
@@ -157,7 +157,7 @@ pub fn install_with_ctx(
     // steps below delete the old layout first (flat units on the Podman 6
     // path), so without a snapshot a failed install leaves a half-written
     // state behind with no way back.
-    let prior = snapshot_prior_units(name, &qdir, &sdir);
+    let mut transaction = InstallTransaction::snapshot(name, &qdir, &sdir)?;
 
     let install_result = (|| -> Result<()> {
         if ver.at_least(6, 0) {
@@ -197,7 +197,7 @@ pub fn install_with_ctx(
     if let Err(e) = install_result {
         // Roll back to the snapshotted units so the box keeps whatever
         // worked before instead of a half-installed layout.
-        let unrestored = restore_prior_units(&prior);
+        let unrestored = transaction.rollback();
         let _ = systemd::daemon_reload();
         if unrestored == 0 {
             return Err(e.context("install failed; previous units were restored"));
@@ -206,6 +206,7 @@ pub fn install_with_ctx(
             "install failed; rollback was attempted but some previous units could not be restored",
         ));
     }
+    transaction.commit();
 
     // Auto-export runs at start time (see `ensure_exports`), not here:
     // app discovery execs into the container, which may not exist yet at

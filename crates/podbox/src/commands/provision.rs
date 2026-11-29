@@ -4,7 +4,7 @@ mod runner;
 mod state;
 mod status;
 
-pub use state::{ProvisionState, classify, plan};
+pub use state::{classify, plan};
 // Retain the original facade surface for command and doctor callers.
 #[allow(unused_imports)]
 pub use state::{provision_dir, step_hash};
@@ -12,13 +12,24 @@ pub use state::{provision_dir, step_hash};
 pub use status::StatusRow;
 pub use status::status;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use nix::fcntl::{Flock, FlockArg};
 use podbox::config::Config;
 use podbox::env::HostEnv;
 
 use runner::{execute, orphan_names, prune_orphans, run_step};
 
-/// `provision sync`: ensure running, then run pending/stale (or forced) steps.
+/// Serialize provisioning runs for one home. The kernel releases the lock on
+/// crash, so an interrupted `running` stamp is safe to retry on the next sync.
+fn runner_lock(config: &Config) -> Result<Flock<std::fs::File>> {
+    let dir = state::provision_dir(config);
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("failed to create provision dir '{}'", dir.display()))?;
+    let file = std::fs::File::create(dir.join(".runner.lock"))?;
+    Flock::lock(file, FlockArg::LockExclusive).map_err(|(_, e)| e.into())
+}
+
+/// `provision sync`: ensure running, then run incomplete (or forced) steps.
 pub fn sync(
     config: &Config,
     env: &HostEnv,
@@ -61,6 +72,7 @@ pub fn sync(
         false,
         crate::commands::DEFAULT_START_TIMEOUT_SECS,
     )?;
+    let _runner_lock = runner_lock(config)?;
     let states = classify(config);
     let pruned = prune_orphans(config, &states);
     if pruned > 0 {
@@ -82,15 +94,18 @@ pub fn run_for_create(config: &Config, env: &HostEnv, dry_run: bool) -> Result<(
     if config.provision.is_empty() {
         return Ok(());
     }
-    let states = classify(config);
-    let steps = plan(config, &states, &[], false)?;
-    if steps.is_empty() {
-        return Ok(());
-    }
     if dry_run {
+        let states = classify(config);
+        let steps = plan(config, &states, &[], false)?;
         for step in &steps {
             run_step(config, env, step, true)?;
         }
+        return Ok(());
+    }
+    let _runner_lock = runner_lock(config)?;
+    let states = classify(config);
+    let steps = plan(config, &states, &[], false)?;
+    if steps.is_empty() {
         return Ok(());
     }
     execute(config, env, &steps, false, false)

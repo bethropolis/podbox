@@ -15,11 +15,26 @@ use super::fix::{confirm_fix, rewrite_memory_raw};
 pub(crate) fn check_quadlet(config: &Config) -> Vec<Check> {
     let mut out = Vec::new();
     if config.lifecycle.quadlet {
-        if podbox::quadlet_install::is_installed(&config.container.name) {
-            out.push(Check::new("Quadlet files", "pass", "installed"));
-        } else {
-            out.push(Check::new("Quadlet files", "warn", "not found"));
-        }
+        let state = podbox::quadlet_install::install_state(&config.container.name);
+        let label = format!("{state:?}").to_ascii_lowercase();
+        let check = match state {
+            podbox::quadlet_install::InstallState::Flat
+            | podbox::quadlet_install::InstallState::Application => Check::new(
+                "Quadlet files",
+                "pass",
+                format!("installed ({label} layout)"),
+            ),
+            podbox::quadlet_install::InstallState::Absent => {
+                Check::new("Quadlet files", "warn", "not found")
+            }
+            podbox::quadlet_install::InstallState::Partial
+            | podbox::quadlet_install::InstallState::Conflicted => Check::new(
+                "Quadlet files",
+                "warn",
+                format!("{label} install; run `podbox enable` to repair"),
+            ),
+        };
+        out.push(check);
     }
     out
 }

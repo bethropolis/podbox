@@ -126,26 +126,29 @@ stale. Tweak `timeout` and nothing happens.
 
 | Command | What it does |
 |---------|--------------|
-| `podbox create <name>` | Runs dotfiles, then every pending/stale step |
-| `podbox provision sync [name]` | Runs pending + stale steps. Exits 1 if any step failed |
+| `podbox create <name>` | Runs dotfiles, then every incomplete step |
+| `podbox provision sync [name]` | Runs incomplete steps. Exits 1 if any step failed |
 | `podbox provision sync --force` | Re-runs everything, including applied steps |
 | `podbox provision sync --step toolchain --step git-defaults` | Runs only the named steps |
 | `podbox provision sync --dry-run` | Prints the plan, runs nothing |
 | `podbox provision status [name]` | State of every step, plus orphaned stamps |
-| `podbox provision status --check` | Exits 1 when anything is pending or stale — good for scripts |
-| `podbox provision status --output json` | `{"steps": [{"name": ..., "state": ..., "applied_at": ...}]}` |
+| `podbox provision status --check` | Exits 1 unless every declared step is applied — good for scripts |
+| `podbox provision status --output json` | `{"steps": [{"name": ..., "state": ..., "applied_at": ..., "updated_at": ...}]}` |
 
 ### Step states
 
 | State | Meaning |
 |-------|---------|
 | `pending` | Declared in config, no stamp yet |
-| `applied` | Stamp hash matches the current step |
+| `running` | A run started but has not recorded success or failure; the next sync retries it |
+| `applied` | Stamp hash matches the current step and the step succeeded |
+| `failed` | The last run failed; the failure is visible without consulting the history log |
 | `stale` | Stamp exists but the hash differs — run `provision sync` |
 | `orphaned` | Stamp on disk, no step with that name in config. `provision status` reports it; `provision sync` prunes it (nothing can reference it, and re-adding the step makes it pending again) |
 | `unknown` | Stamps couldn't be read |
 
-Stamps live in `~/.local/state/podbox/provision/<name>.stamp` **inside the
+Stamps live in
+`<container.home>/.local/state/podbox/provision/<name>.stamp` **inside the
 container home**, so their lifetime matches the home's: `podbox remove` keeps
 them (a recreate won't re-run), `podbox remove --home` deletes them (a recreate
 re-runs everything). `podbox clone` starts from a new home, so every step is

@@ -3,7 +3,7 @@
 //! Extracted from `runtime.rs` with the rest of the status surface.
 
 use podbox::config::Config;
-use podbox::podman::{ContainerState, query_state};
+use podbox::podman::query_state;
 
 /// Quadlet installed for `name`? Used to explain an `unbuilt` container.
 fn quadlet_installed(name: &str) -> bool {
@@ -23,14 +23,10 @@ pub fn run_status(
     if matches!(output, podbox::cli::OutputFormat::Json) {
         let state = query_state(name)?;
         // Canonical vocabulary shared with `podbox list --output json`:
-        // running | stopped | failed | unbuilt. The Quadlet distinction is
-        // preserved as a separate boolean rather than a second status word.
-        let (status, installed) = match state {
-            ContainerState::Running => ("running", true),
-            ContainerState::Stopped if podbox::systemd::is_unit_failed(name) => ("failed", true),
-            ContainerState::Stopped => ("stopped", true),
-            ContainerState::Missing => ("unbuilt", quadlet_installed(name)),
-        };
+        // running | stopped | failed | unbuilt. `installed` always answers
+        // the documented question: do Quadlet files exist for this box?
+        let status = state.label();
+        let installed = quadlet_installed(name);
         let mut obj = serde_json::Map::new();
         obj.insert("name".into(), serde_json::json!(name));
         obj.insert("status".into(), serde_json::json!(status));
@@ -65,13 +61,6 @@ pub fn run_status(
         return Ok(());
     }
     let state = query_state(name)?;
-    match state {
-        ContainerState::Running => println!("{name} [running]"),
-        ContainerState::Stopped if podbox::systemd::is_unit_failed(name) => {
-            println!("{name} [failed]");
-        }
-        ContainerState::Stopped => println!("{name} [stopped]"),
-        ContainerState::Missing => println!("{name} [unbuilt]"),
-    }
+    println!("{name} [{}]", state.label());
     Ok(())
 }

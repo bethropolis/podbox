@@ -4,7 +4,10 @@ use anyhow::{Context, Result};
 use podbox::config::{Config, ProvisionStep};
 use podbox::env::HostEnv;
 
-use super::state::{ProvisionState, STAMP_VERSION, now_secs, provision_dir, stamp_path, step_hash};
+use super::state::{
+    ProvisionClassification, ProvisionEvent, ProvisionState, STAMP_VERSION, now_secs,
+    provision_dir, stamp_path, step_hash,
+};
 
 pub(super) fn distro(config: &Config) -> String {
     let image = config
@@ -161,15 +164,30 @@ pub(super) fn print_exec_line(args: &[std::ffi::OsString]) {
     );
 }
 
-pub(super) fn write_stamp(config: &Config, step: &ProvisionStep, dry_run: bool) -> Result<()> {
+pub(super) fn write_stamp(
+    config: &Config,
+    step: &ProvisionStep,
+    event: ProvisionEvent,
+    dry_run: bool,
+) -> Result<()> {
+    let state = ProvisionState::Pending.transition(event);
     if dry_run {
-        println!("touch provision stamp for '{}'", step.name);
+        println!(
+            "write {} provision stamp for '{}'",
+            state.as_str(),
+            step.name
+        );
         return Ok(());
     }
+    let state = state.as_str();
     let dir = provision_dir(config);
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("failed to create provision dir '{}'", dir.display()))?;
-    let content = format!("{STAMP_VERSION} {} {}\n", step_hash(step), now_secs());
+    let content = format!(
+        "{STAMP_VERSION} {} {} {state}\n",
+        step_hash(step),
+        now_secs()
+    );
     podbox::fsutil::write_atomic(&stamp_path(config, &step.name), content.as_bytes())
         .with_context(|| format!("failed to write stamp for step '{}'", step.name))?;
     Ok(())
@@ -189,9 +207,10 @@ pub(super) fn execute(
 ) -> Result<()> {
     let mut failed: Vec<String> = Vec::new();
     for step in steps {
+        write_stamp(config, step, ProvisionEvent::Start, dry_run)?;
         match run_step(config, env, step, dry_run) {
             Ok(()) => {
-                write_stamp(config, step, dry_run)?;
+                write_stamp(config, step, ProvisionEvent::Succeed, dry_run)?;
                 let _ = podbox::history::record(
                     &config.container.name,
                     "provision",
@@ -199,6 +218,12 @@ pub(super) fn execute(
                 );
             }
             Err(err) => {
+                if let Err(stamp_err) = write_stamp(config, step, ProvisionEvent::Fail, dry_run) {
+                    eprintln!(
+                        "Warning: could not persist failed state for provision step '{}': {stamp_err:#}",
+                        step.name
+                    );
+                }
                 let _ = podbox::history::record(
                     &config.container.name,
                     "provision",
@@ -231,11 +256,11 @@ pub(super) fn execute(
 }
 
 /// Names of stamps whose step no longer exists in the config.
-pub(super) fn orphan_names(states: &[(String, ProvisionState, Option<u64>)]) -> Vec<String> {
+pub(super) fn orphan_names(states: &[ProvisionClassification]) -> Vec<String> {
     states
         .iter()
-        .filter(|(_, s, _)| *s == ProvisionState::Orphaned)
-        .map(|(n, _, _)| n.clone())
+        .filter(|row| row.state == ProvisionState::Orphaned)
+        .map(|row| row.name.clone())
         .collect()
 }
 
@@ -243,10 +268,7 @@ pub(super) fn orphan_names(states: &[(String, ProvisionState, Option<u64>)]) -> 
 /// exists because its step was renamed or deleted, so pruning it is lossless:
 /// re-adding the step makes it pending again and it simply runs. Returns the
 /// number of stamps removed.
-pub(super) fn prune_orphans(
-    config: &Config,
-    states: &[(String, ProvisionState, Option<u64>)],
-) -> usize {
+pub(super) fn prune_orphans(config: &Config, states: &[ProvisionClassification]) -> usize {
     let mut removed = 0usize;
     for name in orphan_names(states) {
         if std::fs::remove_file(stamp_path(config, &name)).is_ok() {
@@ -342,7 +364,7 @@ run = "echo a"
         std::fs::write(
             dir.join("gone.stamp"),
             format!(
-                "{STAMP_VERSION} {} 1\n",
+                "{STAMP_VERSION} {} 1 applied\n",
                 step_hash(&step("gone", "echo gone"))
             ),
         )
@@ -350,7 +372,10 @@ run = "echo a"
         // The live step's stamp must stay.
         std::fs::write(
             dir.join("a.stamp"),
-            format!("{STAMP_VERSION} {} 1\n", step_hash(&step("a", "echo a"))),
+            format!(
+                "{STAMP_VERSION} {} 1 applied\n",
+                step_hash(&step("a", "echo a"))
+            ),
         )
         .unwrap();
 

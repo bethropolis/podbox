@@ -5,29 +5,103 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use podbox::config::{Config, ProvisionStep};
 
-pub(super) const STAMP_VERSION: &str = "v1";
+pub(super) const STAMP_VERSION: &str = "v2";
 const HASH_DOMAIN: &str = "podbox-provision-v1";
 
 /// Provisioning state of a single step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProvisionState {
     Pending,
+    Running,
     Applied,
+    Failed,
     Stale,
     Orphaned,
     Unknown,
+}
+
+/// Events that move a provision step through its persisted lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProvisionEvent {
+    Start,
+    Succeed,
+    Fail,
 }
 
 impl ProvisionState {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Pending => "pending",
+            Self::Running => "running",
             Self::Applied => "applied",
+            Self::Failed => "failed",
             Self::Stale => "stale",
             Self::Orphaned => "orphaned",
             Self::Unknown => "unknown",
         }
     }
+
+    /// Apply the single transition table used by the runner and stamps.
+    pub(super) fn transition(self, event: ProvisionEvent) -> Self {
+        match (self, event) {
+            (_, ProvisionEvent::Start) => Self::Running,
+            (_, ProvisionEvent::Succeed) => Self::Applied,
+            (_, ProvisionEvent::Fail) => Self::Failed,
+        }
+    }
+
+    /// Whether this state needs another execution attempt.
+    pub fn needs_run(self) -> bool {
+        !matches!(self, Self::Applied)
+    }
+
+    /// Whether `provision status --check` can consider the step complete.
+    pub fn is_complete(self) -> bool {
+        matches!(self, Self::Applied | Self::Orphaned)
+    }
+}
+
+/// One classified step, with separate application and update timestamps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvisionClassification {
+    pub name: String,
+    pub state: ProvisionState,
+    /// When the current recipe last succeeded; absent for pending/running/failed.
+    pub applied_at: Option<u64>,
+    /// When the stamp was last written, regardless of outcome.
+    pub updated_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StampState {
+    Applied,
+    Running,
+    Failed,
+}
+
+impl StampState {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "applied" => Some(Self::Applied),
+            "running" => Some(Self::Running),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
+    fn runtime_state(self) -> ProvisionState {
+        match self {
+            Self::Applied => ProvisionState::Applied,
+            Self::Running => ProvisionState::Running,
+            Self::Failed => ProvisionState::Failed,
+        }
+    }
+}
+
+struct ProvisionStamp {
+    hash: String,
+    state: StampState,
+    updated_at: u64,
 }
 
 pub fn provision_dir(config: &Config) -> PathBuf {
@@ -65,16 +139,33 @@ pub fn step_hash(step: &ProvisionStep) -> String {
     podbox::build::checksum(&input)
 }
 
-pub(super) fn parse_stamp(content: &str) -> Option<(String, u64)> {
+fn parse_stamp(content: &str) -> Option<ProvisionStamp> {
     let mut parts = content.split_whitespace();
     let version = parts.next()?;
     let hash = parts.next()?;
-    let ts = parts.next()?;
-    if version != STAMP_VERSION || hash.is_empty() {
+    let updated_at = parts.next()?.parse::<u64>().ok()?;
+    if hash.is_empty() {
         return None;
     }
-    let applied_at = ts.parse::<u64>().ok()?;
-    Some((hash.to_string(), applied_at))
+    let state = match version {
+        // v1 stamps recorded only successful application.
+        "v1" => {
+            if parts.next().is_some() {
+                return None;
+            }
+            StampState::Applied
+        }
+        STAMP_VERSION => StampState::parse(parts.next()?)?,
+        _ => return None,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(ProvisionStamp {
+        hash: hash.to_string(),
+        state,
+        updated_at,
+    })
 }
 
 pub(super) fn now_secs() -> u64 {
@@ -89,9 +180,9 @@ pub(super) fn now_secs() -> u64 {
 /// Reads stamps read-only from the host so status works with the container
 /// stopped. The home directory is a host path, so no `podman exec` fallback
 /// is needed: a missing home simply means every step is pending.
-pub fn classify(config: &Config) -> Vec<(String, ProvisionState, Option<u64>)> {
+pub fn classify(config: &Config) -> Vec<ProvisionClassification> {
     let dir = provision_dir(config);
-    let mut rows: Vec<(String, ProvisionState, Option<u64>)> = Vec::new();
+    let mut rows: Vec<ProvisionClassification> = Vec::new();
 
     // If the home/provision dir is missing, everything is pending.
     let entries: Option<Vec<(String, String)>> = std::fs::read_dir(&dir).ok().map(|rd| {
@@ -109,10 +200,10 @@ pub fn classify(config: &Config) -> Vec<(String, ProvisionState, Option<u64>)> {
             .collect()
     });
     // IO error on an existing home (permissions, etc.) -> unknown.
-    let stamps: BTreeMap<String, (String, u64)> = match entries {
+    let stamps: BTreeMap<String, ProvisionStamp> = match entries {
         Some(list) => list
             .into_iter()
-            .filter_map(|(name, content)| parse_stamp(&content).map(|(h, t)| (name, (h, t))))
+            .filter_map(|(name, content)| parse_stamp(&content).map(|stamp| (name, stamp)))
             .collect(),
         None => {
             if dir.exists() {
@@ -120,7 +211,12 @@ pub fn classify(config: &Config) -> Vec<(String, ProvisionState, Option<u64>)> {
                 return config
                     .provision
                     .iter()
-                    .map(|s| (s.name.clone(), ProvisionState::Unknown, None))
+                    .map(|s| ProvisionClassification {
+                        name: s.name.clone(),
+                        state: ProvisionState::Unknown,
+                        applied_at: None,
+                        updated_at: None,
+                    })
                     .collect();
             }
             BTreeMap::new()
@@ -131,13 +227,29 @@ pub fn classify(config: &Config) -> Vec<(String, ProvisionState, Option<u64>)> {
 
     for step in &config.provision {
         let current = step_hash(step);
-        match stamps.get(&step.name) {
-            None => rows.push((step.name.clone(), ProvisionState::Pending, None)),
-            Some((hash, at)) if *hash == current => {
-                rows.push((step.name.clone(), ProvisionState::Applied, Some(*at)));
+        let row = match stamps.get(&step.name) {
+            None => ProvisionClassification {
+                name: step.name.clone(),
+                state: ProvisionState::Pending,
+                applied_at: None,
+                updated_at: None,
+            },
+            Some(stamp) => {
+                let state = if stamp.hash == current {
+                    stamp.state.runtime_state()
+                } else {
+                    ProvisionState::Stale
+                };
+                let applied_at = (stamp.state == StampState::Applied).then_some(stamp.updated_at);
+                ProvisionClassification {
+                    name: step.name.clone(),
+                    state,
+                    applied_at,
+                    updated_at: Some(stamp.updated_at),
+                }
             }
-            Some((_, at)) => rows.push((step.name.clone(), ProvisionState::Stale, Some(*at))),
-        }
+        };
+        rows.push(row);
     }
     // Orphaned stamps: on disk but no declared step.
     let declared: HashSet<&str> = config.provision.iter().map(|s| s.name.as_str()).collect();
@@ -147,8 +259,13 @@ pub fn classify(config: &Config) -> Vec<(String, ProvisionState, Option<u64>)> {
         .collect();
     orphans.sort();
     for name in orphans {
-        let at = stamps.get(name).map(|(_, t)| *t);
-        rows.push((name.clone(), ProvisionState::Orphaned, at));
+        let stamp = &stamps[name];
+        rows.push(ProvisionClassification {
+            name: name.clone(),
+            state: ProvisionState::Orphaned,
+            applied_at: (stamp.state == StampState::Applied).then_some(stamp.updated_at),
+            updated_at: Some(stamp.updated_at),
+        });
     }
     rows
 }
@@ -161,7 +278,7 @@ pub fn classify(config: &Config) -> Vec<(String, ProvisionState, Option<u64>)> {
 /// - Orphaned stamps never run.
 pub fn plan(
     config: &Config,
-    states: &[(String, ProvisionState, Option<u64>)],
+    states: &[ProvisionClassification],
     only: &[String],
     force: bool,
 ) -> Result<Vec<ProvisionStep>> {
@@ -180,15 +297,17 @@ pub fn plan(
             .cloned()
             .collect());
     }
-    let state_by_name: BTreeMap<&str, ProvisionState> =
-        states.iter().map(|(n, s, _)| (n.as_str(), *s)).collect();
+    let state_by_name: BTreeMap<&str, ProvisionState> = states
+        .iter()
+        .map(|row| (row.name.as_str(), row.state))
+        .collect();
     Ok(config
         .provision
         .iter()
         .filter(|s| match state_by_name.get(s.name.as_str()) {
-            Some(ProvisionState::Applied) => force,
-            // Pending, stale, unknown all need a run. Unknown means we
-            // couldn't read stamps, so attempt the run rather than skip.
+            Some(state) if !state.needs_run() => force,
+            // Pending, running, failed, stale, and unknown all need a run.
+            // Unknown means we couldn't read stamps, so attempt rather than skip.
             _ => true,
         })
         .cloned()
@@ -275,10 +394,125 @@ verify = "   "
     /// `podman exec -c` line, same user, workdir and environment.
     #[test]
     fn stamp_round_trips_and_rejects_bad() {
-        assert!(parse_stamp("v1 abc 123").is_some());
+        let v1 = parse_stamp("v1 abc 123").expect("v1 applied stamp");
+        assert_eq!(v1.state, StampState::Applied);
+        assert_eq!(v1.updated_at, 123);
+
+        let running = parse_stamp("v2 abc 123 running").expect("v2 running stamp");
+        assert_eq!(running.state, StampState::Running);
+        let failed = parse_stamp("v2 abc 123 failed").expect("v2 failed stamp");
+        assert_eq!(failed.state, StampState::Failed);
+
         assert!(parse_stamp("v2 abc 123").is_none());
+        assert!(parse_stamp("v2 abc 123 unknown").is_none());
+        assert!(parse_stamp("v2 abc 123 applied extra").is_none());
         assert!(parse_stamp("v1 123").is_none());
         assert!(parse_stamp("garbage").is_none());
+    }
+
+    #[test]
+    fn transition_table_records_each_outcome() {
+        assert_eq!(
+            ProvisionState::Pending.transition(ProvisionEvent::Start),
+            ProvisionState::Running
+        );
+        assert_eq!(
+            ProvisionState::Running.transition(ProvisionEvent::Succeed),
+            ProvisionState::Applied
+        );
+        assert_eq!(
+            ProvisionState::Running.transition(ProvisionEvent::Fail),
+            ProvisionState::Failed
+        );
+        assert!(ProvisionState::Failed.needs_run());
+        assert!(ProvisionState::Running.needs_run());
+        assert!(!ProvisionState::Applied.needs_run());
+        assert!(!ProvisionState::Failed.is_complete());
+        assert!(ProvisionState::Applied.is_complete());
+    }
+
+    #[test]
+    fn classify_distinguishes_running_failed_stale_and_legacy_applied() {
+        let home = tempfile::tempdir().expect("temp home");
+        let mut cfg = Config::parse(
+            r#"
+[image]
+base = "fedora:44"
+name = "x"
+[container]
+name = "x"
+home = "~/x"
+[[provision]]
+name = "running"
+run = "echo running"
+[[provision]]
+name = "failed"
+run = "echo failed"
+[[provision]]
+name = "stale"
+run = "echo stale"
+[[provision]]
+name = "legacy"
+run = "echo legacy"
+"#,
+        )
+        .unwrap();
+        cfg.container.home = home.path().to_path_buf();
+        let dir = provision_dir(&cfg);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("running.stamp"),
+            format!("v2 {} 10 running\n", step_hash(&cfg.provision[0])),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("failed.stamp"),
+            format!("v2 {} 20 failed\n", step_hash(&cfg.provision[1])),
+        )
+        .unwrap();
+        std::fs::write(dir.join("stale.stamp"), "v2 old-hash 30 applied\n").unwrap();
+        std::fs::write(
+            dir.join("legacy.stamp"),
+            format!("v1 {} 40\n", step_hash(&cfg.provision[3])),
+        )
+        .unwrap();
+
+        let rows = classify(&cfg);
+        let state = |name: &str| rows.iter().find(|row| row.name == name).unwrap().state;
+        assert_eq!(state("running"), ProvisionState::Running);
+        assert_eq!(state("failed"), ProvisionState::Failed);
+        assert_eq!(state("stale"), ProvisionState::Stale);
+        assert_eq!(state("legacy"), ProvisionState::Applied);
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.name == "running")
+                .unwrap()
+                .applied_at,
+            None
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.name == "failed")
+                .unwrap()
+                .applied_at,
+            None
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.name == "legacy")
+                .unwrap()
+                .applied_at,
+            Some(40)
+        );
+
+        let planned = plan(&cfg, &rows, &[], false).unwrap();
+        assert_eq!(
+            planned
+                .iter()
+                .map(|step| step.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["running", "failed", "stale"]
+        );
     }
 
     #[test]
@@ -299,8 +533,18 @@ run = "echo b"
 "#;
         let cfg = Config::parse(cfg_toml).unwrap();
         let states = vec![
-            ("a".to_string(), ProvisionState::Applied, Some(1)),
-            ("b".to_string(), ProvisionState::Pending, None),
+            ProvisionClassification {
+                name: "a".to_string(),
+                state: ProvisionState::Applied,
+                applied_at: Some(1),
+                updated_at: Some(1),
+            },
+            ProvisionClassification {
+                name: "b".to_string(),
+                state: ProvisionState::Pending,
+                applied_at: None,
+                updated_at: None,
+            },
         ];
         let p = plan(&cfg, &states, &[], false).unwrap();
         assert_eq!(p.len(), 1);

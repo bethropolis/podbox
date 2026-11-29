@@ -42,37 +42,6 @@ pub(crate) fn run_prebuilt(
         None
     };
 
-    // The image key covers the rendered overlay recipe (or the bare FROM
-    // ref), the guest binary and the podbox version — everything that ends
-    // up in the image. Quadlet-only toggles like `integration.audio` leave
-    // it alone; a podbox upgrade busts it.
-    let recipe = crate::codegen::containerfile::generate_prebuilt_overlay(
-        config,
-        &image_ref,
-        crate::guest::PODBOX_GUEST.is_some(),
-    )
-    .unwrap_or_else(|| format!("FROM {image_ref}\n"));
-    let image_key = super::image_cache_key(&recipe, crate::guest::PODBOX_GUEST, crate::VERSION);
-
-    if !rebuild {
-        let lock = crate::lock::read(&lock_path)?;
-        if super::cache_hit(
-            lock.as_ref(),
-            &image_key,
-            crate::podman::image_exists(&local_tag)?,
-        ) {
-            if events {
-                crate::contract::emit_event(serde_json::json!({
-                    "event": "done", "ok": true, "cached": true,
-                }));
-            } else {
-                println!("Prebuilt image already present as {local_tag}. Skipping pull.");
-                println!("Use --rebuild to re-pull.");
-            }
-            return Ok(());
-        }
-    }
-
     if dry_run {
         println!("Would pull: {image_ref}");
         if crate::codegen::containerfile::prebuilt_overlay_needed(config) {
@@ -95,6 +64,26 @@ pub(crate) fn run_prebuilt(
         println!("Would tag as: {local_tag}");
         println!("Would write lock file at: {}", lock_path.display());
         return Ok(());
+    }
+
+    let base_digest = super::base_image_digest(config);
+    let image_key = super::prebuilt_image_cache_key(config, base_digest.as_deref());
+    if !rebuild {
+        let lock = crate::lock::read(&lock_path)?;
+        let current_digest = crate::podman::image_digest(&local_tag).ok();
+        let cache =
+            super::classify_image_cache(lock.as_ref(), &image_key, current_digest.as_deref());
+        if cache.is_hit() {
+            if events {
+                crate::contract::emit_event(serde_json::json!({
+                    "event": "done", "ok": true, "cached": true,
+                }));
+            } else {
+                println!("Prebuilt image already present as {local_tag}. Skipping pull.");
+                println!("Use --rebuild to re-pull.");
+            }
+            return Ok(());
+        }
     }
 
     // Warn on version mismatch from labels (best-effort, image may not exist yet)
@@ -228,6 +217,8 @@ pub(crate) fn run_prebuilt(
         )
     })?;
     let digest = crate::podman::image_digest(&local_tag)?;
+    let base_digest = super::base_image_digest(config);
+    let image_key = super::prebuilt_image_cache_key(config, base_digest.as_deref());
     let lock = crate::lock::LockFile {
         config_checksum: image_key,
         image_digest: digest,

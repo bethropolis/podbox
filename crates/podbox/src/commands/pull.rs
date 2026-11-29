@@ -47,15 +47,27 @@ pub fn run_pull(config: &Config, image: &Option<String>, dry_run: bool) -> Resul
         }
         .into());
     }
-    let context_dir = podbox::env::build_context_dir(&config.image.name);
-    std::fs::create_dir_all(&context_dir)?;
-    let digest = podbox::podman::image_digest(&local_tag)?;
-    let lock = podbox::lock::LockFile {
-        config_checksum: podbox::build::checksum(&image_ref),
-        image_digest: digest,
-    };
-    let lock_path = context_dir.join(".podbox.lock");
-    podbox::lock::write(&lock_path, &lock)?;
-    println!("Lock file written to {}", lock_path.display());
+    // Only a plain prebuilt pull produces the same artifact as `build`.
+    // Custom builds and prebuilt overlays still need their package/guest
+    // layers, so they must not leave a lock that claims the work is done.
+    if image.is_none()
+        && config.image.source().is_prebuilt()
+        && !podbox::codegen::containerfile::prebuilt_overlay_needed(config)
+    {
+        let context_dir = podbox::env::build_context_dir(&config.container.name);
+        std::fs::create_dir_all(&context_dir)?;
+        let digest = podbox::podman::image_digest(&local_tag)?;
+        let base_digest = podbox::podman::image_digest(&image_ref).ok();
+        let lock = podbox::lock::LockFile {
+            config_checksum: podbox::build::prebuilt_image_cache_key(
+                config,
+                base_digest.as_deref(),
+            ),
+            image_digest: digest,
+        };
+        let lock_path = context_dir.join(".podbox.lock");
+        podbox::lock::write(&lock_path, &lock)?;
+        println!("Lock file written to {}", lock_path.display());
+    }
     Ok(())
 }

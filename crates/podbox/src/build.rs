@@ -16,8 +16,10 @@ use crate::error::PodboxError;
 use crate::ui;
 use crate::xdg::ResolvedXdgDirs;
 
+mod cache;
 mod prebuilt;
 
+pub(crate) use cache::classify_image_cache;
 pub(crate) use prebuilt::run_prebuilt;
 
 /// SHA-256 hex digest of a string, used for lock-file invalidation.
@@ -27,15 +29,22 @@ pub fn checksum(content: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Image cache key: `sha256(rendered recipe ‖ guest binary hash ‖ version)`.
+/// Image cache key: rendered recipe, guest binary, podbox version, and the
+/// resolved base-image digest.
 ///
-/// Everything that affects the image is in the rendered recipe (Containerfile
-/// or prebuilt overlay, which already folds in host shell/locale), so
-/// toggling a Quadlet-only setting like `integration.audio` leaves the key
-/// alone, while a podbox upgrade (new guest bytes or version) busts it.
-/// Pure and unit-tested; both build paths share it.
-pub(crate) fn image_cache_key(rendered: &str, guest: Option<&[u8]>, version: &str) -> String {
+/// The rendered recipe covers host shell/locale and all image-affecting
+/// config. The base digest is separate because `FROM fedora:44` can resolve
+/// to new bytes without the rendered text changing. `None` means the base
+/// was not available locally yet; the post-build lock is written with the
+/// resolved digest whenever possible.
+pub(crate) fn image_cache_key(
+    rendered: &str,
+    guest: Option<&[u8]>,
+    version: &str,
+    base_digest: Option<&str>,
+) -> String {
     let mut hasher = Sha256::new();
+    hasher.update(b"podbox-image-cache-v2\0");
     hasher.update(rendered.as_bytes());
     hasher.update([0]);
     match guest {
@@ -48,17 +57,46 @@ pub(crate) fn image_cache_key(rendered: &str, guest: Option<&[u8]>, version: &st
     }
     hasher.update([0]);
     hasher.update(version.as_bytes());
+    hasher.update([0]);
+    hasher.update(base_digest.unwrap_or("unresolved").as_bytes());
     hex::encode(hasher.finalize())
 }
 
-/// Skip a build only when the cached key matches *and* the image still
-/// exists. A user-run `podman rmi` must rebuild even with a matching key.
-pub(crate) fn cache_hit(
-    lock: Option<&crate::lock::LockFile>,
-    key: &str,
-    image_exists: bool,
-) -> bool {
-    lock.is_some_and(|l| l.config_checksum == key) && image_exists
+/// The local digest of the source image, when podman can resolve it.
+pub(crate) fn base_image_digest(config: &Config) -> Option<String> {
+    let image_ref = if config.image.source().is_prebuilt() {
+        config
+            .image
+            .image_ref
+            .as_deref()
+            .unwrap_or(&config.image.base)
+    } else {
+        &config.image.base
+    };
+    crate::podman::image_digest(image_ref)
+        .ok()
+        .filter(|digest| !digest.is_empty())
+}
+
+/// Cache key for the prebuilt pull/overlay path.
+pub fn prebuilt_image_cache_key(config: &Config, base_digest: Option<&str>) -> String {
+    let image_ref = config
+        .image
+        .image_ref
+        .as_deref()
+        .unwrap_or(&config.image.base);
+    let recipe = crate::codegen::containerfile::generate_prebuilt_overlay(
+        config,
+        image_ref,
+        crate::guest::PODBOX_GUEST.is_some(),
+    )
+    .unwrap_or_else(|| format!("FROM {image_ref}\n"));
+    image_cache_key(
+        &recipe,
+        crate::guest::PODBOX_GUEST,
+        crate::VERSION,
+        base_digest,
+    )
 }
 
 /// Full build log for a container: ~/.local/state/podbox/<name>/build.log
@@ -188,7 +226,6 @@ fn run_build(
     let guest_bin = crate::guest::PODBOX_GUEST.expect("custom build without embedded guest");
 
     let containerfile = containerfile::generate(config, "podbox-guest", env)?;
-    let image_key = image_cache_key(&containerfile, Some(guest_bin), crate::VERSION);
 
     if dry_run {
         println!("=== Build context: {} ===", context_dir.display());
@@ -205,13 +242,18 @@ fn run_build(
         return Ok(());
     }
 
+    let base_digest = base_image_digest(config);
+    let image_key = image_cache_key(
+        &containerfile,
+        Some(guest_bin),
+        crate::VERSION,
+        base_digest.as_deref(),
+    );
     if !rebuild {
         let lock = crate::lock::read(&lock_path)?;
-        if cache_hit(
-            lock.as_ref(),
-            &image_key,
-            crate::podman::image_exists(&config.local_image_tag())?,
-        ) {
+        let current_digest = crate::podman::image_digest(&config.local_image_tag()).ok();
+        let cache = classify_image_cache(lock.as_ref(), &image_key, current_digest.as_deref());
+        if cache.is_hit() {
             if events {
                 crate::contract::emit_event(serde_json::json!({
                     "event": "done", "ok": true, "cached": true,
@@ -236,7 +278,7 @@ fn run_build(
         })?;
         let _ = std::fs::set_permissions(&context_dir, std::fs::Permissions::from_mode(0o700));
 
-        std::fs::write(&containerfile_path, containerfile).with_context(|| {
+        std::fs::write(&containerfile_path, &containerfile).with_context(|| {
             format!(
                 "failed to write Containerfile to '{}'",
                 containerfile_path.display()
@@ -293,6 +335,13 @@ fn run_build(
             }));
         }
         let digest = crate::podman::image_digest(&tag)?;
+        let base_digest = base_image_digest(config);
+        let image_key = image_cache_key(
+            &containerfile,
+            Some(guest_bin),
+            crate::VERSION,
+            base_digest.as_deref(),
+        );
         let lock = crate::lock::LockFile {
             config_checksum: image_key,
             image_digest: digest,
@@ -328,11 +377,16 @@ mod tests {
     }
 
     /// Image key for a custom config: rendered Containerfile plus the
-    /// ambient guest binary and version.
+    /// ambient guest binary, version, and a stable test base digest.
     fn custom_key(config: &Config) -> String {
         let env = crate::env::HostEnv::mock_preview();
         let recipe = crate::codegen::containerfile::generate(config, "podbox-guest", &env).unwrap();
-        image_cache_key(&recipe, crate::guest::PODBOX_GUEST, crate::VERSION)
+        image_cache_key(
+            &recipe,
+            crate::guest::PODBOX_GUEST,
+            crate::VERSION,
+            Some("sha256:base"),
+        )
     }
 
     #[test]
@@ -418,26 +472,38 @@ home = "~/env"
         // So does a different guest binary or host version.
         let env = crate::env::HostEnv::mock_preview();
         let recipe = crate::codegen::containerfile::generate(&base, "podbox-guest", &env).unwrap();
-        let key = image_cache_key(&recipe, crate::guest::PODBOX_GUEST, crate::VERSION);
-        assert_ne!(
-            key,
-            image_cache_key(&recipe, Some(b"other-guest"), crate::VERSION)
+        let key = image_cache_key(
+            &recipe,
+            crate::guest::PODBOX_GUEST,
+            crate::VERSION,
+            Some("sha256:base"),
         );
         assert_ne!(
             key,
-            image_cache_key(&recipe, crate::guest::PODBOX_GUEST, "v9.9.9")
+            image_cache_key(
+                &recipe,
+                Some(b"other-guest"),
+                crate::VERSION,
+                Some("sha256:base")
+            )
         );
-    }
-
-    #[test]
-    fn missing_image_is_not_a_cache_hit() {
-        let lock = crate::lock::LockFile {
-            config_checksum: "abc123".into(),
-            image_digest: "sha256:deadbeef".into(),
-        };
-        assert!(cache_hit(Some(&lock), "abc123", true));
-        assert!(!cache_hit(Some(&lock), "abc123", false));
-        assert!(!cache_hit(Some(&lock), "other", true));
-        assert!(!cache_hit(None, "abc123", true));
+        assert_ne!(
+            key,
+            image_cache_key(
+                &recipe,
+                crate::guest::PODBOX_GUEST,
+                "v9.9.9",
+                Some("sha256:base")
+            )
+        );
+        assert_ne!(
+            key,
+            image_cache_key(
+                &recipe,
+                crate::guest::PODBOX_GUEST,
+                crate::VERSION,
+                Some("sha256:new-base")
+            )
+        );
     }
 }

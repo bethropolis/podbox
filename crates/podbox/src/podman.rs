@@ -202,6 +202,120 @@ mod tests {
     }
 
     #[test]
+    fn podman_states_preserve_transient_runtime_states() {
+        assert_eq!(
+            ContainerState::from_podman_status("created"),
+            ContainerState::Created
+        );
+        assert_eq!(
+            ContainerState::from_podman_status("running"),
+            ContainerState::Running
+        );
+        assert_eq!(
+            ContainerState::from_podman_status("paused"),
+            ContainerState::Paused
+        );
+        assert_eq!(
+            ContainerState::from_podman_status("restarting"),
+            ContainerState::Starting
+        );
+        assert_eq!(
+            ContainerState::from_podman_status("stopping"),
+            ContainerState::Stopping
+        );
+        assert_eq!(
+            ContainerState::from_podman_status("exited"),
+            ContainerState::Stopped
+        );
+        assert_eq!(
+            ContainerState::from_podman_status("removing"),
+            ContainerState::Removing
+        );
+        assert_eq!(
+            ContainerState::from_podman_status("dead"),
+            ContainerState::Dead
+        );
+        assert_eq!(
+            ContainerState::from_podman_status("new-state"),
+            ContainerState::Unknown
+        );
+    }
+
+    #[test]
+    fn systemd_states_preserve_transitions_and_failure() {
+        assert_eq!(
+            ContainerState::from_systemd_active("activating", true),
+            ContainerState::Starting
+        );
+        assert_eq!(
+            ContainerState::from_systemd_active("reloading", true),
+            ContainerState::Starting
+        );
+        assert_eq!(
+            ContainerState::from_systemd_active("deactivating", true),
+            ContainerState::Stopping
+        );
+        assert_eq!(
+            ContainerState::from_systemd_active("failed", true),
+            ContainerState::Failed
+        );
+        assert_eq!(
+            ContainerState::from_systemd_active("inactive", true),
+            ContainerState::Stopped
+        );
+        assert_eq!(
+            ContainerState::from_systemd_active("unknown", true),
+            ContainerState::Stopped
+        );
+        assert_eq!(
+            ContainerState::from_systemd_active("unknown", false),
+            ContainerState::Missing
+        );
+    }
+
+    #[test]
+    fn status_projection_keeps_the_documented_vocabulary() {
+        assert_eq!(ContainerState::Running.label(), "running");
+        assert_eq!(ContainerState::Failed.label(), "failed");
+        assert_eq!(ContainerState::Missing.label(), "unbuilt");
+        assert_eq!(ContainerState::Unknown.label(), "unknown");
+        for state in [
+            ContainerState::Created,
+            ContainerState::Starting,
+            ContainerState::Paused,
+            ContainerState::Stopping,
+            ContainerState::Stopped,
+            ContainerState::Removing,
+            ContainerState::Dead,
+        ] {
+            assert_eq!(state.label(), "stopped", "{state:?}");
+        }
+    }
+
+    #[test]
+    fn only_settled_startable_states_allow_start() {
+        for state in [
+            ContainerState::Missing,
+            ContainerState::Created,
+            ContainerState::Stopped,
+            ContainerState::Failed,
+        ] {
+            assert!(state.can_start(), "{state:?}");
+        }
+        for state in [
+            ContainerState::Starting,
+            ContainerState::Running,
+            ContainerState::Paused,
+            ContainerState::Stopping,
+            ContainerState::Removing,
+            ContainerState::Dead,
+            ContainerState::Unknown,
+        ] {
+            assert!(!state.can_start(), "{state:?}");
+        }
+    }
+
+    #[test]
     fn parse_size_bytes_handles_podman_units() {
         assert_eq!(super::parse_size_bytes("12B"), Some(12));
         assert_eq!(super::parse_size_bytes("1.5KiB"), Some(1536));
@@ -224,11 +338,93 @@ mod tests {
     }
 }
 
+/// Runtime state of a container across podman and systemd.
+///
+/// Podman reports transient states such as `paused`, `restarting`, and
+/// `removing`; collapsing them into [`Stopped`](Self::Stopped) made callers
+/// treat a live transition as a safe point to start or remove the box.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum ContainerState {
-    Running,
-    Stopped,
+    /// No podman container and no installed Quadlet unit.
     Missing,
+    /// The container exists but has never been started.
+    Created,
+    /// systemd is activating/reloading the unit, or podman is restarting.
+    Starting,
+    Running,
+    Paused,
+    /// systemd is deactivating the unit, or podman is stopping it.
+    Stopping,
+    /// The container exited normally or its unit is inactive.
+    Stopped,
+    /// The systemd unit is failed.
+    Failed,
+    Removing,
+    Dead,
+    /// podman returned a state this version does not recognize.
+    Unknown,
+}
+
+impl ContainerState {
+    /// Whether the container is currently running.
+    pub fn is_running(self) -> bool {
+        matches!(self, Self::Running)
+    }
+
+    /// Whether starting the container is a valid recovery action.
+    pub fn can_start(self) -> bool {
+        matches!(
+            self,
+            Self::Missing | Self::Created | Self::Stopped | Self::Failed
+        )
+    }
+
+    /// Project the detailed runtime state onto the stable CLI vocabulary.
+    ///
+    /// `docs/clients.md` promises only `running | stopped | failed | unbuilt`
+    /// (plus `unknown` when podman cannot be queried). Transient states are
+    /// therefore reported as `stopped` to clients while remaining distinct
+    /// internally for lifecycle decisions.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Failed => "failed",
+            Self::Missing => "unbuilt",
+            Self::Unknown => "unknown",
+            Self::Created
+            | Self::Starting
+            | Self::Paused
+            | Self::Stopping
+            | Self::Stopped
+            | Self::Removing
+            | Self::Dead => "stopped",
+        }
+    }
+
+    fn from_podman_status(status: &str) -> Self {
+        match status {
+            "configured" | "created" => Self::Created,
+            "running" => Self::Running,
+            "paused" => Self::Paused,
+            "restarting" => Self::Starting,
+            "stopping" => Self::Stopping,
+            "stopped" | "exited" => Self::Stopped,
+            "removing" => Self::Removing,
+            "dead" => Self::Dead,
+            _ => Self::Unknown,
+        }
+    }
+
+    fn from_systemd_active(state: &str, quadlet_installed: bool) -> Self {
+        match state {
+            "activating" | "reloading" => Self::Starting,
+            "deactivating" => Self::Stopping,
+            "failed" => Self::Failed,
+            "inactive" => Self::Stopped,
+            _ if quadlet_installed => Self::Stopped,
+            _ => Self::Missing,
+        }
+    }
 }
 
 /// Container ids seen by the most recent [`query_state`] call, keyed by name.
@@ -293,13 +489,7 @@ pub fn image_labels(tag: &str) -> anyhow::Result<std::collections::HashMap<Strin
 /// `running | stopped | failed | unbuilt`, with `unknown` when podman
 /// cannot be queried at all.
 pub fn state_label(name: &str) -> &'static str {
-    match query_state(name) {
-        Ok(ContainerState::Running) => "running",
-        Ok(ContainerState::Stopped) if crate::systemd::is_unit_failed(name) => "failed",
-        Ok(ContainerState::Stopped) => "stopped",
-        Ok(ContainerState::Missing) => "unbuilt",
-        Err(_) => "unknown",
-    }
+    query_state(name).map_or("unknown", ContainerState::label)
 }
 
 /// Query the state of a container.
@@ -328,37 +518,26 @@ pub fn query_state(name: &str) -> anyhow::Result<ContainerState> {
                 .output()
             {
                 let state = String::from_utf8_lossy(&sys.stdout).trim().to_string();
-                match state.as_str() {
-                    "active" => {
-                        // Systemd says active, but verify the podman container
-                        // actually exists. Quadlet's OnStop=remove can delete
-                        // the container while the unit is restarting. If the
-                        // container is truly gone, return Stopped so that
-                        // ensure_running() tries to start it.
-                        if let Ok(out) = Command::new("podman")
-                            .args(["ps", "-q", "--filter", &format!("name=^{name}$")])
-                            .output()
-                        {
-                            if out.status.success()
-                                && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
-                            {
-                                return Ok(ContainerState::Running);
-                            }
-                        }
-                        return Ok(ContainerState::Stopped);
+                if state == "active" {
+                    // Systemd says active, but verify the podman container
+                    // actually exists. Quadlet's OnStop=remove can delete
+                    // the container while the unit is restarting. If the
+                    // container is truly gone, report Stopped so a later
+                    // start can recreate it.
+                    if let Ok(out) = Command::new("podman")
+                        .args(["ps", "-q", "--filter", &format!("name=^{name}$")])
+                        .output()
+                        && out.status.success()
+                        && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+                    {
+                        return Ok(ContainerState::Running);
                     }
-                    "inactive" | "failed" => return Ok(ContainerState::Stopped),
-                    _ => {
-                        // "unknown" — unit not loaded.  Check whether quadlet
-                        // files exist; if so the container was built but is
-                        // stopped (OnStop=remove may have removed the podman
-                        // object while leaving the quadlet infrastructure).
-                        if crate::quadlet_install::is_installed(name) {
-                            return Ok(ContainerState::Stopped);
-                        }
-                        return Ok(ContainerState::Missing);
-                    }
-                };
+                    return Ok(ContainerState::Stopped);
+                }
+                return Ok(ContainerState::from_systemd_active(
+                    &state,
+                    crate::quadlet_install::is_installed(name),
+                ));
             }
             // systemctl not available — check quadlet files as last resort
             if crate::quadlet_install::is_installed(name) {
@@ -384,11 +563,11 @@ pub fn query_state(name: &str) -> anyhow::Result<ContainerState> {
             record_container_id(name, id);
         }
     }
-    match status.as_str() {
-        "running" => Ok(ContainerState::Running),
-        "stopped" | "exited" => Ok(ContainerState::Stopped),
-        _ => Ok(ContainerState::Stopped),
+    let mut state = ContainerState::from_podman_status(&status);
+    if state == ContainerState::Stopped && crate::systemd::is_unit_failed(name) {
+        state = ContainerState::Failed;
     }
+    Ok(state)
 }
 
 /// Get the digest of a built image.
@@ -406,7 +585,33 @@ pub fn image_digest(tag: &str) -> anyhow::Result<String> {
         .into());
     }
 
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    let digest = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !digest.is_empty() {
+        return Ok(digest);
+    }
+
+    // Locally built images often have no registry digest. Their content
+    // address is the next best identity and still detects a replaced tag.
+    let output = Command::new("podman")
+        .args(["inspect", "--format", "{{.Id}}", tag])
+        .output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(PodboxError::PodmanInspectFailed {
+            name: tag.into(),
+            stderr: stderr.to_string(),
+        }
+        .into());
+    }
+    let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if id.is_empty() {
+        return Err(PodboxError::PodmanInspectFailed {
+            name: tag.into(),
+            stderr: "image has neither a digest nor an id".into(),
+        }
+        .into());
+    }
+    Ok(id)
 }
 
 /// Last-start timestamp for a container, as reported by podman.

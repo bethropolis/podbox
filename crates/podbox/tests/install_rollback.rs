@@ -71,3 +71,33 @@ fn failed_install_restores_previous_units() {
         "failure must say the previous units were restored, got: {err}"
     );
 }
+
+/// A failure after custom units are written must also roll back the
+/// clean-stop drop-in directory, not only the `.container`/`.socket` files.
+#[test]
+fn failed_finalize_removes_new_dropin_and_companion_units() {
+    let sb = Sandbox::new("rollback-dropin");
+    sb.write_config("mybox", "mybox");
+
+    std::fs::write(
+        sb.root.join("bin/podman"),
+        "#!/bin/sh\nif [ \"$1\" = \"version\" ]; then echo \"6.0.0\"; fi\nexit 0\n",
+    )
+    .unwrap();
+    make_executable(&sb.root.join("bin/podman"));
+    std::fs::write(
+        sb.root.join("bin/systemctl"),
+        "#!/bin/sh\ncase \"$*\" in\n  *'enable --now'*) exit 1;;\n  *) exit 0;;\nesac\n",
+    )
+    .unwrap();
+    make_executable(&sb.root.join("bin/systemctl"));
+
+    let home = sb.root.join("home").to_string_lossy().into_owned();
+    let out = sb.run_env(&["enable", "mybox"], &[("HOME", home.as_str())]);
+    assert!(!out.status.success(), "{}", sandbox::text(&out));
+
+    let udir = sb.root.join("config/systemd/user");
+    assert!(!udir.join("mybox.socket").exists());
+    assert!(!udir.join("mybox-host.service").exists());
+    assert!(!udir.join("mybox.service.d").exists());
+}

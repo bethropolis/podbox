@@ -117,6 +117,92 @@ fn doctor_scopes_stale_sockets_by_owner() {
     assert_eq!(stale[0]["status"], "warn");
 }
 
+/// Failed provisioning is persisted and visible to status/--check instead of
+/// being indistinguishable from a step that never ran.
+#[test]
+fn provision_status_reports_failed_stamp() {
+    let sb = Sandbox::new(&["alpha"]);
+    let fixture = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/full.toml"),
+    )
+    .unwrap();
+    let mut cfg = podbox::config::Config::parse(&fixture).unwrap();
+    cfg.container.name = "alpha".into();
+    cfg.image.name = "alpha".into();
+    cfg.container.home = sb.dir.join("home");
+    cfg.lifecycle.quadlet = false;
+    cfg.provision = vec![podbox::config::ProvisionStep {
+        name: "toolchain".into(),
+        run: "echo toolchain".into(),
+        verify: None,
+        timeout: "5m".into(),
+        on_failure: podbox::config::ProvisionOnFailure::Warn,
+        env: std::collections::BTreeMap::new(),
+        root: false,
+    }];
+    std::fs::write(
+        sb.dir.join("podbox/alpha.toml"),
+        toml::to_string_pretty(&cfg).unwrap(),
+    )
+    .unwrap();
+
+    // Start once, then fail the provision exec. The marker makes the
+    // post-start inspect report Running so the test does not wait out a timeout.
+    let marker = sb.dir.join("running");
+    std::fs::write(
+        sb.dir.join("bin/podman"),
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n  start) touch '{}'; exit 0;;\n  inspect) if [ -e '{}' ]; then echo 'running stub-id'; else echo 'stopped stub-id'; fi; exit 0;;\n  exec) echo 'provision failed' >&2; exit 1;;\n  *) exit 0;;\nesac\n",
+            marker.display(),
+            marker.display()
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            sb.dir.join("bin/podman"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+
+    let out = sb
+        .cmd()
+        .args(["-C", "alpha", "provision", "sync"])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let out = sb
+        .cmd()
+        .args(["-C", "alpha", "provision", "status", "--output", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+    assert_eq!(v["steps"][0]["state"], "failed");
+    assert!(v["steps"][0]["updated_at"].is_number(), "{v}");
+    assert!(v["steps"][0].get("applied_at").is_none(), "{v}");
+
+    let out = sb
+        .cmd()
+        .args(["-C", "alpha", "provision", "status", "--check"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+}
+
 /// Doctor JSON carries grouped checks and reports failures via exit code.
 #[test]
 fn doctor_json_has_groups_and_exit_status() {

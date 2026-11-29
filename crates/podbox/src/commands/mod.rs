@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use podbox::podman::{ContainerState, query_state};
+use podbox::podman::query_state;
 
 pub mod cache;
 pub mod clone;
@@ -36,16 +36,21 @@ pub const DEFAULT_START_TIMEOUT_SECS: u64 = 30;
 /// box is Quadlet-managed (a standalone `quadlet = false` container has no
 /// `<name>.service`), plain `podman start` plus a wait loop otherwise.
 pub fn ensure_running(name: &str, dry_run: bool, timeout_secs: u64) -> Result<()> {
-    match query_state(name)? {
-        ContainerState::Running => Ok(()),
-        ContainerState::Stopped | ContainerState::Missing => {
-            let runtime = podbox::config::find_by_runtime_name(name)
-                .and_then(|path| podbox::config::Config::load(&path).ok())
-                .map_or_else(runner::Runtime::for_system, |cfg| {
-                    runner::Runtime::for_config(&cfg)
-                });
-            let ctx = crate::ctx::Ctx { dry_run };
-            runtime.start_and_wait(&ctx, name, timeout_secs)
-        }
+    let state = query_state(name)?;
+    if state.is_running() {
+        return Ok(());
     }
+    if !state.can_start() {
+        anyhow::bail!(
+            "container '{name}' is in state '{}'; wait for the current transition to finish before starting it",
+            state.label()
+        );
+    }
+    let runtime = podbox::config::find_by_runtime_name(name)
+        .and_then(|path| podbox::config::Config::load(&path).ok())
+        .map_or_else(runner::Runtime::for_system, |cfg| {
+            runner::Runtime::for_config(&cfg)
+        });
+    let ctx = crate::ctx::Ctx { dry_run };
+    runtime.start_and_wait(&ctx, name, timeout_secs)
 }

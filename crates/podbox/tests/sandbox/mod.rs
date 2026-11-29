@@ -29,7 +29,10 @@ impl Sandbox {
         let podman = bin.join("podman");
         std::fs::write(
             &podman,
-            format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 0\n", log.display()),
+            format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in\n  *'.State.Status'*) echo 'stopped stub-container-id';;\nesac\nexit 0\n",
+            log.display()
+        ),
         )
         .unwrap();
         #[cfg(unix)]

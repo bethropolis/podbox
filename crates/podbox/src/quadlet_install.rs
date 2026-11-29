@@ -10,7 +10,7 @@ mod transaction;
 mod uninstall;
 
 pub use install::{install, install_with_ctx};
-pub use paths::{is_installed, list_installed_names};
+pub use paths::{InstallState, install_state, is_installed, list_installed_names};
 pub use uninstall::uninstall;
 
 #[cfg(test)]

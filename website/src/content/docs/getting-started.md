@@ -553,7 +553,7 @@ your own file and fail as circular.
 | `podbox completions <shell>` | Generate shell completions |
 | `podbox dotfiles sync [<name>]` | Update dotfiles and rerun their install command |
 | `podbox dotfiles status [<name>]` | Show dotfiles provisioning state |
-| `podbox provision sync [<name>]` | Run pending or stale provisioning steps |
+| `podbox provision sync [<name>]` | Run incomplete provisioning steps |
 | `podbox provision status [<name>]` | Show the state of each provisioning step |
 
 ### Publishing

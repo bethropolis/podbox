@@ -119,42 +119,32 @@ fn pad_around(plain: &str, rendered: &str, width: usize) -> String {
 /// Status cell split into a pre-colored dot and a plain label so the label
 /// can be width-padded safely.
 fn status_parts(name: &str) -> (String, &'static str) {
-    match podbox::podman::query_state(name) {
-        Ok(podbox::podman::ContainerState::Running) => (
-            "●"
-                .if_supports_color(Stream::Stdout, |s| s.green())
-                .to_string(),
-            "running",
-        ),
-        Ok(podbox::podman::ContainerState::Stopped) => {
-            if podbox::systemd::is_unit_failed(name) {
-                (
-                    "⚠"
-                        .if_supports_color(Stream::Stdout, |s| s.red())
-                        .to_string(),
-                    "failed",
-                )
-            } else {
-                (
-                    "○"
-                        .if_supports_color(Stream::Stdout, |s| s.bright_black())
-                        .to_string(),
-                    "stopped",
-                )
-            }
-        }
-        Ok(podbox::podman::ContainerState::Missing) => (
-            "○"
-                .if_supports_color(Stream::Stdout, |s| s.yellow())
-                .to_string(),
-            "unbuilt",
-        ),
-        Err(_) => (
-            "?".if_supports_color(Stream::Stdout, |s| s.red())
-                .to_string(),
-            "unknown",
-        ),
-    }
+    let label = podbox::podman::state_label(name);
+    let dot = match label {
+        "running" => "●",
+        "failed" => "⚠",
+        "unbuilt" => "○",
+        "unknown" => "?",
+        _ => "○",
+    };
+    let colored = match label {
+        "running" => dot
+            .if_supports_color(Stream::Stdout, |s| s.green())
+            .to_string(),
+        "failed" => dot
+            .if_supports_color(Stream::Stdout, |s| s.red())
+            .to_string(),
+        "unbuilt" => dot
+            .if_supports_color(Stream::Stdout, |s| s.yellow())
+            .to_string(),
+        "unknown" => dot
+            .if_supports_color(Stream::Stdout, |s| s.red())
+            .to_string(),
+        _ => dot
+            .if_supports_color(Stream::Stdout, |s| s.bright_black())
+            .to_string(),
+    };
+    (colored, label)
 }
 
 /// Autostart cell as (plain text, rendered form).

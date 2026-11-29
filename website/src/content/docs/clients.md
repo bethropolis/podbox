@@ -108,7 +108,7 @@ Each field is present when readable, absent otherwise:
 | `podbox stats NAME --no-stream --output json` | `{"schema":1,"stats":[...]}`; podman field names are informational. |
 | `podbox history [NAME] --output json` | `{"history": [{"timestamp","name","action","detail"}]}` |
 | `podbox snapshot list NAME --output json` | `{"snapshots": [{"tag","created","image"}]}` |
-| `podbox provision status NAME --output json` | `{"steps": [{"name","state","applied_at"}]}` |
+| `podbox provision status NAME --output json` | `{"steps": [{"name","state","applied_at","updated_at"}]}`; timestamp fields are omitted when absent. |
 | `podbox inspect NAME --toml` | The resolved config. |
 
 !!! note ""
