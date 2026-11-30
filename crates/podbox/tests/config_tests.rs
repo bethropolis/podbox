@@ -187,6 +187,7 @@ flatpak = "/usr/bin/flatpak"
     assert_eq!(entry.path(), "/usr/bin/flatpak");
     assert!(!entry.filter_enabled());
     assert!(entry.shim_enabled());
+    assert!(entry.refuse_home_enabled());
 }
 
 #[test]
@@ -210,6 +211,7 @@ git = { path = "/usr/bin/git", filter = false, shim = true }
     assert_eq!(entry.path(), "/usr/bin/git");
     assert!(!entry.filter_enabled());
     assert!(entry.shim_enabled());
+    assert!(entry.refuse_home_enabled());
 }
 
 #[test]
@@ -312,12 +314,52 @@ fn host_exec_filter_defaults_to_off_and_can_be_opted_in() {
         path: "/usr/bin/git".into(),
         filter: true,
         shim: true,
+        refuse_home: true,
         timeout: None,
     };
     assert!(!default_entry.filter_enabled());
     assert!(filtered.filter_enabled());
     // The blocklist is applied only when filter_enabled() is true; execution
     // is always execve, never a shell.
+}
+
+#[test]
+fn host_exec_refuse_home_defaults_on_and_can_be_disabled() {
+    let cfg = Config::parse(
+        r#"
+[image]
+base = "fedora:41"
+name = "test"
+[container]
+name = "test"
+home = "~/containers/test"
+[integration.host_exec]
+enabled = true
+[integration.host_exec.allowlist]
+git = "/usr/bin/git"
+unsafe = { path = "/usr/bin/unsafe", refuse_home = false }
+"#,
+    )
+    .unwrap();
+    assert!(
+        cfg.integration
+            .host_exec
+            .resolve("git")
+            .unwrap()
+            .refuse_home_enabled()
+    );
+    assert!(
+        !cfg.integration
+            .host_exec
+            .resolve("unsafe")
+            .unwrap()
+            .refuse_home_enabled()
+    );
+
+    let written = toml::to_string(&cfg).unwrap();
+    assert!(!written.contains("refuse_home = true"), "{written}");
+    assert!(written.contains("refuse_home = false"), "{written}");
+    assert!(written.contains(r#"git = "/usr/bin/git""#), "{written}");
 }
 
 /// The `integration.host_exec.cwd` key parses in all three variants,

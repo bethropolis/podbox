@@ -109,9 +109,9 @@ const cases: Array<[string, Partial<StudioValues>]> = [
       ],
     },
   ],
-  // [integration.host_exec]: the per-entry timeout and filter/shim
-  // overrides ride the detailed allowlist table form, and a guest-cwd
-  // policy that differs from the engine default gets written.
+  // [integration.host_exec]: per-entry timeout, filter/shim, and the
+  // host-home opt-out ride the detailed allowlist table form, and a
+  // guest-cwd policy that differs from the engine default gets written.
   [
     "host-exec",
     {
@@ -120,6 +120,7 @@ const cases: Array<[string, Partial<StudioValues>]> = [
         { alias: "git", path: "/usr/bin/git", timeout: undefined },
         { alias: "compile", path: "/usr/local/bin/compile", timeout: 300 },
         { alias: "gh", path: "/usr/bin/gh", filter: true, shim: false },
+        { alias: "host-tool", path: "/usr/local/bin/host-tool", refuseHome: false },
       ],
       hostExecCwd: "home",
     },
@@ -346,9 +347,9 @@ console.log("\nAll Studio presets round-trip through the Rust engine.");
   }
   console.log(`✓ dbus-preset: dbus.preset rejected, all options named`);
 }
-// host-exec cwd policy + per-entry timeout: the engine serves the default
-// (`home`) and the variant list, the Studio only writes the key when it
-// differs, and a timeout rides the detailed allowlist table form.
+// host-exec cwd policy + per-entry options: the engine serves the default
+// (`map`) and the variant list, the Studio only writes the key when it
+// differs, and non-default entry options ride the detailed table form.
 {
   const engineData = engineSchema();
   const served = engineData.enums["integration.host_exec.cwd"];
@@ -368,6 +369,7 @@ console.log("\nAll Studio presets round-trip through the Rust engine.");
         { alias: "git", path: "/usr/bin/git", timeout: undefined },
         { alias: "compile", path: "/usr/local/bin/compile", timeout: 300 },
         { alias: "gh", path: "/usr/bin/gh", filter: true, shim: false },
+        { alias: "host-tool", path: "/usr/local/bin/host-tool", refuseHome: false },
       ],
       hostExecCwd: "home",
     },
@@ -383,6 +385,15 @@ console.log("\nAll Studio presets round-trip through the Rust engine.");
   }
   if (!toml.includes("filter = true") || !toml.includes("shim = false")) {
     console.error(`✗ host-exec-entry: filter/shim overrides not emitted:\n${toml}`);
+    process.exit(1);
+  }
+  if (!toml.includes("refuse_home = false")) {
+    console.error(`✗ host-exec-entry: host-home opt-out not emitted:\n${toml}`);
+    process.exit(1);
+  }
+  const imported = tomlToPatch(parseTomlText(toml) as Record<string, any>);
+  if (imported.hostExecList?.find((e) => e.alias === "host-tool")?.refuseHome !== false) {
+    console.error("✗ host-exec-entry: import lost the host-home opt-out");
     process.exit(1);
   }
   // The engine default stays out of the TOML, matching the serde rule.
@@ -405,12 +416,12 @@ console.log("\nAll Studio presets round-trip through the Rust engine.");
     console.error(`✗ host-exec-timeout: unset timeout leaked into the TOML:\n${plain}`);
     process.exit(1);
   }
-  if (plain.includes("filter =") || plain.includes("shim =")) {
-    console.error(`✗ host-exec-entry: default filter/shim leaked into the TOML:\n${plain}`);
+  if (plain.includes("filter =") || plain.includes("shim =") || plain.includes("refuse_home =")) {
+    console.error(`✗ host-exec-entry: default entry options leaked into the TOML:\n${plain}`);
     process.exit(1);
   }
   console.log("✓ host-exec-cwd: non-default policy emitted, default map kept out of the TOML");
-  console.log("✓ host-exec-entry: detailed form written only for non-default keys");
+  console.log("✓ host-exec-entry: non-default options round-trip; defaults stay out of the TOML");
 }
 // xdg_open table form: a custom scheme allowlist must survive emission and
 // import in Studio-land, and stay a fixed point.

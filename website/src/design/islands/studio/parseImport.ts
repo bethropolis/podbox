@@ -78,6 +78,7 @@ function parseAllowlist(rec: unknown): HostExecItem[] | undefined {
           timeout: num(detail.timeout),
           filter: bool(detail.filter),
           shim: bool(detail.shim),
+          refuseHome: bool(detail.refuse_home),
         };
       }
       return { alias, path: '', timeout: undefined };

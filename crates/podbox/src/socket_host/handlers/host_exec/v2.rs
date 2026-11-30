@@ -58,36 +58,67 @@ impl HostExecV2Request {
 enum GuestCwd {
     /// Start the child in the mapped host directory.
     Mapped(String),
-    /// Start in the host home: either the policy ignores the guest path
-    /// (the default) or a `map` guest path had no mapping and the policy
-    /// falls back. `warn` is the stderr note the guest sees through its
-    /// own descriptor in the fallback case.
+    /// Start in the host home: either the policy ignores the guest path or
+    /// a `map` guest path had no mapping and the policy falls back. `warn`
+    /// is the stderr note the guest sees through its own descriptor in the
+    /// fallback case. A per-entry `refuse_home` guard converts this outcome
+    /// to [`Refused`](Self::Refused) before anything executes.
     HostHome { warn: Option<String> },
-    /// Run nothing: the policy refuses an unmappable guest path.
+    /// Run nothing: the cwd policy or per-entry home guard refuses the
+    /// request.
     Refused,
 }
 
+/// Whether a mapped path resolves to the same directory as host home.
+/// Canonicalization catches symlinked home paths and mappings; if either
+/// path cannot be resolved, the lexical comparison is the best available
+/// check and a nonexistent cwd will fail at spawn anyway.
+fn resolves_to_host_home(host: &std::path::Path, host_home: &std::path::Path) -> bool {
+    let host = std::fs::canonicalize(host).unwrap_or_else(|_| host.to_path_buf());
+    let host_home = std::fs::canonicalize(host_home).unwrap_or_else(|_| host_home.to_path_buf());
+    host == host_home
+}
+
 /// Resolve the configured cwd behaviour for a V2 request.
-fn resolve_guest_cwd(cwd: &Option<String>, policy: HostExecCwd, cwd_map: &CwdMap) -> GuestCwd {
-    let Some(guest_path) = cwd else {
-        // No path carried: nothing to map or refuse, historical default.
-        return GuestCwd::HostHome { warn: None };
-    };
-    match policy {
-        HostExecCwd::Home => GuestCwd::HostHome { warn: None },
-        HostExecCwd::Map => match cwd_map.translate(guest_path) {
-            Some(host) => GuestCwd::Mapped(host),
-            None => GuestCwd::HostHome {
-                warn: Some(format!(
-                    "host-exec: guest working directory '{guest_path}' has no mapping to the \
-                     host; starting in the host home\n"
-                )),
+fn resolve_guest_cwd(
+    cwd: &Option<String>,
+    policy: HostExecCwd,
+    cwd_map: &CwdMap,
+    refuse_home: bool,
+) -> GuestCwd {
+    let resolved = if let Some(guest_path) = cwd {
+        match policy {
+            HostExecCwd::Home => GuestCwd::HostHome { warn: None },
+            HostExecCwd::Map => match cwd_map.translate(guest_path) {
+                Some(host) => GuestCwd::Mapped(host),
+                None => GuestCwd::HostHome {
+                    warn: Some(format!(
+                        "host-exec: guest working directory '{guest_path}' has no mapping to the \
+                         host; starting in the host home\n"
+                    )),
+                },
             },
-        },
-        HostExecCwd::Refuse => match cwd_map.translate(guest_path) {
-            Some(host) => GuestCwd::Mapped(host),
-            None => GuestCwd::Refused,
-        },
+            HostExecCwd::Refuse => match cwd_map.translate(guest_path) {
+                Some(host) => GuestCwd::Mapped(host),
+                None => GuestCwd::Refused,
+            },
+        }
+    } else {
+        // No path carried: the historical V2 default is the host home.
+        GuestCwd::HostHome { warn: None }
+    };
+
+    if !refuse_home {
+        return resolved;
+    }
+    match resolved {
+        GuestCwd::HostHome { .. } => GuestCwd::Refused,
+        GuestCwd::Mapped(host)
+            if resolves_to_host_home(std::path::Path::new(&host), cwd_map.host_home()) =>
+        {
+            GuestCwd::Refused
+        }
+        other => other,
     }
 }
 
@@ -113,16 +144,37 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     // never leaves a stray fd describing guest state in the host process.
     // A tty request carries the slave end of the guest's own pty; the
     // descriptors still flow the same way.
-    // The cwd policy is applied before anything runs: a refusal must not
-    // execute a command whose working directory the admin did not allow.
-    let guest_cwd = resolve_guest_cwd(&cwd, config.integration.host_exec.cwd, cwd_map);
+    // The cwd policy and per-entry home guard are applied before anything
+    // runs: a refusal must not execute a command whose working directory
+    // the admin did not allow.
+    let refuse_home = config
+        .integration
+        .host_exec
+        .resolve(&cmd)
+        .is_some_and(|entry| entry.refuse_home_enabled());
+    let guest_cwd = resolve_guest_cwd(&cwd, config.integration.host_exec.cwd, cwd_map, refuse_home);
     if let GuestCwd::Refused = &guest_cwd {
-        let reason = match &cwd {
-            Some(path) => format!(
-                "host-exec: refusing to execute with guest working directory '{path}': \
-                 no known mapping to the host (integration.host_exec.cwd = \"refuse\")"
-            ),
-            None => "host-exec: refusing the request".to_string(),
+        let reason = if refuse_home {
+            match &cwd {
+                Some(path) => format!(
+                    "host-exec: refusing '{cmd}' with guest working directory '{path}': \
+                     refuse_home = true forbids starting in the host home; use a mapped \
+                     directory or set refuse_home = false explicitly"
+                ),
+                None => format!(
+                    "host-exec: refusing '{cmd}': no guest working directory was supplied and \
+                     refuse_home = true forbids starting in the host home; use a mapped \
+                     directory or set refuse_home = false explicitly"
+                ),
+            }
+        } else {
+            match &cwd {
+                Some(path) => format!(
+                    "host-exec: refusing to execute with guest working directory '{path}': \
+                     no known mapping to the host (integration.host_exec.cwd = \"refuse\")"
+                ),
+                None => "host-exec: refusing the request".to_string(),
+            }
         };
         return host_exec_v2_refused(stream, &reason, "not_allowed");
     }
@@ -154,12 +206,10 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     let [child_stdin, child_stdout, child_stderr] = ok_fds;
 
     // Only the allowlisted keys reach through; the child otherwise runs in
-    // the host daemon's own environment. The cwd policy decides where the
-    // child starts: `home` (the default) starts in the host home; `map`
-    // starts it in the host directory the guest cwd is bound from, with a
-    // stderr warning (through the guest's own descriptor, so it reaches
-    // attached-stdio pipes and ptys alike) when the guest path has no
-    // mapping; `refuse` never got this far.
+    // the host daemon's own environment. The cwd policy and per-entry
+    // `refuse_home` guard decide where the child starts: `map` uses the
+    // matching host directory, while `home` and map-fallback outcomes are
+    // reachable only when the guard is explicitly disabled.
     let mut command = Command::new(&canonical_path);
     command.args(&args);
     for (key, value) in allowlisted_exec_env(&env) {

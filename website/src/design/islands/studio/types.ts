@@ -18,6 +18,8 @@ export interface HostExecItem {
   filter?: boolean;
   /** Create a PATH shim in the container; on by default. */
   shim?: boolean;
+  /** Refuse to start the command in host $HOME; on by default. */
+  refuseHome?: boolean;
 }
 
 export interface ServiceItem {

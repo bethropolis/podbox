@@ -103,27 +103,52 @@ impl CwdFixture {
     /// staging dir, whose cwd policy is `policy`, and whose cwd map is
     /// built against `fallback` as the host home.
     fn new(policy: podbox::config::HostExecCwd) -> Self {
+        Self::with_refuse_home(policy, true)
+    }
+
+    fn with_refuse_home(policy: podbox::config::HostExecCwd, refuse_home: bool) -> Self {
         let staging = tempfile::tempdir().unwrap();
         let fallback = tempfile::tempdir().unwrap();
         let mut cfg = fds_config();
+        let path = pwd_script(staging.path());
+        let entry = if refuse_home {
+            // Exercise the simple form's default-on guard at runtime.
+            HostExecEntry::Simple(path)
+        } else {
+            HostExecEntry::Detailed {
+                path,
+                filter: false,
+                shim: true,
+                refuse_home: false,
+                timeout: None,
+            }
+        };
         cfg.integration
             .host_exec
             .allowlist
             .as_mut()
             .unwrap()
-            .insert(
-                "showpwd".to_string(),
-                HostExecEntry::Simple(pwd_script(staging.path())),
-            );
+            .insert("showpwd".to_string(), entry);
         cfg.integration.host_exec.cwd = policy;
         // The map is built from a config whose home is the staging dir;
         // rebuilding through `Config::parse` keeps the fixture closely
         // aligned with a real parsed definition.
         let home = staging.path().to_string_lossy().into_owned();
-        let mapped_home = Config::parse(&format!(
+        let mut mapped_home = Config::parse(&format!(
             "[image]\nbase = \"fedora:41\"\nname = \"env\"\n[container]\nname = \"env\"\nhome = \"{home}\"\n"
         ))
         .unwrap();
+        let container_user = fallback
+            .path()
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("root");
+        // A deliberately dangerous mapping used to prove the guard also
+        // rejects a translation that resolves exactly to host home.
+        mapped_home.container.mounts.extra.push(format!(
+            "{}:/home/{container_user}/hosthome",
+            fallback.path().display()
+        ));
         let cwd_map = CwdMap::build(&mapped_home, None, fallback.path());
         Self {
             staging,
@@ -180,13 +205,13 @@ fn mapped_guest_cwd_starts_the_child_on_the_host_path() {
     finish(c, h).unwrap();
 }
 
-/// With cwd = "map", a guest path with no binding falls back to the host
-/// home and the guest gets a stderr note naming the unmapped path before
-/// the child's output — through its own descriptor.
+/// With `refuse_home = false`, cwd = "map" keeps the historical fallback:
+/// a guest path with no binding starts in the host home and the guest gets
+/// a stderr note naming the unmapped path before the child's output.
 #[test]
-fn unmapped_guest_cwd_falls_back_to_the_host_home_with_a_warning() {
+fn unmapped_guest_cwd_falls_back_when_refuse_home_is_disabled() {
     use podbox::config::HostExecCwd;
-    let fix = CwdFixture::new(HostExecCwd::Map);
+    let fix = CwdFixture::with_refuse_home(HostExecCwd::Map, false);
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
     let _ = recv(&mut c);
@@ -225,6 +250,185 @@ fn unmapped_guest_cwd_falls_back_to_the_host_home_with_a_warning() {
         recv(&mut c),
         HostMessage::HostExecDone { exit_code: 0, .. }
     ));
+    finish(c, h).unwrap();
+}
+
+/// The default per-entry guard turns an unmapped `map` request into a typed
+/// refusal instead of falling back to host home. Legacy requests remain
+/// usable on the same connection.
+#[test]
+fn refuse_home_rejects_an_unmapped_cwd_by_default() {
+    use podbox::config::HostExecCwd;
+    let fix = CwdFixture::new(HostExecCwd::Map);
+    let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
+    send(&mut c, &hello_fds());
+    let _ = recv(&mut c);
+
+    let guest = "/srv/unmapped-dir".to_string();
+    send_v2_with_fds(
+        &mut c,
+        &v2_cwd("showpwd", vec![], Some(guest.clone())),
+        &[pipe_pair().0, pipe_pair().1, pipe_pair().1],
+    );
+    match recv(&mut c) {
+        HostMessage::Error { reason, code } => {
+            assert!(reason.contains(&guest), "reason names the path: {reason:?}");
+            assert!(
+                reason.contains("refuse_home"),
+                "reason names the guard: {reason:?}"
+            );
+            assert_eq!(code.as_deref(), Some("not_allowed"));
+        }
+        other => panic!("expected typed Error, got {other:?}"),
+    }
+
+    send(
+        &mut c,
+        &GuestMessage::HostExec {
+            cmd: "echo".into(),
+            args: vec!["legacy-after-refuse".into()],
+        },
+    );
+    match recv(&mut c) {
+        HostMessage::HostExecStdout { data } => assert!(data.contains("legacy-after-refuse")),
+        other => panic!("expected the legacy session to survive, got {other:?}"),
+    }
+    assert!(matches!(recv(&mut c), HostMessage::HostExecDone { .. }));
+    finish(c, h).unwrap();
+}
+
+/// `refuse_home = true` also overrides an explicit global `cwd = "home"`.
+#[test]
+fn refuse_home_overrides_the_home_cwd_policy() {
+    use podbox::config::HostExecCwd;
+    let fix = CwdFixture::new(HostExecCwd::Home);
+    let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
+    send(&mut c, &hello_fds());
+    let _ = recv(&mut c);
+
+    send_v2_with_fds(
+        &mut c,
+        &v2_cwd("showpwd", vec![], Some("/home/somewhere/projects".into())),
+        &[pipe_pair().0, pipe_pair().1, pipe_pair().1],
+    );
+    match recv(&mut c) {
+        HostMessage::Error { reason, code } => {
+            assert!(
+                reason.contains("refuse_home"),
+                "reason names the guard: {reason:?}"
+            );
+            assert_eq!(code.as_deref(), Some("not_allowed"));
+        }
+        other => panic!("expected typed Error, got {other:?}"),
+    }
+    finish(c, h).unwrap();
+}
+
+/// A V2 request without a cwd would historically start in host home; the
+/// default guard refuses that outcome too.
+#[test]
+fn refuse_home_rejects_a_missing_guest_cwd() {
+    use podbox::config::HostExecCwd;
+    let fix = CwdFixture::new(HostExecCwd::Map);
+    let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
+    send(&mut c, &hello_fds());
+    let _ = recv(&mut c);
+
+    send_v2_with_fds(
+        &mut c,
+        &v2_cwd("showpwd", vec![], None),
+        &[pipe_pair().0, pipe_pair().1, pipe_pair().1],
+    );
+    match recv(&mut c) {
+        HostMessage::Error { reason, code } => {
+            assert!(
+                reason.contains("no guest working directory"),
+                "reason: {reason:?}"
+            );
+            assert_eq!(code.as_deref(), Some("not_allowed"));
+        }
+        other => panic!("expected typed Error, got {other:?}"),
+    }
+    finish(c, h).unwrap();
+}
+
+/// A successful translation is still refused when it resolves exactly to
+/// host home; subdirectories such as Projects remain allowed.
+#[test]
+fn refuse_home_rejects_a_mapping_to_the_host_home() {
+    use podbox::config::HostExecCwd;
+    let fix = CwdFixture::new(HostExecCwd::Map);
+    let container_user = fix
+        .fallback
+        .path()
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("root");
+    let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
+    send(&mut c, &hello_fds());
+    let _ = recv(&mut c);
+
+    send_v2_with_fds(
+        &mut c,
+        &v2_cwd(
+            "showpwd",
+            vec![],
+            Some(format!("/home/{container_user}/hosthome")),
+        ),
+        &[pipe_pair().0, pipe_pair().1, pipe_pair().1],
+    );
+    match recv(&mut c) {
+        HostMessage::Error { reason, code } => {
+            assert!(
+                reason.contains("refuse_home"),
+                "reason names the guard: {reason:?}"
+            );
+            assert_eq!(code.as_deref(), Some("not_allowed"));
+        }
+        other => panic!("expected typed Error, got {other:?}"),
+    }
+    finish(c, h).unwrap();
+}
+
+/// A mount whose host path is the real home directory is still refused when
+/// the map's host home is reached through a symlink.
+#[test]
+fn refuse_home_rejects_a_symlinked_host_home_mapping() {
+    use podbox::config::HostExecCwd;
+    let fix = CwdFixture::new(HostExecCwd::Map);
+    let aliases = tempfile::tempdir().unwrap();
+    let home_alias = aliases.path().join("home-alias");
+    std::os::unix::fs::symlink(fix.fallback.path(), &home_alias).unwrap();
+
+    let mut mapped_home = Config::parse(&format!(
+        "[image]\nbase = \"fedora:41\"\nname = \"env\"\n[container]\nname = \"env\"\nhome = \"{}\"\n",
+        fix.staging.path().display()
+    ))
+    .unwrap();
+    mapped_home.container.mounts.extra.push(format!(
+        "{}:/home/home-alias/hosthome",
+        fix.fallback.path().display()
+    ));
+    let cwd_map = CwdMap::build(&mapped_home, None, &home_alias);
+
+    let (mut c, h) = start_cwd(fix.cfg, cwd_map, Arc::default());
+    send(&mut c, &hello_fds());
+    let _ = recv(&mut c);
+    send_v2_with_fds(
+        &mut c,
+        &v2_cwd("showpwd", vec![], Some("/home/home-alias/hosthome".into())),
+        &[pipe_pair().0, pipe_pair().1, pipe_pair().1],
+    );
+    match recv(&mut c) {
+        HostMessage::Error { reason, code } => {
+            assert!(
+                reason.contains("refuse_home"),
+                "reason names the guard: {reason:?}"
+            );
+            assert_eq!(code.as_deref(), Some("not_allowed"));
+        }
+        other => panic!("expected typed Error, got {other:?}"),
+    }
     finish(c, h).unwrap();
 }
 
@@ -268,12 +472,12 @@ fn refuse_policy_rejects_an_unmapped_cwd_without_executing() {
     finish(c, h).unwrap();
 }
 
-/// With the `home` cwd policy, the guest path is ignored: the child starts
-/// in the host home and no warning is emitted.
+/// With `refuse_home = false`, the `home` cwd policy ignores the guest
+/// path: the child starts in the host home and no warning is emitted.
 #[test]
-fn home_cwd_policy_ignores_the_guest_path() {
+fn home_cwd_policy_ignores_the_guest_path_when_refuse_home_is_disabled() {
     use podbox::config::HostExecCwd;
-    let fix = CwdFixture::new(HostExecCwd::Home);
+    let fix = CwdFixture::with_refuse_home(HostExecCwd::Home, false);
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
     let _ = recv(&mut c);

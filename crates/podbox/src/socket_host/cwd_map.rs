@@ -12,7 +12,8 @@
 //! Shared cache *volumes* (`[storage.shared_caches]`) are deliberately not
 //! in the map: their host paths live inside podman's state and resolving
 //! one means talking to podman, which a cwd handler must not do. Those
-//! directories fall back like any other unmapped path.
+//! directories are unmapped; the V2 handler applies the configured fallback
+//! or refusal policy.
 
 use std::path::{Path, PathBuf};
 

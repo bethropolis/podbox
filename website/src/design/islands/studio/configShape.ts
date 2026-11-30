@@ -231,16 +231,18 @@ export function stateToConfig(s: StudioValues): V {
     const allowList: V = {};
     for (const e of s.hostExecList) {
       // A plain alias → path pair stays the simple form when every field is
-      // at its engine default (filter off, shim on). Anything else uses the
-      // detailed table, writing only the non-default keys.
+      // at its engine default (filter off, shim on, refuse_home on). Anything
+      // else uses the detailed table, writing only the non-default keys.
       const alias = e.alias.trim();
       const path = e.path.trim();
       if (!alias || !path) continue;
-      const detailed = e.timeout !== undefined || e.filter === true || e.shim === false;
+      const detailed =
+        e.timeout !== undefined || e.filter === true || e.shim === false || e.refuseHome === false;
       if (detailed) {
         const entry: V = { path };
         if (e.filter === true) entry.filter = true;
         if (e.shim === false) entry.shim = false;
+        if (e.refuseHome === false) entry.refuse_home = false;
         if (e.timeout !== undefined) entry.timeout = e.timeout;
         allowList[alias] = entry;
       } else {

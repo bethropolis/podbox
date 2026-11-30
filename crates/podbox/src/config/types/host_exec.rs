@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::defaults::default_true;
+use crate::config::defaults::{default_true, is_true};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum HostExecEntry {
-    /// Simple path string (defaults: `filter = false`, `shim = true`).
+    /// Simple path string (defaults: `filter = false`, `shim = true`,
+    /// `refuse_home = true`).
     Simple(String),
     /// Detailed configuration table.
     Detailed {
@@ -19,6 +20,11 @@ pub enum HostExecEntry {
         filter: bool,
         #[serde(default = "default_true")]
         shim: bool,
+        /// Refuse to start the child in the host home directory. This
+        /// overrides `integration.host_exec.cwd = "home"` and blocks the
+        /// `"map"` fallback when a guest path has no host mapping.
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        refuse_home: bool,
         /// Kill the child after this many seconds and report the death as
         /// `128 + signal` on the fd-passing session. Omitted means no
         /// timeout; TTY sessions are never time-limited by it (see the
@@ -47,6 +53,14 @@ impl HostExecEntry {
         match self {
             Self::Simple(_) => true,
             Self::Detailed { shim, .. } => *shim,
+        }
+    }
+
+    /// Whether this entry forbids running in the host home directory.
+    pub fn refuse_home_enabled(&self) -> bool {
+        match self {
+            Self::Simple(_) => true,
+            Self::Detailed { refuse_home, .. } => *refuse_home,
         }
     }
 
@@ -85,10 +99,11 @@ pub enum HostExecCwd {
     /// Translate the guest path through the container's known bind
     /// mappings (home volume, XDG dirs, host caches, extra mounts). A path
     /// with no mapping falls back to the host home with a stderr warning
-    /// the guest sees.
+    /// the guest sees, unless the allowlist entry sets `refuse_home = true`.
     #[default]
     Map,
-    /// Ignore the guest cwd entirely: the child starts in the host home.
+    /// Ignore the guest cwd entirely and request the host home. Entries
+    /// with `refuse_home = true` refuse that outcome instead.
     Home,
     /// Refuse the request with a typed error naming the guest path.
     Refuse,

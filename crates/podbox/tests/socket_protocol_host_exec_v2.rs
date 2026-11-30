@@ -46,6 +46,18 @@ fn pipe_pair() -> (OwnedFd, OwnedFd) {
     (read.into(), write.into())
 }
 
+/// An entry for V2 tests that intentionally exercise the historical
+/// no-cwd/home behaviour rather than the default `refuse_home` guard.
+fn home_allowed(path: String) -> HostExecEntry {
+    HostExecEntry::Detailed {
+        path,
+        filter: false,
+        shim: true,
+        refuse_home: false,
+        timeout: None,
+    }
+}
+
 /// A config that also allowlists `sleep` for the relay test.
 fn fds_config() -> Config {
     let mut cfg = enabled_config();
@@ -54,10 +66,7 @@ fn fds_config() -> Config {
         .allowlist
         .as_mut()
         .unwrap()
-        .insert(
-            "sleep".to_string(),
-            HostExecEntry::Simple("/usr/bin/sleep".into()),
-        );
+        .insert("sleep".to_string(), home_allowed("/usr/bin/sleep".into()));
     cfg
 }
 
@@ -145,7 +154,7 @@ fn attached_stdio_round_trips_without_protocol_copying() {
         .allowlist
         .as_mut()
         .unwrap()
-        .insert("cat".to_string(), HostExecEntry::Simple("/bin/cat".into()));
+        .insert("cat".to_string(), home_allowed("/bin/cat".into()));
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_fds());
     let _ = recv(&mut c);
@@ -243,6 +252,7 @@ fn host_exec_v2_per_entry_timeout_kills_and_reports_signal_death() {
                 path: script.to_string_lossy().into_owned(),
                 filter: true,
                 shim: false,
+                refuse_home: false,
                 timeout: Some(1),
             },
         );
@@ -288,6 +298,7 @@ fn host_exec_v2_per_entry_timeout_spares_a_command_that_finishes_in_time() {
                 path: script.to_string_lossy().into_owned(),
                 filter: true,
                 shim: false,
+                refuse_home: false,
                 timeout: Some(5),
             },
         );
@@ -330,7 +341,7 @@ fn host_exec_v2_env_is_allowlisted() {
         .unwrap()
         .insert(
             "showenv".to_string(),
-            HostExecEntry::Simple(script.to_string_lossy().into_owned()),
+            home_allowed(script.to_string_lossy().into_owned()),
         );
 
     let (mut c, h) = start(cfg, Arc::default());
@@ -440,10 +451,7 @@ fn host_exec_v2_tty_runs_the_child_on_a_pty() {
         .allowlist
         .as_mut()
         .unwrap()
-        .insert(
-            "tty".to_string(),
-            HostExecEntry::Simple("/usr/bin/tty".into()),
-        );
+        .insert("tty".to_string(), home_allowed("/usr/bin/tty".into()));
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_fds());
     let _ = recv(&mut c);
@@ -492,6 +500,7 @@ fn host_exec_v2_tty_sessions_are_never_time_limited() {
                 path: script.to_string_lossy().into_owned(),
                 filter: true,
                 shim: false,
+                refuse_home: false,
                 // Smaller than the child's actual runtime: a deadline
                 // kill would report 137 + SIGKILL instead of this exit.
                 timeout: Some(1),

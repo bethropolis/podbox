@@ -98,6 +98,7 @@ fn host_exec_refuses_argument_injection_patterns() {
                 path: "/bin/echo".into(),
                 filter: true,
                 shim: true,
+                refuse_home: true,
                 timeout: None,
             },
         );

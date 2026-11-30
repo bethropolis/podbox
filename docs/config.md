@@ -416,7 +416,7 @@ storage — wider than `serial`, so enable it deliberately.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `enabled` | bool | `false` | Allow container to execute commands on the host |
-| `allowlist` | table | (required when enabled) | Allowed commands as alias → path pairs. Only these commands may run; enabling host-exec without at least one entry is rejected. Each value may also be a detailed table `{ path = "/usr/bin/…", filter = false, shim = true, timeout = 30 }` |
+| `allowlist` | table | (required when enabled) | Allowed commands as alias → path pairs. Only these commands may run; enabling host-exec without at least one entry is rejected. Each value may also be a detailed table `{ path = "/usr/bin/…", filter = false, shim = true, refuse_home = true, timeout = 30 }` |
 | `cwd` | string | `"map"` | What the fd-passing session does with the guest working directory (see [cwd handling](#cwd-handling) below) |
 
 #### cwd handling
@@ -429,14 +429,40 @@ refused, exactly like a piped one:
 
 | Value | Behaviour |
 |-------|-----------|
-| `"map"` (default) | Translate the guest path through the container's known bind mappings — the home volume, enabled `[integration.xdg_dirs]`, `[storage.host_caches]` and `[container.mounts].extra` binds. A path with no mapping falls back to the host `$HOME` and prints a warning naming the unmapped guest path to stderr |
-| `"home"` | Ignore the guest path: the command starts in the host `$HOME` |
+| `"map"` (default) | Translate the guest path through the container's known bind mappings — the home volume, enabled `[integration.xdg_dirs]`, `[storage.host_caches]` and `[container.mounts].extra` binds. A path with no mapping falls back to the host `$HOME` and prints a warning naming the unmapped guest path to stderr, unless the allowlist entry enables `refuse_home` |
+| `"home"` | Ignore the guest path and request the host `$HOME`; entries with `refuse_home = true` (the default) refuse instead |
 | `"refuse"` | Refuse the request with a typed error naming the guest path; nothing is executed |
 
 Shared cache *volumes* (`[storage.shared_caches]`) are translated only if
 their host path is resolvable without talking to podman, which today means
-they are not translated; such directories fall back under `"map"`
-behaviour above.
+they are not translated. Under `"map"` they would fall back to the host
+home, but the default `refuse_home` guard refuses them instead.
+
+**Per-entry host-home refusal**
+
+Every allowlist entry defaults to `refuse_home = true`. For fd-passing
+sessions this is a safety guard: if the requested working directory would
+start the command in the host `$HOME`, Podbox refuses the request with a
+typed `not_allowed` error instead of running it. This includes:
+
+- an unmapped guest path under `cwd = "map"`;
+- a request that does not carry a working directory;
+- an explicit `cwd = "home"` policy;
+- a bind mapping that resolves exactly to the host `$HOME`.
+
+Mapped project directories such as `~/Projects/...` continue to work. To
+restore the historical host-home fallback for one trusted command, disable
+the guard explicitly:
+
+```toml
+[integration.host_exec.allowlist.git]
+path = "/usr/bin/git"
+refuse_home = false
+```
+
+Simple entries such as `git = "/usr/bin/git"` keep the safe default. The
+guard applies to fd-passing `HostExecV2` requests; legacy non-fd requests
+remain unchanged for compatibility with older container images.
 
 **Per-entry timeouts**
 

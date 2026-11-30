@@ -131,7 +131,10 @@ capability never grants it, so an acknowledging guest falls back to the
 plain path. The child spawned for an fd-passing session sits in its own
 process group, so Ctrl-C typed in the guest's terminal reaches it as a
 relayed SIGINT rather than killing anything else; the exit is still
-reported through the regular `host_exec_done` frame.
+reported through the regular `host_exec_done` frame. Each allowlist entry
+also defaults to `refuse_home = true`: a V2 request that would start in the
+host home is rejected with a typed `not_allowed` error. Legacy `host_exec`
+requests are unchanged; see [cwd handling](config.md#cwd-handling).
 
 ## TTY sessions
 

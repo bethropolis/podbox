@@ -680,6 +680,12 @@ export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; 
                 label="Arg filter"
                 title="Reject arguments with shell metacharacters, globs or parentheses. Off by default: allowlisted programs are trusted; this is a best-effort blocklist."
               />
+              <CompactCheck
+                checked={e.refuseHome !== false}
+                onChange={(checked) => updateHostExecEntry(idx, { refuseHome: checked })}
+                label="Refuse host $HOME"
+                title="Refuse fd-passing sessions that would start in the host home, including unmapped or missing working directories. On by default; disabling restores the historical fallback."
+              />
               <label className="flex items-center gap-1">
                 <span>Timeout</span>
                 <input
@@ -720,7 +726,7 @@ export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; 
               <StudioTooltip
                 section="[integration.host_exec]"
                 title='cwd = "map" (default) | "home" | "refuse"'
-                description="Map runs the host command in the matching host directory when the container path is shared. Home always uses the host $HOME. Refuse blocks unmapped paths instead of falling back."
+                description="Map uses the matching host directory when the container path is shared. Home requests the host $HOME. Refuse blocks unmapped paths. Per-entry Refuse host $HOME overrides both home and map fallback by default."
               />
             </div>
           }
@@ -730,7 +736,8 @@ export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; 
         />
         <p className="text-[10px] leading-snug text-[var(--text-muted)]">
           Commands run in the matching host directory when the container path is shared.
-          Unmapped paths fall back to the host $HOME.
+          Unmapped or missing paths are refused by default; disable “Refuse host $HOME” on
+          an entry to restore the historical fallback.
         </p>
       </div>
     )}
