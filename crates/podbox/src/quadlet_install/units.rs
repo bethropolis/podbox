@@ -7,6 +7,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use crate::codegen::quadlet::SYSTEMD_STOP_TIMEOUT_SECS;
 use crate::systemd;
 
 use super::paths::quadlet_dir;
@@ -67,13 +68,17 @@ fn write_custom_units(
 /// exits 143, and the unit would otherwise land in `failed`. A drop-in marks
 /// SIGTERM (and a graceful 0 exit) as a clean stop so idle shutdown settles in
 /// `inactive` instead of `failed`.
+///
+/// Quadlet's generated `TimeoutStopSec` can be shorter than the container's
+/// own `StopTimeout`. systemd then kills `podman rm` before it finishes,
+/// leaving the container in `removing`. Give systemd the longer timeout.
 fn write_clean_stop_dropin(name: &str, sdir: &Path) -> Result<()> {
     let dir = sdir.join(format!("{name}.service.d"));
     std::fs::create_dir_all(&dir)?;
-    crate::fsutil::write_atomic(
-        &dir.join("99-podbox-clean-stop.conf"),
-        b"[Service]\nSuccessExitStatus=0 143 SIGTERM SIGINT\n",
-    )?;
+    let content = format!(
+        "[Service]\nSuccessExitStatus=0 143 SIGTERM SIGINT\nTimeoutStopSec={SYSTEMD_STOP_TIMEOUT_SECS}s\n"
+    );
+    crate::fsutil::write_atomic(&dir.join("99-podbox-clean-stop.conf"), content.as_bytes())?;
     Ok(())
 }
 
@@ -313,5 +318,19 @@ mod tests {
             let exists = dir.path().join(file).exists();
             assert_eq!(exists, i < 2, "unexpected unit '{file}'");
         }
+    }
+
+    #[test]
+    fn clean_stop_dropin_outlives_podmans_own_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        write_clean_stop_dropin("dev", dir.path()).unwrap();
+        let text = std::fs::read_to_string(
+            dir.path()
+                .join("dev.service.d")
+                .join("99-podbox-clean-stop.conf"),
+        )
+        .unwrap();
+        assert!(text.contains("SuccessExitStatus=0 143 SIGTERM SIGINT"));
+        assert!(text.contains(&format!("TimeoutStopSec={SYSTEMD_STOP_TIMEOUT_SECS}s")));
     }
 }

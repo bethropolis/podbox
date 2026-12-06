@@ -49,7 +49,7 @@ pub fn run_recover(
     println!("  1. systemctl --user daemon-reload + reset-failed");
     println!("  2. reinstall Quadlet files (podbox enable)");
     println!("  3. rebuild image if missing or corrupt");
-    println!("  4. stop and start the container");
+    println!("  4. clear any stale Podman handle, then stop and start the container");
     if dry {
         return Ok(());
     }
@@ -88,8 +88,16 @@ pub fn run_recover(
         ui::ok(&format!("Image {tag} present"));
     }
 
-    // 4 — fresh start through systemd.
-    if confirmed(&opts, "Stop and start the container?") {
+    // 4 — clear a stuck `removing`/`dead` handle, then fresh start.
+    if confirmed(&opts, "Clear stale Podman state and restart the container?") {
+        if matches!(
+            podbox::podman::query_state(name),
+            Ok(podbox::podman::ContainerState::Removing | podbox::podman::ContainerState::Dead)
+        ) {
+            ui::step("Clearing stale Podman container state...");
+            podbox::podman::force_remove_container(name)?;
+            ui::ok("Stale container handle removed");
+        }
         ui::step("Stopping...");
         let _ = podbox::systemd::stop_unit(name);
         ui::step("Starting...");

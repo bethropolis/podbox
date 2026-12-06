@@ -108,6 +108,7 @@ Key Quadlet settings (see [quadlet.md](quadlet.md) for full list):
 | `SecurityLabelDisable` | `true` | Required for Wayland socket access |
 | `NoNewPrivileges` | `true` | Block setuid escalation (sudo, su) |
 | `RunInit` | `true` | catatonit as PID 1 (zombie reaping) |
+| `StopTimeout` | `10` | Container stop grace period |
 | `WorkingDir` | `/home/%u` | Default working directory |
 | `Volume` | `<context>/.flatpak-info:/.flatpak-info:ro` | Sandbox detection marker (portals) |
 | `Volume` | `%h/containers/<name>:/home/%u:Z` | Isolated home (never the host home) |

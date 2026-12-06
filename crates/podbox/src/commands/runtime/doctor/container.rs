@@ -39,6 +39,30 @@ pub(crate) fn check_quadlet(config: &Config) -> Vec<Check> {
     out
 }
 
+/// Warn when Podman has a container handle stuck mid-removal. `status` shows
+/// the stable `stopped` label, so doctor is where the actionable state and
+/// recovery command belong.
+pub(crate) fn check_container_state(config: &Config) -> Vec<Check> {
+    let name = &config.container.name;
+    match podbox::podman::query_state(name) {
+        Ok(podbox::podman::ContainerState::Removing) => vec![Check::new(
+            "container state",
+            "warn",
+            format!(
+                "Podman left '{name}' in 'removing'; run `podbox recover {name}` or `podbox start {name}`"
+            ),
+        )],
+        Ok(podbox::podman::ContainerState::Dead) => vec![Check::new(
+            "container state",
+            "warn",
+            format!(
+                "Podman reports '{name}' as 'dead'; run `podbox recover {name}` or `podbox start {name}`"
+            ),
+        )],
+        _ => Vec::new(),
+    }
+}
+
 pub(crate) fn check_memory(config: &Config, fix: bool, yes: bool) -> Vec<Check> {
     // ── container memory: bare number without unit (e.g. "2" → "2G") ──
     if let Some(ref mem) = config.container.memory {

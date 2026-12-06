@@ -71,6 +71,7 @@ These unit files are generated per container:
 | `PodmanArgs=--cpus=` | From `container.cpus` | CPU limit (conditional, e.g. `"0.5"` → `--cpus=0.5`; Quadlet has no `CpuQuota` key) |
 | `ReadOnly` | `true` | Read-only rootfs (conditional on `security.read_only_rootfs`) |
 | `RunInit` | `true` | Always (catatonit as PID 1 for zombie reaping) |
+| `StopTimeout` | `10` | Always (container stop grace period) |
 | `WorkingDir` | `/home/%u` | Always (default working directory) |
 | `AddCapability` | From `security.cap_preset` + `security.cap_add` | Capabilities (conditional; Quadlet has no `CpuQuota` key, so `--cpus` still goes through `PodmanArgs`) |
 | `AppArmor` | From `security.apparmor` | AppArmor profile (conditional, e.g. `"unconfined"`) |
@@ -147,6 +148,7 @@ Only settings with no native Quadlet key go through `PodmanArgs=`:
 |-----|-------|-------|
 | `Restart` | `on-failure` | Auto-restart on crash |
 | `RestartSec` | `2s` | Delay between restarts |
+| `TimeoutStopSec` | `30s` | Drop-in: longer than `StopTimeout=10` so Podman can finish removal |
 
 Quadlet runs containers with `--rm --replace`, so every box is ephemeral:
 stopping one removes it, and persistent state lives in the home volume and

@@ -36,7 +36,23 @@ pub const DEFAULT_START_TIMEOUT_SECS: u64 = 30;
 /// box is Quadlet-managed (a standalone `quadlet = false` container has no
 /// `<name>.service`), plain `podman start` plus a wait loop otherwise.
 pub fn ensure_running(name: &str, dry_run: bool, timeout_secs: u64) -> Result<()> {
-    let state = query_state(name)?;
+    let mut state = query_state(name)?;
+    // A stop killed before podman could finish leaves a handle in `removing`
+    // or `dead`. Removing it is safe: only the ephemeral container goes, and
+    // the persistent home/config stay untouched. Re-query afterwards so a
+    // handle that is still stuck produces the normal actionable error.
+    if matches!(
+        state,
+        podbox::podman::ContainerState::Removing | podbox::podman::ContainerState::Dead
+    ) {
+        if dry_run {
+            println!("podman rm -f --ignore {name}");
+            return Ok(());
+        }
+        println!("Clearing stale Podman container state for '{name}'...");
+        podbox::podman::force_remove_container(name)?;
+        state = query_state(name)?;
+    }
     if state.is_running() {
         return Ok(());
     }

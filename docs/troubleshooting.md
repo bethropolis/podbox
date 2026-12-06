@@ -12,6 +12,7 @@ podbox doctor --fix   # offers to fix them; --yes accepts all
 | Symptom | Fix |
 |---------|-----|
 | Container won't start | [Container won't start](#container-wont-start) |
+| Container stuck in `removing` | [Stale Podman state](#container-stuck-in-removing-or-inspect-says-container-not-known) |
 | Hangs on startup | [D-Bus proxy](#d-bus-proxy-fails-or-container-hangs-on-startup) |
 | GUI apps don't appear | [Wayland socket](#gui-apps-dont-appear-wayland-socket-errors) |
 | `notify-send`, `xdg-open`, clipboard dead | [Interceptors](#interceptors-not-working) |
@@ -43,10 +44,28 @@ rules, clipboard, agents, host-exec allowlist, extra mounts). Exits non-zero
 when anything fails, so scripts can gate on it.
 
 `podbox recover` walks four steps — daemon-reload + reset-failed, Quadlet
-reinstall, image rebuild (only when missing), stop/start — confirming each
-on a TTY.
+reinstall, image rebuild (only when missing), stale-handle cleanup plus
+stop/start — confirming each on a TTY.
 
 </details>
+
+## Container stuck in `removing` or inspect says `container not known`
+
+A stop was killed before Podman could finish its own cleanup. This usually
+follows a systemd stop timeout. `podbox status` reports `stopped`, and
+`podbox doctor` warns with the recovery command.
+
+```bash
+podman ps -a --filter name=<name>   # State: removing
+podbox start [NAME]                 # clears the stale handle, then recreates
+```
+
+`podbox recover [NAME] --yes` performs the same cleanup when start is not
+enough. Only the ephemeral container handle is removed; the home and
+definition are untouched. New containers set Podman's `StopTimeout=10` and
+systemd's `TimeoutStopSec=30s` so Podman can finish cleanup instead of being
+killed mid-removal. Existing containers get those values on the next
+`podbox enable [NAME]`.
 
 ## Container won't start
 

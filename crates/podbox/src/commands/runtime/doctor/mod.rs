@@ -65,8 +65,8 @@ fn group_for(check_name: &str) -> &'static str {
         | "loginctl linger"
         | "embedded guest binary"
         | "config layout" => "Host",
-        "Quadlet files" | "orphaned snapshot" | "memory" | "guest version" | "protocol"
-        | "guest user" | "home ownership" | "guest locale" => "Container",
+        "Quadlet files" | "orphaned snapshot" | "container state" | "memory" | "guest version"
+        | "protocol" | "guest user" | "home ownership" | "guest locale" => "Container",
         _ => "Integration",
     }
 }
@@ -116,6 +116,7 @@ pub fn run_doctor(
     collect!(host::check_embedded_guest());
     collect!(host::check_linger(config, fix, yes));
     collect!(container::check_quadlet(config));
+    collect!(container::check_container_state(config));
     collect!(integration::check_host_exec(config));
     collect!(integration::check_hardware(config, env));
     collect!(integration::check_secrets(config));

@@ -15,6 +15,17 @@ mod devices;
 mod services;
 pub(crate) mod value;
 
+/// Podman's container stop grace period, in seconds. The systemd unit must
+/// allow longer than this so `podman rm` can finish instead of being killed
+/// mid-removal (which leaves a stuck `removing` handle).
+pub(crate) const CONTAINER_STOP_TIMEOUT_SECS: u32 = 10;
+
+/// systemd's stop timeout for the generated container service. Leaves 20
+/// seconds for Podman's own 10-second grace period and final removal.
+pub(crate) const SYSTEMD_STOP_TIMEOUT_SECS: u32 = 30;
+
+const _: () = assert!(SYSTEMD_STOP_TIMEOUT_SECS > CONTAINER_STOP_TIMEOUT_SECS);
+
 /// Return the Wayland socket path consumed by native clients and companion
 /// services for a given host display.
 pub fn wayland_socket_path(config: &Config, display: &str, name: &str) -> String {

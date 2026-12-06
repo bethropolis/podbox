@@ -1,4 +1,4 @@
-use super::value;
+use super::{CONTAINER_STOP_TIMEOUT_SECS, value};
 use crate::config::Config;
 use crate::env::HostEnv;
 
@@ -124,6 +124,7 @@ pub(super) fn emit_podman_args(
     // floor, so no version fallback is needed): only --cpus still goes
     // through PodmanArgs, because Quadlet has no CpuQuota key.
     lines.push("RunInit=true".into());
+    value::push_composed(lines, format!("StopTimeout={CONTAINER_STOP_TIMEOUT_SECS}"));
     value::push_composed(lines, "WorkingDir=/home/%u".to_string());
     let cap_preset = config.security.cap_preset;
     let has_any_cap = !cap_preset.caps().is_empty() || !config.security.cap_add.is_empty();

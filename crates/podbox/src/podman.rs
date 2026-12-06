@@ -492,6 +492,61 @@ pub fn state_label(name: &str) -> &'static str {
     query_state(name).map_or("unknown", ContainerState::label)
 }
 
+/// Errors that mean podman cannot inspect a container but does not prove the
+/// container is absent. A container stuck in `removing` can be listed while
+/// inspect returns `container not known`.
+const UNKNOWN_CONTAINER_MARKERS: &[&str] =
+    &["no such container", "no such object", "container not known"];
+
+fn is_unknown_container_error(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    UNKNOWN_CONTAINER_MARKERS
+        .iter()
+        .any(|marker| stderr.contains(marker))
+}
+
+/// Read the state from `podman ps -a`, which can still see a container whose
+/// libpod metadata is too damaged for `podman inspect`.
+fn listed_container_state(name: &str) -> Option<ContainerState> {
+    let output = Command::new("podman")
+        .args([
+            "ps",
+            "-a",
+            "--filter",
+            &format!("name=^{name}$"),
+            "--format",
+            "{{.State}}",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|state| ContainerState::from_podman_status(&state.to_ascii_lowercase()))
+}
+
+/// Force-remove a container handle Podman can no longer inspect.
+///
+/// Used only for transient `removing`/`dead` states. The container is
+/// ephemeral; the home and definition are not touched.
+pub fn force_remove_container(name: &str) -> anyhow::Result<()> {
+    let output = Command::new("podman")
+        .args(["rm", "-f", "--ignore", name])
+        .output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    anyhow::bail!(
+        "failed to clear stale Podman container '{name}': {}",
+        stderr.trim()
+    )
+}
+
 /// Query the state of a container.
 ///
 /// Checks `podman inspect` first.  If the container is unknown to podman,
@@ -511,7 +566,13 @@ pub fn query_state(name: &str) -> anyhow::Result<ContainerState> {
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("no such container") || stderr.contains("no such object") {
+        if is_unknown_container_error(&stderr) {
+            // A stuck removal can be listed by `ps` even when `inspect`
+            // cannot load its metadata. Prefer that actionable state.
+            if let Some(state) = listed_container_state(name) {
+                tracing::debug!("podman: listed container '{name}' as {state:?}");
+                return Ok(state);
+            }
             // Fallback: check systemd for Quadlet-managed containers
             if let Ok(sys) = Command::new("systemctl")
                 .args(["--user", "is-active", &format!("{name}.service")])

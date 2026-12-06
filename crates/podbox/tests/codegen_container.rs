@@ -231,6 +231,12 @@ fn quadlet_container_has_init() {
     assert!(!q.contains("PodmanArgs=--init"));
 }
 #[test]
+fn quadlet_container_has_explicit_stop_timeout() {
+    let config = load_config("full.toml");
+    let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
+    assert!(q.contains("StopTimeout=10"));
+}
+#[test]
 fn quadlet_container_uses_native_cap_and_workdir_keys() {
     let config = load_config("full.toml");
     let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
