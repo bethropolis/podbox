@@ -136,8 +136,11 @@ for the wire format).
 
 ## Guest Daemon (podbox-guest)
 
-The guest binary is a static musl binary baked into every built image.
-Its behavior is determined by `argv[0]`:
+The guest binary is embedded into the host binary and baked into every image
+the host builds. Release builds use a static musl guest; local
+`scripts/install.sh` builds use the host target by default (add `--musl` to
+match releases, needed for Alpine images without gcompat). Its behavior is
+determined by `argv[0]`:
 
 | Invoked as | Mode |
 |-----------|------|

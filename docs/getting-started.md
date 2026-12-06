@@ -52,6 +52,10 @@ git clone https://github.com/bethropolis/podbox
 cd podbox && scripts/install.sh   # installs to ~/.local/bin
 ```
 
+The local script builds a fast, dynamically linked guest by default. Add
+`--musl` to embed the static guest used by releases, which is slower but
+needed when testing Alpine/musl containers.
+
 The crates.io build supports prebuilt images only. Custom image builds need a full source build.
 
 </details>

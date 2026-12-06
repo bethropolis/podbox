@@ -16,16 +16,19 @@ hk install            # git hooks: clippy + version check on push
 ```
 
 Rust is managed by mise using the version in `rust-toolchain.toml`, with
-clippy, rustfmt, and the Mr. Boxington compiler cache enabled. Add the musl
-target so the embedded guest is built static, as in releases:
+clippy, rustfmt, and the Mr. Boxington compiler cache enabled. The default
+local build uses the host target for both the CLI and the embedded guest, so
+no extra target is needed. Releases embed a static musl guest; add the musl
+target only when building that flavour (or use `scripts/install.sh --musl`):
 
 ```bash
 rustup target add x86_64-unknown-linux-musl     # aarch64-unknown-linux-musl on arm64
 rustup target add wasm32-unknown-unknown        # only for the Studio wasm build
 ```
 
-Without the musl target the guest still builds, but dynamically linked, and
-it may not run in images with a different libc.
+A host-target guest is dynamically linked and may not run in images with a
+different libc; `--musl` is the slower, release-matching build for testing
+Alpine/musl containers.
 
 You also need Podman 5.5 or newer and a systemd user session to try podbox for
 real. The test suite needs neither.

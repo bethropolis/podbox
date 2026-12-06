@@ -66,9 +66,24 @@ fn embed_guest() {
     }
 }
 
+/// `PODBOX_GUEST_STATIC` selects the embedded guest flavour:
+///
+/// - `1` (or `true`) requires a static musl guest and fails when the target
+///   is missing instead of silently falling back;
+/// - `0` (or `false`) forces the host target (dynamic on glibc);
+/// - unset keeps the release behaviour: prefer musl when it is installed.
+fn guest_static_preference() -> Option<bool> {
+    match std::env::var("PODBOX_GUEST_STATIC").ok().as_deref() {
+        Some("1" | "true" | "yes") => Some(true),
+        Some("0" | "false" | "no") => Some(false),
+        _ => None,
+    }
+}
+
 fn embed_guest_from_workspace(dest: &Path) {
     println!("cargo:rerun-if-changed=../podbox-guest/src/");
     println!("cargo:rerun-if-changed=../podbox-guest/Cargo.toml");
+    println!("cargo:rerun-if-env-changed=PODBOX_GUEST_STATIC");
 
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let workspace_root = manifest_dir
@@ -102,8 +117,17 @@ fn embed_guest_from_workspace(dest: &Path) {
         .output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(musl_target));
 
+    let use_musl = match guest_static_preference() {
+        Some(true) if !musl_available => panic!(
+            "PODBOX_GUEST_STATIC=1 but {musl_target} is not installed; \
+             run `rustup target add {musl_target}`"
+        ),
+        Some(forced) => forced,
+        None => musl_available,
+    };
+
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let (guest_path, target_label) = if musl_available {
+    let (guest_path, target_label) = if use_musl {
         let path = guest_target
             .join(musl_target)
             .join("release")

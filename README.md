@@ -111,6 +111,8 @@ cargo install podbox-cli
 git clone https://github.com/bethropolis/podbox
 cd podbox && scripts/install.sh   # installs to ~/.local/bin
 ```
+The local script embeds a dynamic guest for fast builds; add `--musl` to match
+the release's static guest when testing Alpine images.
 </details>
 
 ## How it works

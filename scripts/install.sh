@@ -125,6 +125,7 @@ check_prereqs() {
 
 # ── Defaults ─────────────────────────────────────────────
 SYSTEM=false
+MUSL=false
 PREFIX="${PREFIX:-$HOME/.local}"
 SUDO=""
 BIN_DIR="$PREFIX/bin"
@@ -136,14 +137,19 @@ usage() {
   printf "\n  ${BOLD}Usage:${RST} %s [options]\n\n" "$0"
   printf "  ${GRAY}Options:${RST}\n"
   printf "    ${CYAN}--system${RST}       Install system-wide to /usr/local ${DIM}(requires sudo)${RST}\n"
+  printf "    ${CYAN}--musl${RST}         Build the guest as a static musl binary ${DIM}(slower; for Alpine images)${RST}\n"
   printf "    ${CYAN}--skip-build${RST}   Use existing binaries without rebuilding\n"
   printf "    ${CYAN}--help${RST}         Show this help\n\n"
+  printf "  ${GRAY}The default build uses the host Rust target for both the CLI and the\n"
+  printf "  embedded guest, which keeps local installs fast. Use ${CYAN}--musl${RST} when you\n"
+  printf "  need the guest to run in musl/Alpine containers without gcompat.${RST}\n\n"
   exit 0
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --system)     SYSTEM=true ;;
+    --musl)       MUSL=true ;;
     --skip-build) PODBOX_SKIP_BUILD=1 ;;
     --help|-h)    usage ;;
     *)            printf "  ${RED}Unknown option:${RST} %s\n" "$1"; usage ;;
@@ -160,13 +166,20 @@ if $SYSTEM; then
   SUDO="sudo"
 fi
 
+# ── Guest flavour ─────────────────────────────────────────
+# The guest daemon is embedded into the podbox binary at compile time, and
+# build.rs consults PODBOX_GUEST_STATIC. Local installs default to the host
+# target so the CLI and guest build with the regular Rust target; a musl guest
+# is opt-in because installing the musl target and building the guest twice is
+# what makes a full install slow. `--musl` (or PODBOX_GUEST_STATIC=1) selects
+# the static guest for musl/Alpine containers.
+if $MUSL; then
+  export PODBOX_GUEST_STATIC=1
+elif [ -z "${PODBOX_GUEST_STATIC:-}" ]; then
+  export PODBOX_GUEST_STATIC=0
+fi
+
 # ── Build ─────────────────────────────────────────────────
-# The guest daemon is embedded into the podbox binary at compile time. Which
-# flavour gets embedded is decided by crates/podbox/build.rs, which picks the
-# musl target *only if it is already installed* and otherwise falls back to a
-# dynamic glibc build without saying much beyond one cargo warning. A dynamic
-# guest will not run in musl containers without gcompat, so install the target
-# first and let build.rs find it.
 musl_target_for_arch() {
   case "$(uname -m)" in
     x86_64)  printf 'x86_64-unknown-linux-musl\n' ;;
@@ -180,15 +193,11 @@ ensure_musl_target() {
   target="$(musl_target_for_arch)"
 
   if [ -z "$target" ]; then
-    warn "unknown arch ${DIM}($(uname -m))${RST} — cannot pre-install a musl target"
-    warn "the embedded guest may be dynamic; musl containers will need gcompat"
-    return 0
+    die "unknown arch ${DIM}($(uname -m))${RST} — cannot build a musl guest; omit --musl"
   fi
 
   if ! command -v rustup &>/dev/null; then
-    warn "rustup not found — cannot install ${DIM}${target}${RST}"
-    warn "the embedded guest will be dynamic; musl containers will need gcompat"
-    return 0
+    die "rustup not found — install ${DIM}${target}${RST} with your toolchain, or omit --musl"
   fi
 
   if rustup target list --installed 2>/dev/null | grep -qx "$target"; then
@@ -197,12 +206,9 @@ ensure_musl_target() {
   fi
 
   printf "     ${GRAY}rustup target add ${target}${RST}\n"
-  if rustup target add "$target" &>/dev/null; then
-    ok "musl target ${DIM}${target}${RST}"
-  else
-    warn "could not install ${DIM}${target}${RST} — continuing"
-    warn "the embedded guest will be dynamic; musl containers will need gcompat"
-  fi
+  rustup target add "$target" &>/dev/null \
+    || die "could not install ${DIM}${target}${RST}"
+  ok "musl target ${DIM}${target}${RST}"
 }
 
 build_binaries() {
@@ -213,7 +219,9 @@ build_binaries() {
 
   step "Building podbox"
 
-  ensure_musl_target
+  if [ "${PODBOX_GUEST_STATIC:-}" = "1" ]; then
+    ensure_musl_target
+  fi
 
   BUILD_LOG="$(mktemp)"
   # shellcheck disable=SC2064
@@ -235,7 +243,10 @@ build_binaries() {
   if grep -q 'podbox-guest binary built (musl / static)' "$BUILD_LOG"; then
     ok "embedded guest ${DIM}(musl / static)${RST}"
   elif grep -q 'podbox-guest binary built (dynamic)' "$BUILD_LOG"; then
-    warn "embedded guest is ${DIM}dynamic${RST} — Alpine containers will need gcompat"
+    if [ "${PODBOX_GUEST_STATIC:-}" = "1" ]; then
+      die "build.rs embedded a dynamic guest despite PODBOX_GUEST_STATIC=1"
+    fi
+    info "embedded guest ${DIM}(native / dynamic — musl containers need gcompat)${RST}"
   fi
 }
 
@@ -315,10 +326,17 @@ main() {
   else
     mode_label="${CYAN}user${RST}  ${DIM}(${PREFIX})${RST}"
   fi
+  local guest_label
+  if [ "${PODBOX_GUEST_STATIC:-}" = "1" ]; then
+    guest_label="${CYAN}musl / static${RST}  ${DIM}(for Alpine images)${RST}"
+  else
+    guest_label="${CYAN}native / dynamic${RST}  ${DIM}(fast local build)${RST}"
+  fi
   printf "\n"
   printf "  ${GRAY}mode    ${RST}%b\n" "$mode_label"
   printf "  ${GRAY}prefix  ${RST}${WHITE}%s${RST}\n" "$PREFIX"
   printf "  ${GRAY}bin     ${RST}${WHITE}%s${RST}\n" "$BIN_DIR"
+  printf "  ${GRAY}guest   ${RST}%b\n" "$guest_label"
   printf "\n"
   hr
 
