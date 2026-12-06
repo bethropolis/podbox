@@ -148,8 +148,8 @@ mod tests {
                 host_version,
                 ..
             } => {
-                assert!(host_exec_shims.is_empty());
-                assert!(host_version.is_empty());
+                assert_eq!(host_exec_shims, Vec::<String>::new());
+                assert_eq!(host_version, "");
             }
             _ => panic!("wrong message type"),
         }
@@ -283,7 +283,7 @@ mod tests {
             } => {
                 assert_eq!(cmd, "cat");
                 assert_eq!(args, vec!["-s"]);
-                assert!(env.is_empty());
+                assert_eq!(env, Vec::<(String, String)>::new());
                 assert!(cwd.is_none());
                 assert!(!tty);
             }

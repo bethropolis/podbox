@@ -11,7 +11,7 @@ detail.
 version CI uses:
 
 ```bash
-mise install          # Rust 1.98, mbx, bgrun, bun, just, hk, shellcheck, wasm-pack, goreleaser
+mise install          # Rust 1.100.0, mbx, bgrun, bun, just, hk, shellcheck, wasm-pack, goreleaser
 hk install            # git hooks: clippy + version check on push
 ```
 

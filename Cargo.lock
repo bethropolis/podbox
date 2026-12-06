@@ -1211,7 +1211,6 @@ dependencies = [
 name = "podbox-guest"
 version = "0.9.9"
 dependencies = [
- "anyhow",
  "fd-lock",
  "nix",
  "podbox-protocol",

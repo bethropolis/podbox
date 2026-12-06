@@ -117,8 +117,7 @@ fn needs_repair(entry: (u32, u32), runtime: (u32, u32)) -> bool {
 /// ownership is the host's business, not a repair this box should attempt.
 fn repair_home_ownership(root: &Path, uid: u32, gid: u32) -> usize {
     let mounts = std::fs::read_to_string("/proc/self/mountinfo")
-        .map(|c| mountpoints_from(&c, root))
-        .unwrap_or_default();
+        .map_or_default(|c| mountpoints_from(&c, root));
     let mut repaired = 0usize;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {

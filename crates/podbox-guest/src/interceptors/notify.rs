@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(summary, "Title");
         assert_eq!(body, "Body");
         assert_eq!(urgency, "critical");
-        assert!(app_name.is_empty());
+        assert_eq!(app_name, "");
         assert!(actions.is_empty());
     }
 
@@ -185,7 +185,7 @@ mod tests {
             "Title",
         ]));
         assert_eq!(summary, "Title");
-        assert!(body.is_empty());
+        assert_eq!(body, "");
         assert_eq!(urgency, "low");
         // Last app-name wins, like repeated flags elsewhere.
         assert_eq!(app_name, "Other");

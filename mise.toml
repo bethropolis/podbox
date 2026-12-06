@@ -1,7 +1,7 @@
 [tools]
 # Rust toolchain and compiler cache. Mr. Boxington wraps the active Cargo/rustc
 # without changing the commands used by the project.
-rust = { version = "1.98", mr_boxington = true }
+rust = { version = "1.100.0", mr_boxington = true }
 "mr-boxington" = "latest"
 # Background development servers and long-running local jobs.
 "github:bethropolis/bgrun" = "latest"

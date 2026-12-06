@@ -327,7 +327,7 @@ mod tests {
         let mut err = Vec::new();
         let code = wait_for_done_with_signals_to(&mut client, &mut out, &mut err);
         assert_eq!(code, 1);
-        assert!(out.is_empty());
+        assert_eq!(out, Vec::<u8>::new());
         assert!(
             String::from_utf8_lossy(&err).contains("no such command"),
             "missing host diagnostic: {err:?}"

@@ -22,7 +22,6 @@ path = "src/main.rs"
 [dependencies]
 serde           = { workspace = true }
 serde_json      = { workspace = true }
-anyhow          = { workspace = true }
 nix             = { workspace = true }
 rustix          = { workspace = true }
 signal-hook     = { workspace = true }
@@ -44,3 +43,4 @@ module_name_repetitions = "allow"
 missing_errors_doc      = "allow"
 missing_panics_doc      = "allow"
 must_use_candidate      = "allow"
+assert_is_empty         = "allow"

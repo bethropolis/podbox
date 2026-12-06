@@ -62,13 +62,12 @@ pub fn run(cmd: &[String]) -> ! {
         std::process::exit(1);
     }
 
-    if let Some((uid, gid)) = drop.as_ref().map(|(u, g, _)| (*u, *g)) {
-        let user = drop.as_ref().map(|(_, _, u)| u.clone()).unwrap_or_default();
-        if let Err(e) = drop_privileges(&user, uid, gid) {
-            let _ = e;
-            eprintln!("podbox-guest: refusing to run the user shell");
-            std::process::exit(1);
-        }
+    if let Some((uid, gid, user)) = drop.as_ref()
+        && let Err(e) = drop_privileges(user, *uid, *gid)
+    {
+        let _ = e;
+        eprintln!("podbox-guest: refusing to run the user shell");
+        std::process::exit(1);
     }
 
     let is_tty = nix::unistd::isatty(std::io::stdin()).unwrap_or(false);
@@ -107,7 +106,8 @@ pub fn run(cmd: &[String]) -> ! {
     if is_tty && !cmd.is_empty() {
         // Interactive: exec the requested command
         exec_shell_cmd(&cmd[0], &cmd[1..], None);
-    } else if is_tty {
+    }
+    if is_tty {
         // Interactive with no explicit CMD: start a login shell. Prefer the
         // shell recorded in passwd (chosen during user setup, after any
         // reconciliation) over the inherited `$SHELL`, which may point at
@@ -119,11 +119,10 @@ pub fn run(cmd: &[String]) -> ! {
             .unwrap_or_else(|| "/bin/bash".into());
         let arg0 = format!("-{shell}");
         exec_shell_cmd(&shell, &[], Some(arg0));
-    } else {
-        // Background (e.g. systemd): keep PID 1 alive
-        loop {
-            std::thread::sleep(std::time::Duration::from_hours(1));
-        }
+    }
+    // Background (e.g. systemd): keep PID 1 alive
+    loop {
+        std::thread::sleep(std::time::Duration::from_hours(1));
     }
 }
 
