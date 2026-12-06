@@ -1,6 +1,6 @@
 //! PR 1 (CLI experience): help ordering/grouping, aliases, hidden internals.
 //!
-//! These tests exercise only clap-level behavior (`--help`, subcommand
+//! These tests exercise only parser/help behavior (`--help`, subcommand
 //! resolution), so they do not require podman to be installed.
 
 use std::process::Command;
@@ -54,6 +54,43 @@ fn help_advertises_visible_aliases() {
     assert!(stdout.contains("[aliases: ls]"), "list alias");
     assert!(stdout.contains("[aliases: rm]"), "remove alias");
     assert!(stdout.contains("[aliases: shell]"), "enter alias");
+}
+
+#[test]
+fn help_colour_respects_no_color_and_clicolor_force() {
+    let forced = podbox()
+        .env("CLICOLOR_FORCE", "1")
+        .args(["--help"])
+        .output()
+        .unwrap();
+    assert!(forced.status.success());
+    assert!(
+        String::from_utf8_lossy(&forced.stdout).contains("\u{1b}["),
+        "CLICOLOR_FORCE should enable ANSI help styling"
+    );
+
+    let plain = podbox()
+        .env_remove("CLICOLOR_FORCE")
+        .env("NO_COLOR", "1")
+        .args(["--help"])
+        .output()
+        .unwrap();
+    assert!(plain.status.success());
+    assert!(
+        !String::from_utf8_lossy(&plain.stdout).contains("\u{1b}["),
+        "NO_COLOR must produce plain help"
+    );
+}
+
+#[test]
+fn help_subcommand_is_not_added_to_the_inventory() {
+    rejected(&["help"]);
+}
+
+fn rejected(args: &[&str]) -> std::process::Output {
+    let out = podbox().args(args).output().unwrap();
+    assert!(!out.status.success(), "{args:?} should fail");
+    out
 }
 
 #[test]
@@ -185,10 +222,15 @@ fn output_help_lists_only_supported_values() {
 }
 
 /// Global flags are grouped instead of interleaved with command flags.
+/// Usage reserves "Global options" for the root page and labels inherited
+/// globals "Global flags" on subcommand pages.
 #[test]
 fn global_options_are_grouped() {
+    let root = help_of(&["--help"]);
+    assert!(root.contains("Global options"), "{root}");
+
     let status = help_of(&["status", "--help"]);
-    assert!(status.contains("Global options"), "{status}");
+    assert!(status.contains("Global flags"), "{status}");
 }
 
 /// `remove --all` was ambiguous with `stop --all`; `--home` is canonical.

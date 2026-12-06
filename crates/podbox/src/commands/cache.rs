@@ -120,8 +120,8 @@ pub fn run(command: &podbox::cli::CacheCommand, dry_run: bool, yes: bool) -> Res
                 );
             }
         }
-        podbox::cli::CacheCommand::Prune { name, .. } => {
-            let volumes = if let Some(name) = name {
+        podbox::cli::CacheCommand::Prune(args) => {
+            let volumes = if let Some(name) = &args.name {
                 if name.is_empty()
                     || !name
                         .chars()

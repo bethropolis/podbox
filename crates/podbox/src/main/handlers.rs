@@ -17,46 +17,47 @@ use crate::commands;
 #[allow(clippy::unnested_or_patterns)]
 pub(crate) fn extract_positional_name(cmd: &Command) -> Option<String> {
     match cmd {
-        Command::Build { name, .. }
-        | Command::Enable { name, .. }
-        | Command::Disable { name, .. }
-        | Command::Start { name, .. }
-        | Command::Stop { name, .. }
-        | Command::Restart { name, .. }
-        | Command::Watch { name, .. }
-        | Command::Enter { name, .. }
-        | Command::Status { name, .. }
-        | Command::Remove { name, .. }
-        | Command::Logs { name, .. }
-        | Command::Update { name, .. }
-        | Command::Diff { name, .. }
-        | Command::Snapshot {
-            snapshot_cmd: podbox::cli::SnapshotCommand::Create { name, .. },
-        }
-        | Command::Snapshot {
-            snapshot_cmd: podbox::cli::SnapshotCommand::List { name, .. },
-        }
-        | Command::Snapshot {
-            snapshot_cmd: podbox::cli::SnapshotCommand::Prune { name, .. },
-        }
-        | Command::Restore { name, .. }
-        | Command::Rollback { name }
-        | Command::Inspect { name, .. }
-        | Command::FindDefinition { name }
-        | Command::Recover { name, .. }
-        | Command::Edit { name, .. }
-        | Command::Doctor { name, .. }
-        | Command::Stats { name, .. } => name.clone(),
+        Command::Build(args) => args.name.clone(),
+        Command::Enable(args) => args.name.clone(),
+        Command::Disable(args) => args.name.clone(),
+        Command::Start(args) => args.name.clone(),
+        Command::Stop(args) => args.name.clone(),
+        Command::Restart(args) => args.name.clone(),
+        Command::Watch(args) => args.name.clone(),
+        Command::Enter(args) => args.name.clone(),
+        Command::Status(args) => args.name.clone(),
+        Command::Remove(args) => args.name.clone(),
+        Command::Logs(args) => args.name.clone(),
+        Command::Update(args) => args.name.clone(),
+        Command::Diff(args) => args.name.clone(),
+        Command::Snapshot(args) => match &args.snapshot_cmd {
+            podbox::cli::SnapshotCommand::Create(create) => create.name.clone(),
+            podbox::cli::SnapshotCommand::List(list) => list.name.clone(),
+            podbox::cli::SnapshotCommand::Prune(prune) => prune.name.clone(),
+        },
+        Command::Restore(args) => args.name.clone(),
+        Command::Rollback(args) => args.name.clone(),
+        Command::Inspect(args) => args.name.clone(),
+        Command::FindDefinition(args) => args.name.clone(),
+        Command::Recover(args) => args.name.clone(),
+        Command::Edit(args) => args.name.clone(),
+        Command::Doctor(args) => args.name.clone(),
+        Command::Stats(args) => args.name.clone(),
         // Always named; dispatched before generic resolution (see `run`), but
         // listed here so `validate_cli_names` checks the name too.
-        Command::Serve { name } | Command::Compositor { name } => Some(name.clone()),
-        Command::Dotfiles { dotfiles_cmd } => match dotfiles_cmd {
-            podbox::cli::DotfilesCommand::Sync { name }
-            | podbox::cli::DotfilesCommand::Status { name } => name.clone(),
+        Command::Serve(args) => Some(args.name.clone()),
+        Command::Compositor(args) => Some(args.name.clone()),
+        Command::Dotfiles(args) => match &args.dotfiles_cmd {
+            podbox::cli::DotfilesCommand::Sync(sync) => sync.name.clone(),
+            podbox::cli::DotfilesCommand::Status(status) => status.name.clone(),
         },
-        Command::Provision { provision_cmd } => match provision_cmd {
-            podbox::cli::ProvisionCommand::Sync { name, .. }
-            | podbox::cli::ProvisionCommand::Status { name, .. } => name.clone(),
+        Command::Provision(args) => match &args.provision_cmd {
+            podbox::cli::ProvisionCommand::Sync(sync) => sync.name.clone(),
+            podbox::cli::ProvisionCommand::Status(status) => status.name.clone(),
+        },
+        Command::Config(args) => match &args.config_cmd {
+            podbox::cli::ConfigCommand::Validate(validate) => validate.name.clone(),
+            _ => None,
         },
         _ => None,
     }
@@ -82,12 +83,12 @@ pub(crate) fn promote_leading_container_name(
         return;
     }
     match command {
-        Command::Exec { args, .. } if args.len() > 1 && is_known_config(&args[0]) => {
-            *explicit_container = Some(args.remove(0));
+        Command::Exec(args) if args.args.len() > 1 && is_known_config(&args.args[0]) => {
+            *explicit_container = Some(args.args.remove(0));
         }
-        Command::Run { app, app_args, .. } if !app_args.is_empty() && is_known_config(app) => {
-            let name = std::mem::take(app);
-            *app = app_args.remove(0);
+        Command::Run(args) if !args.app_args.is_empty() && is_known_config(&args.app) => {
+            let name = std::mem::take(&mut args.app);
+            args.app = args.app_args.remove(0);
             *explicit_container = Some(name);
         }
         _ => {}
@@ -117,14 +118,14 @@ pub(crate) fn run_snapshot_command(
     // file name that differs from `container.name`.
     let name = resolved_name;
     match cmd {
-        podbox::cli::SnapshotCommand::Create { tag, .. } => {
-            commands::lifecycle::run_snapshot(config, name, tag.as_deref(), dry_run)?;
+        podbox::cli::SnapshotCommand::Create(args) => {
+            commands::lifecycle::run_snapshot(config, name, args.tag.as_deref(), dry_run)?;
         }
-        podbox::cli::SnapshotCommand::List { output, .. } => {
-            commands::lifecycle::run_snapshot_list(name, (*output).into())?;
+        podbox::cli::SnapshotCommand::List(args) => {
+            commands::lifecycle::run_snapshot_list(name, args.output.into())?;
         }
-        podbox::cli::SnapshotCommand::Prune { keep, yes, .. } => {
-            commands::lifecycle::run_snapshot_prune(name, *keep, dry_run, *yes)?;
+        podbox::cli::SnapshotCommand::Prune(args) => {
+            commands::lifecycle::run_snapshot_prune(name, args.keep, dry_run, args.yes)?;
         }
     }
     Ok(())
@@ -140,36 +141,37 @@ pub(crate) fn run_profile_command(cmd: &podbox::cli::ProfileCommand, dry_run: bo
                 println!("{:<10} {:<15} {}", p.name, p.label, p.description);
             }
         }
-        podbox::cli::ProfileCommand::Show { name } => {
-            let p = podbox::profiles::find(name)
-                .ok_or_else(|| anyhow::anyhow!("Profile '{name}' not found"))?;
+        podbox::cli::ProfileCommand::Show(args) => {
+            let p = podbox::profiles::find(&args.name)
+                .ok_or_else(|| anyhow::anyhow!("Profile '{}' not found", args.name))?;
             println!("{}", p.toml);
         }
-        podbox::cli::ProfileCommand::Export { name, output } => {
-            let p = podbox::profiles::find(name)
-                .ok_or_else(|| anyhow::anyhow!("Profile '{name}' not found"))?;
-            if let Some(path) = output {
+        podbox::cli::ProfileCommand::Export(args) => {
+            let p = podbox::profiles::find(&args.name)
+                .ok_or_else(|| anyhow::anyhow!("Profile '{}' not found", args.name))?;
+            if let Some(path) = &args.output {
                 std::fs::write(path, &p.toml)
                     .with_context(|| format!("failed to write export '{}'", path.display()))?;
-                println!("Exported profile '{name}' -> {}", path.display());
+                println!("Exported profile '{}' -> {}", args.name, path.display());
             } else {
                 print!("{}", p.toml);
             }
         }
-        podbox::cli::ProfileCommand::Import { path, name, force } => {
+        podbox::cli::ProfileCommand::Import(args) => {
             // Import stages and, with `--force`, deletes the target first. Both
             // are real writes; `stage_import` honors dry_run, but the delete
             // below does not, so `--force` under dry-run would lose the profile.
-            if dry_run && *force {
+            if dry_run && args.force {
                 anyhow::bail!(
                     "--dry-run is not supported for `podbox profile import --force` (it deletes the existing profile first)"
                 );
             }
-            if *force {
+            if args.force {
                 // `--force` stages over an existing file: remove first so the
                 // shared staging helper's clobber guard stays unconditional.
-                let stem = name.clone().unwrap_or_else(|| {
-                    path.file_stem()
+                let stem = args.name.clone().unwrap_or_else(|| {
+                    args.path
+                        .file_stem()
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_default()
                 });
@@ -178,7 +180,7 @@ pub(crate) fn run_profile_command(cmd: &podbox::cli::ProfileCommand, dry_run: bo
                     std::fs::remove_file(&target)?;
                 }
             }
-            commands::create::stage_import(path, name.as_deref(), None, dry_run)?;
+            commands::create::stage_import(&args.path, args.name.as_deref(), None, dry_run)?;
         }
     }
     Ok(())

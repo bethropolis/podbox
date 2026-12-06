@@ -73,38 +73,70 @@ fn non_tty_explicit_container_flag_resolves() {
     );
 }
 
-/// Hidden helper lists config stems — one per line, never fails.
+/// Generated scripts use Usage's runtime completion protocol rather than the
+/// old Clap glue or the hidden name helper.
 #[test]
-fn complete_names_lists_configs_and_never_fails() {
-    let sb = Sandbox::new(&["alpha", "beta"]);
-    let out = sb.cmd().arg("__complete-names").output().unwrap();
-    assert!(out.status.success());
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("alpha"));
-    assert!(stdout.contains("beta"));
-
-    // Empty config dir: empty output, still success.
-    let empty = Sandbox::new(&[]);
-    let out = empty.cmd().arg("__complete-names").output().unwrap();
-    assert!(out.status.success());
-    assert!(out.stdout.is_empty());
-}
-
-/// Generated scripts embed the dynamic-name glue.
-#[test]
-fn completions_include_dynamic_name_glue() {
-    for (shell, marker) in [
-        ("bash", "__podbox_wrap"),
-        ("fish", "__podbox_names"),
-        ("zsh", "__podbox_wrap"),
-    ] {
+fn completions_use_usage_runtime_protocol() {
+    for shell in ["bash", "fish", "zsh"] {
         let out = sb_cmd_completions(shell).output().unwrap();
         assert!(out.status.success(), "{shell}");
+        let script = String::from_utf8_lossy(&out.stdout);
         assert!(
-            String::from_utf8_lossy(&out.stdout).contains(marker),
-            "{shell} script should reference {marker}"
+            script.contains("__complete_word__"),
+            "{shell} script should query Usage candidates"
+        );
+        assert!(
+            !script.contains("__complete-names"),
+            "{shell} script must not depend on the old helper"
         );
     }
+}
+
+/// The runtime protocol offers managed config stems for `-C` and positional
+/// name fields.
+#[test]
+fn runtime_completion_offers_managed_names() {
+    let sb = Sandbox::new(&["alpha", "beta"]);
+    for line in ["podbox -C al", "podbox status be"] {
+        let word = line.rsplit(' ').next().unwrap();
+        let out = completion_request(&sb, line, word);
+        assert!(
+            out.status.success(),
+            "{line}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let candidates = String::from_utf8_lossy(&out.stdout);
+        let expected = if word == "al" { "alpha" } else { "beta" };
+        assert!(
+            candidates.contains(expected),
+            "{line} should offer {expected}: {candidates:?}"
+        );
+    }
+
+    let empty = Sandbox::new(&[]);
+    let out = completion_request(&empty, "podbox -C al", "al");
+    assert!(out.status.success());
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("alpha"),
+        "an empty config directory must not invent names"
+    );
+}
+
+fn completion_request(sb: &Sandbox, line: &str, word: &str) -> std::process::Output {
+    sb.cmd()
+        .args([
+            "__complete_word__",
+            "--shell",
+            "bash",
+            "--line",
+            line,
+            "--bash-word",
+            word,
+            "--bash-wordbreaks",
+            " \t\n\"'><=;|&(:",
+        ])
+        .output()
+        .unwrap()
 }
 
 /// Fish `--abbrs` emits daily-driver `abbr` shorthand; other shells (or fish

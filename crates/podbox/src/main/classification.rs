@@ -2,8 +2,8 @@ use anyhow::Result;
 
 use super::super::handlers;
 use podbox::cli::{
-    Cli, Command, ConfigCommand, DotfilesCommand, ExportCommand, OutputFormat, ProvisionCommand,
-    SnapshotCommand,
+    CacheCommand, Cli, Command, ConfigCommand, DotfilesCommand, ExportCommand, OutputFormat,
+    ProfileCommand, ProvisionCommand, SnapshotCommand,
 };
 use podbox::config;
 
@@ -34,81 +34,69 @@ pub(crate) enum ConfigNeed {
 /// Classify how a command reaches a definition file.
 ///
 /// Exhaustive on purpose: adding a `Command` variant breaks this match and
-/// forces the command to declare its config needs (014: the missing
-/// classification is how `serve`/`compositor`/`stats` slipped past name
-/// validation once).
+/// forces the command to declare its config needs.
 pub(crate) fn needs_config(cmd: &Command) -> ConfigNeed {
     match cmd {
         // Handlers that load (or repair) a definition themselves for
         // special error handling, or that need no definition at all.
-        Command::Cache { .. }
-        | Command::InternalStdinWatchdog { .. }
-        | Command::Completions { .. }
-        | Command::CompleteNames
-        | Command::Init { .. }
-        | Command::Create { .. }
-        | Command::Profile { .. }
-        | Command::List { .. }
-        | Command::Info { .. }
-        | Command::Watch { .. }
-        | Command::Clone { .. }
-        | Command::Use { .. }
-        | Command::Migrate { .. }
-        | Command::History { .. }
-        | Command::Edit { .. }
-        | Command::Serve { .. }
-        | Command::Compositor { .. }
-        | Command::FindDefinition { .. }
-        | Command::Doctor { .. }
-        | Command::Publish { .. } => ConfigNeed::None,
+        Command::Cache(_)
+        | Command::InternalStdinWatchdog(_)
+        | Command::Completions(_)
+        | Command::Init(_)
+        | Command::Create(_)
+        | Command::Profile(_)
+        | Command::List(_)
+        | Command::Info(_)
+        | Command::Watch(_)
+        | Command::Clone(_)
+        | Command::Use(_)
+        | Command::Migrate(_)
+        | Command::History(_)
+        | Command::Edit(_)
+        | Command::Serve(_)
+        | Command::Compositor(_)
+        | Command::FindDefinition(_)
+        | Command::Doctor(_)
+        | Command::Publish(_) => ConfigNeed::None,
+
         // Arg-flagged modes that must not depend on shared resolution:
         // `--force` disables by name only, `--stale` removes containers
         // whose config is already gone, `--all` needs no target at all.
-        // A plain `remove` joins them: it deletes state that is known by
-        // name, so a definition the validator rejects must not block the
-        // removal — it resolves (and loads leniently) on its own.
-        Command::Disable { force: true, .. }
-        | Command::Remove { .. }
-        | Command::Stop { all: true, .. } => ConfigNeed::None,
-        Command::Config {
-            config_cmd: ConfigCommand::Set { .. } | ConfigCommand::Validate { .. },
-        } => ConfigNeed::None,
+        Command::Disable(args) if args.force => ConfigNeed::None,
+        Command::Remove(_) => ConfigNeed::None,
+        Command::Stop(args) if args.all => ConfigNeed::None,
+        Command::Config(args) => match &args.config_cmd {
+            ConfigCommand::Set(_) | ConfigCommand::Validate(_) => ConfigNeed::None,
+            ConfigCommand::Get(_) => ConfigNeed::Named(None),
+        },
 
         // One definition, whose name comes from the command line
         // (positional or subcommand) or the global chain.
-        Command::Build { name, .. }
-        | Command::Enable { name, .. }
-        | Command::Start { name, .. }
-        | Command::Restart { name, .. }
-        | Command::Status { name, .. }
-        | Command::Logs { name, .. }
-        | Command::Update { name, .. }
-        | Command::Diff { name, .. }
-        | Command::Restore { name, .. }
-        | Command::Rollback { name }
-        | Command::Inspect { name, .. }
-        | Command::Recover { name, .. }
-        | Command::Stats { name, .. }
-        | Command::Enter { name, .. } => ConfigNeed::Named(name.clone()),
-        Command::Disable {
-            name, force: false, ..
-        } => ConfigNeed::Named(name.clone()),
-        Command::Stop {
-            name, all: false, ..
-        } => ConfigNeed::Named(name.clone()),
-        Command::Config {
-            config_cmd: ConfigCommand::Get { .. },
-        }
-        | Command::Snapshot { .. }
-        | Command::Export { .. }
-        | Command::Dotfiles { .. }
-        | Command::Provision { .. }
-        | Command::Pull { .. } => ConfigNeed::Named(None),
+        Command::Build(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Enable(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Start(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Restart(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Status(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Logs(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Update(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Diff(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Restore(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Rollback(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Inspect(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Recover(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Stats(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Enter(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Disable(args) => ConfigNeed::Named(args.name.clone()),
+        Command::Stop(args) => ConfigNeed::Named(args.name.clone()),
+
+        Command::Snapshot(_)
+        | Command::Export(_)
+        | Command::Dotfiles(_)
+        | Command::Provision(_)
+        | Command::Pull(_) => ConfigNeed::Named(None),
 
         // No name of any kind in the command: only the global chain.
-        Command::Exec { .. } | Command::Run { .. } | Command::TranslatePath { .. } => {
-            ConfigNeed::All
-        }
+        Command::Exec(_) | Command::Run(_) | Command::TranslatePath(_) => ConfigNeed::All,
     }
 }
 
@@ -118,162 +106,165 @@ pub(crate) fn needs_config(cmd: &Command) -> ConfigNeed {
 /// new commands get the early clean error rather than a cryptic spawn
 /// failure deep in the stack.
 pub(crate) fn needs_podman(cmd: &Command) -> bool {
-    !matches!(
-        cmd,
-        Command::Completions { .. }
-            | Command::Profile { .. }
-            | Command::Serve { .. }
-            | Command::Compositor { .. }
-            | Command::CompleteNames
-            | Command::History { .. }
-            | Command::Info { .. }
-            | Command::Watch { .. }
-            | Command::Cache { .. }
-            | Command::InternalStdinWatchdog { .. }
-            | Command::Migrate { .. }
-            | Command::Publish { .. }
-            | Command::Dotfiles {
-                dotfiles_cmd: DotfilesCommand::Status { .. }
-            }
-            | Command::Provision {
-                provision_cmd: ProvisionCommand::Status { .. }
-            }
-    )
+    match cmd {
+        Command::Dotfiles(args) if matches!(args.dotfiles_cmd, DotfilesCommand::Status(_)) => false,
+        Command::Provision(args) if matches!(args.provision_cmd, ProvisionCommand::Status(_)) => {
+            false
+        }
+        _ => !matches!(
+            cmd,
+            Command::Completions(_)
+                | Command::Profile(_)
+                | Command::Serve(_)
+                | Command::Compositor(_)
+                | Command::History(_)
+                | Command::Info(_)
+                | Command::Watch(_)
+                | Command::Cache(_)
+                | Command::InternalStdinWatchdog(_)
+                | Command::Migrate(_)
+                | Command::Publish(_)
+        ),
+    }
 }
 
 /// The `--output` format the invoked command was asked for, including the
-/// nested `provision status` / `snapshot list` / `config` / `export list`
-/// readers. Used once so machine-mode failures can print the structured
-/// error envelope (pretty for `json`, one line for `ndjson`). Typed the
-/// same way as [`needs_config`]: adding a variant means deciding whether it
-/// speaks machine mode.
+/// nested readers. Used once so machine-mode failures can print the
+/// structured error envelope.
 pub(crate) fn command_output_format(cmd: &Command) -> Option<OutputFormat> {
     let is_machine =
         |output: &OutputFormat| matches!(output, OutputFormat::Json | OutputFormat::Ndjson);
     let format = match cmd {
-        Command::Status { output, .. }
-        | Command::Stats { output, .. }
-        | Command::Inspect { output, .. }
-        | Command::List { output, .. }
-        | Command::Info { output, .. }
-        | Command::Doctor { output, .. }
-        | Command::Diff { output, .. }
-        | Command::History { output, .. }
-        | Command::Config {
-            config_cmd:
-                ConfigCommand::Get { output, .. }
-                | ConfigCommand::Set { output, .. }
-                | ConfigCommand::Validate { output, .. },
-        }
-        | Command::Export {
-            export_cmd: ExportCommand::List { output },
-        }
-        | Command::Provision {
-            provision_cmd: ProvisionCommand::Status { output, .. },
-        }
-        | Command::Snapshot {
-            snapshot_cmd: SnapshotCommand::List { output, .. },
-        } => (*output).into(),
-        Command::Build { output, .. } | Command::Watch { output, .. } => (*output).into(),
-        Command::Publish { output, .. } => (*output).into(),
-        // Text-only commands. Grouped per variant so a new output format on
-        // any of them is a deliberate decision, not a default.
-        Command::Cache { .. }
-        | Command::InternalStdinWatchdog { .. }
-        | Command::Enable { .. }
-        | Command::Disable { .. }
-        | Command::Start { .. }
-        | Command::Stop { .. }
-        | Command::Restart { .. }
-        | Command::Exec { .. }
-        | Command::Run { .. }
-        | Command::Logs { .. }
-        | Command::Remove { .. }
-        | Command::Serve { .. }
-        | Command::Compositor { .. }
-        | Command::Enter { .. }
-        | Command::Create { .. }
-        | Command::Edit { .. }
-        | Command::Clone { .. }
-        | Command::Init { .. }
-        | Command::Update { .. }
-        | Command::Pull { .. }
-        | Command::Profile { .. }
-        | Command::Dotfiles {
-            dotfiles_cmd: DotfilesCommand::Sync { .. } | DotfilesCommand::Status { .. },
-        }
-        | Command::Provision {
-            provision_cmd: ProvisionCommand::Sync { .. },
-        }
-        | Command::Completions { .. }
-        | Command::Snapshot {
-            snapshot_cmd: SnapshotCommand::Create { .. } | SnapshotCommand::Prune { .. },
-        }
-        | Command::Restore { .. }
-        | Command::Rollback { .. }
-        | Command::Use { .. }
-        | Command::FindDefinition { .. }
-        | Command::Recover { .. }
-        | Command::TranslatePath { .. }
-        | Command::Migrate { .. }
-        | Command::CompleteNames
-        | Command::Export {
-            export_cmd:
-                ExportCommand::App { .. }
-                | ExportCommand::Bin { .. }
-                | ExportCommand::Clean
-                | ExportCommand::Remove { .. },
-        } => return None,
+        Command::Status(args) => args.output.into(),
+        Command::Stats(args) => args.output.into(),
+        Command::Inspect(args) => args.output.into(),
+        Command::List(args) => args.output.into(),
+        Command::Info(args) => args.output.into(),
+        Command::Doctor(args) => args.output.into(),
+        Command::Diff(args) => args.output.into(),
+        Command::History(args) => args.output.into(),
+        Command::Config(args) => match &args.config_cmd {
+            ConfigCommand::Get(get) => get.output.into(),
+            ConfigCommand::Set(set) => set.output.into(),
+            ConfigCommand::Validate(validate) => validate.output.into(),
+        },
+        Command::Export(args) => match &args.export_cmd {
+            ExportCommand::List(list) => list.output.into(),
+            _ => return None,
+        },
+        Command::Provision(args) => match &args.provision_cmd {
+            ProvisionCommand::Status(status) => status.output.into(),
+            ProvisionCommand::Sync(_) => return None,
+        },
+        Command::Snapshot(args) => match &args.snapshot_cmd {
+            SnapshotCommand::List(list) => list.output.into(),
+            _ => return None,
+        },
+        Command::Build(args) => args.output.into(),
+        Command::Watch(args) => args.output.into(),
+        Command::Publish(args) => args.output.into(),
+        Command::Cache(_)
+        | Command::InternalStdinWatchdog(_)
+        | Command::Enable(_)
+        | Command::Disable(_)
+        | Command::Start(_)
+        | Command::Stop(_)
+        | Command::Restart(_)
+        | Command::Exec(_)
+        | Command::Run(_)
+        | Command::Logs(_)
+        | Command::Remove(_)
+        | Command::Serve(_)
+        | Command::Compositor(_)
+        | Command::Enter(_)
+        | Command::Create(_)
+        | Command::Edit(_)
+        | Command::Clone(_)
+        | Command::Init(_)
+        | Command::Update(_)
+        | Command::Pull(_)
+        | Command::Profile(_)
+        | Command::Dotfiles(_)
+        | Command::Completions(_)
+        | Command::Restore(_)
+        | Command::Rollback(_)
+        | Command::Use(_)
+        | Command::FindDefinition(_)
+        | Command::Recover(_)
+        | Command::TranslatePath(_)
+        | Command::Migrate(_) => return None,
     };
     is_machine(&format).then_some(format)
 }
 
 /// Reject unsafe names before any command touches the filesystem or podman.
-///
-/// Names feed file paths (`quadlet_dir().join(name)`), unit names and podman
-/// arguments, so `.`, `..`, a leading `-` or a `/` must never get past here.
-/// Covers every place a name can enter: the global `-C`, positional names,
-/// `create --name`, `clone` (both names), profile names, and snapshot tags.
 pub(crate) fn validate_cli_names(cli: &Cli) -> Result<()> {
-    use podbox::cli::{CacheCommand, ProfileCommand, SnapshotCommand};
     use podbox::config::validate_container_name as check;
 
-    if let Some(name) = &cli.container {
+    if let Some(name) = &cli.global.container {
         check("container", name)?;
     }
     if let Some(name) = handlers::extract_positional_name(&cli.command) {
         check("container", &name)?;
     }
     match &cli.command {
-        Command::Create {
-            name: Some(name), ..
-        } => check("container", name)?,
-        Command::Init {
-            name: Some(name), ..
-        } => check("container", name)?,
-        Command::Clone { src, dst, .. } => {
-            check("container", src)?;
-            check("container", dst)?;
+        Command::Create(args) => {
+            if let Some(name) = &args.name {
+                check("container", name)?;
+            }
         }
-        Command::Restore { tag, .. } => check("snapshot tag", tag)?,
-        Command::Cache {
-            cache_cmd: CacheCommand::Prune {
-                name: Some(name), ..
-            },
-        } => check("cache", name)?,
-        Command::Profile { profile_cmd } => match profile_cmd {
-            ProfileCommand::Show { name } => check("profile", name)?,
-            ProfileCommand::Export { name, .. } => check("profile", name)?,
-            ProfileCommand::Import {
-                name: Some(name), ..
-            } => check("profile", name)?,
-            _ => {}
+        Command::Init(args) => {
+            if let Some(name) = &args.name {
+                check("container", name)?;
+            }
+        }
+        Command::Clone(args) => {
+            check("container", &args.src)?;
+            check("container", &args.dst)?;
+        }
+        Command::Restore(args) => check("snapshot tag", &args.tag)?,
+        Command::Cache(args) => {
+            if let CacheCommand::Prune(prune) = &args.cache_cmd
+                && let Some(name) = &prune.name
+            {
+                check("cache", name)?;
+            }
+        }
+        Command::Profile(args) => match &args.profile_cmd {
+            ProfileCommand::Show(show) => check("profile", &show.name)?,
+            ProfileCommand::Export(export) => check("profile", &export.name)?,
+            ProfileCommand::Import(import) => {
+                if let Some(name) = &import.name {
+                    check("profile", name)?;
+                }
+            }
+            ProfileCommand::List => {}
         },
-        Command::Snapshot {
-            snapshot_cmd: SnapshotCommand::Create { tag: Some(tag), .. },
-        } => check("snapshot tag", tag)?,
+        Command::Snapshot(args) => {
+            if let SnapshotCommand::Create(create) = &args.snapshot_cmd
+                && let Some(tag) = &create.tag
+            {
+                check("snapshot tag", tag)?;
+            }
+        }
         _ => {}
     }
+
+    // Cross-boundary relationship: Usage cannot express a relation between a
+    // subcommand flag and a flattened global, so keep Clap's intended rule
+    // explicit here. It maps through the existing argument-error exit code.
+    if let Command::Publish(args) = &cli.command
+        && args.list
+        && cli.global.dry_run
+    {
+        return Err(podbox::error::PodboxError::InvalidOptionValue {
+            option: "--list",
+            value: "with --dry-run".to_string(),
+            expected: "either --list or --dry-run, not both",
+        }
+        .into());
+    }
+
     Ok(())
 }
 

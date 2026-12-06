@@ -19,74 +19,51 @@ use super::publish;
 pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -> Result<()> {
     let dry = ctx.dry_run;
     match &cli.command {
-        Command::InternalStdinWatchdog { parent_pid } => {
-            commands::runtime::run_stdin_watchdog(*parent_pid)
+        Command::InternalStdinWatchdog(args) => {
+            commands::runtime::run_stdin_watchdog(args.parent_pid)
         }
 
-        Command::Completions { shell, abbrs } => {
-            commands::definition::run_completions((*shell).into(), *abbrs)
+        Command::Completions(args) => commands::definition::run_completions(args.shell, args.abbrs),
+
+        Command::History(args) => {
+            commands::history::run_history(args.name.clone(), args.limit, args.output.into())
         }
 
-        Command::CompleteNames => commands::definition::run_complete_names(),
-
-        Command::History {
-            name,
-            limit,
-            output,
-        } => commands::history::run_history(name.clone(), *limit, (*output).into()),
-
-        Command::Cache { cache_cmd } => {
-            let yes = matches!(cache_cmd, CacheCommand::Prune { yes, .. } if *yes);
-            commands::cache::run(cache_cmd, dry, yes)
+        Command::Cache(args) => {
+            let yes = matches!(&args.cache_cmd, CacheCommand::Prune(prune) if prune.yes);
+            commands::cache::run(&args.cache_cmd, dry, yes)
         }
 
-        Command::Init {
-            image,
-            name,
-            interactive,
-            profile,
-        } => commands::create::run_init(
+        Command::Init(args) => commands::create::run_init(
             dry,
-            image.as_deref(),
-            name.as_deref(),
-            *interactive,
-            profile.as_deref(),
+            args.image.as_deref(),
+            args.name.as_deref(),
+            args.interactive,
+            args.profile.as_deref(),
         ),
 
-        Command::Create {
-            image,
-            import,
-            name,
-            packages,
-            no_start,
-            edit,
-            yes,
-        } => commands::create::run_create(
+        Command::Create(args) => commands::create::run_create(
             dry,
-            image.as_deref(),
-            import.as_deref(),
-            name.as_deref(),
-            packages.as_deref(),
-            *no_start,
-            *edit,
-            *yes,
+            args.image.as_deref(),
+            args.import.as_deref(),
+            args.name.as_deref(),
+            args.packages.as_deref(),
+            args.no_start,
+            args.edit,
+            args.yes,
         ),
 
-        Command::Profile { profile_cmd } => handlers::run_profile_command(profile_cmd, dry),
+        Command::Profile(args) => handlers::run_profile_command(&args.profile_cmd, dry),
 
-        Command::List { output } => commands::definition::run_list((*output).into()),
+        Command::List(args) => commands::definition::run_list(args.output.into()),
 
-        Command::Info { output } => commands::info::run_info((*output).into()),
+        Command::Info(args) => commands::info::run_info(args.output.into()),
 
-        Command::Watch {
-            name,
-            interval,
-            output,
-        } => commands::watch::run_watch(
-            name.clone().or_else(|| cli.container.clone()),
-            cli.config.clone(),
-            *interval,
-            (*output).into(),
+        Command::Watch(args) => commands::watch::run_watch(
+            args.name.clone().or_else(|| cli.global.container.clone()),
+            cli.global.config.clone(),
+            args.interval,
+            args.output.into(),
             dry,
         ),
 
@@ -94,129 +71,118 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
         // broken config still gets a precise report (or a fix) instead of
         // dying in shared resolution. `--config` wins when given, otherwise
         // `-C` / active context / auto-detect.
-        Command::Config {
-            config_cmd: ConfigCommand::Set { key, value, output },
-        } => {
-            let path = match &cli.config {
-                Some(p) => p.clone(),
-                None => resolve::resolve_config_path(cli.container.as_deref())
-                    .map_err(ConfigResolveError::into_report)?,
-            };
-            commands::config::run_set(&path, key, value, dry, (*output).into())
-        }
-        Command::Config {
-            config_cmd: ConfigCommand::Validate { name, output },
-        } => {
-            let target = name.as_deref().or(cli.container.as_deref());
-            let path = match &cli.config {
-                Some(p) => p.clone(),
-                None => {
-                    resolve::resolve_config_path(target).map_err(ConfigResolveError::into_report)?
-                }
-            };
-            commands::config::run_validate(&path, (*output).into())
-        }
+        Command::Config(args) => match &args.config_cmd {
+            ConfigCommand::Set(set) => {
+                let path = match &cli.global.config {
+                    Some(path) => path.clone(),
+                    None => resolve::resolve_config_path(cli.global.container.as_deref())
+                        .map_err(ConfigResolveError::into_report)?,
+                };
+                commands::config::run_set(&path, &set.key, &set.value, dry, set.output.into())
+            }
+            ConfigCommand::Validate(validate) => {
+                let target = validate.name.as_deref().or(cli.global.container.as_deref());
+                let path = match &cli.global.config {
+                    Some(path) => path.clone(),
+                    None => resolve::resolve_config_path(target)
+                        .map_err(ConfigResolveError::into_report)?,
+                };
+                commands::config::run_validate(&path, validate.output.into())
+            }
+            ConfigCommand::Get(_) => Ok(()),
+        },
 
-        Command::Clone {
-            src,
-            dst,
-            copy_home,
-        } => commands::clone::run_clone(src, dst, *copy_home, dry),
-
-        Command::Use { name, clear } => commands::context::run_use(name.clone(), *clear, dry),
-
-        Command::Migrate { force } => {
-            commands::migrate::run_migrate(commands::migrate::MigrateOpts {
-                dry_run: dry,
-                force: *force,
-            })
+        Command::Clone(args) => {
+            commands::clone::run_clone(&args.src, &args.dst, args.copy_home, dry)
         }
 
-        Command::Edit { name: _, rebuild } => handlers::run_edit(dry, target.as_deref(), *rebuild),
+        Command::Use(args) => commands::context::run_use(args.name.clone(), args.clear, dry),
+
+        Command::Migrate(args) => commands::migrate::run_migrate(commands::migrate::MigrateOpts {
+            dry_run: dry,
+            force: args.force,
+        }),
+
+        Command::Edit(args) => handlers::run_edit(dry, target.as_deref(), args.rebuild),
 
         // Systemd runs these with the box name in the unit. They load that
         // config directly: generic resolution would ignore the name and
         // could fail on other boxes' configs (several configs, no `.active`).
-        Command::Serve { name } => commands::serve::run_serve(cli.config.as_ref(), name, dry),
+        Command::Serve(args) => {
+            commands::serve::run_serve(cli.global.config.as_ref(), &args.name, dry)
+        }
 
-        Command::Compositor { name } => {
-            let config_path = podbox::config::find_by_runtime_or_stem(name)
-                .ok_or_else(|| podbox::config::missing_config_error(name))?;
+        Command::Compositor(args) => {
+            let config_path = podbox::config::find_by_runtime_or_stem(&args.name)
+                .ok_or_else(|| podbox::config::missing_config_error(&args.name))?;
             let config = podbox::config::Config::load(&config_path)?;
-            podbox::compositor::run_compositor(&config, name)
+            podbox::compositor::run_compositor(&config, &args.name)
         }
 
-        Command::FindDefinition { .. } => {
-            commands::definition::run_find_definition(target.as_deref())
-        }
+        Command::FindDefinition(_) => commands::definition::run_find_definition(target.as_deref()),
 
-        Command::Disable { force: true, .. } => {
-            let n = target
+        Command::Disable(args) if args.force => {
+            let name = target
                 .as_deref()
                 .context("--force requires a container name (positional, -C, PODBOX_CONTAINER env, or active context)")?
                 .to_string();
-            commands::lifecycle::run_disable(&n, dry)
+            commands::lifecycle::run_disable(&name, dry)
         }
 
-        Command::Remove {
-            stale: true, force, ..
-        } => commands::lifecycle::run_remove_stale(dry, *force),
+        Command::Remove(args) if args.stale => {
+            commands::lifecycle::run_remove_stale(dry, args.force)
+        }
 
         // A plain remove needs only the facts a definition carries (home,
         // quadlet flag), not a valid definition: load leniently so legacy
         // definitions that fail strict validation can still be deleted.
-        Command::Remove {
-            name: _,
-            home,
-            force,
-            remove_config,
-            stale: false,
-        } => {
+        Command::Remove(args) => {
             let (config, name) = resolve::resolve_config_lenient(cli, target)
                 .map_err(ConfigResolveError::into_report)?;
-            commands::lifecycle::run_remove(&config, &name, dry, *home, *force, *remove_config)
+            commands::lifecycle::run_remove(
+                &config,
+                &name,
+                dry,
+                args.home,
+                args.force,
+                args.remove_config,
+            )
         }
 
         // `stop --all` needs no target: it enumerates running containers itself.
-        Command::Stop { all: true, .. } => commands::lifecycle::run_stop_all(dry),
+        Command::Stop(args) if args.all => commands::lifecycle::run_stop_all(dry),
 
-        Command::Doctor {
-            name: _,
-            fix,
-            yes,
-            output,
-        } => dispatch_doctor(ctx, cli, target, *fix, *yes, (*output).into()),
+        Command::Doctor(args) => {
+            dispatch_doctor(ctx, cli, target, args.fix, args.yes, args.output.into())
+        }
 
-        Command::Publish { .. } => publish::run_publish(cli, dry),
+        Command::Publish(_) => publish::run_publish(cli, dry),
 
         // Mirror arms: these (arg-flagged) modes go through shared
         // resolution instead, see `needs_config`.
-        Command::Disable { force: false, .. }
-        | Command::Stop { all: false, .. }
-        | Command::Config {
-            config_cmd: ConfigCommand::Get { .. },
-        }
-        | Command::Build { .. }
-        | Command::Enable { .. }
-        | Command::Start { .. }
-        | Command::Restart { .. }
-        | Command::Exec { .. }
-        | Command::Run { .. }
-        | Command::Status { .. }
-        | Command::Stats { .. }
-        | Command::Logs { .. }
-        | Command::Diff { .. }
-        | Command::Snapshot { .. }
-        | Command::Restore { .. }
-        | Command::Rollback { .. }
-        | Command::Inspect { .. }
-        | Command::Export { .. }
-        | Command::Update { .. }
-        | Command::Pull { .. }
-        | Command::Enter { .. }
-        | Command::Dotfiles { .. }
-        | Command::Provision { .. }
-        | Command::Recover { .. }
-        | Command::TranslatePath { .. } => Ok(()),
+        Command::Disable(_)
+        | Command::Stop(_)
+        | Command::Build(_)
+        | Command::Enable(_)
+        | Command::Start(_)
+        | Command::Restart(_)
+        | Command::Exec(_)
+        | Command::Run(_)
+        | Command::Status(_)
+        | Command::Stats(_)
+        | Command::Logs(_)
+        | Command::Diff(_)
+        | Command::Snapshot(_)
+        | Command::Restore(_)
+        | Command::Rollback(_)
+        | Command::Inspect(_)
+        | Command::Export(_)
+        | Command::Update(_)
+        | Command::Pull(_)
+        | Command::Enter(_)
+        | Command::Dotfiles(_)
+        | Command::Provision(_)
+        | Command::Recover(_)
+        | Command::TranslatePath(_) => Ok(()),
     }
 }

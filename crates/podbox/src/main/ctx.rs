@@ -16,7 +16,7 @@ pub(crate) struct Ctx {
 impl Ctx {
     pub(crate) fn from_cli(cli: &Cli) -> Self {
         Self {
-            dry_run: cli.dry_run,
+            dry_run: cli.global.dry_run,
         }
     }
 }

@@ -34,7 +34,7 @@ pub(super) fn dispatch_doctor(
                 && err.is_bare_memory()
                 && commands::runtime::try_fix_bare_memory_for_target(
                     target.as_deref(),
-                    cli.config.as_deref(),
+                    cli.global.config.as_deref(),
                     apply_fix,
                     yes,
                 )?

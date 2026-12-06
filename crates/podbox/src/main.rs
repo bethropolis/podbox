@@ -4,10 +4,11 @@
 //! single config-resolution chain, [`handlers`] holds shared command
 //! helpers, and [`ctx`] threads dispatch-level flags into handlers.
 
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use clap::Parser;
+use usage_rs::embedded::Outcome;
 
 use podbox::cli::Cli;
 use podbox::error::PodboxError;
@@ -53,7 +54,21 @@ fn init_tracing(verbosity: u8) {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let argv: Vec<OsString> = std::env::args_os().skip(1).collect();
+    match Cli::embedded_outcome_paletted(&argv, podbox::cli::help_palette()) {
+        Outcome::Parsed(cli) => run_main(cli),
+        Outcome::Exit(exit) => {
+            if exit.stderr {
+                eprint!("{}", exit.text);
+            } else {
+                print!("{}", exit.text);
+            }
+            ExitCode::from(u8::try_from(exit.code).unwrap_or(1))
+        }
+    }
+}
+
+fn run_main(cli: Cli) -> ExitCode {
     let format = dispatch::command_output_format(&cli.command);
     if let Err(e) = run(cli) {
         // Contract: in JSON mode failures also print a structured error on
@@ -142,14 +157,14 @@ fn exit_code_for_error(err: &anyhow::Error) -> ExitCode {
 }
 
 fn run(mut cli: Cli) -> Result<()> {
-    ui::set_quiet(cli.quiet);
-    ui::set_verbose(cli.verbose);
-    init_tracing(cli.verbose);
+    ui::set_quiet(cli.global.quiet);
+    ui::set_verbose(cli.global.verbose);
+    init_tracing(cli.global.verbose);
 
     // `exec` / `run` accept an optional leading container name (podman-style).
     // Must run before config resolution so the promoted name wins over
     // PODBOX_CONTAINER / active context, but never overrides an explicit -C.
-    handlers::promote_leading_container_name(&mut cli.command, &mut cli.container);
+    handlers::promote_leading_container_name(&mut cli.command, &mut cli.global.container);
     dispatch::validate_cli_names(&cli)?;
 
     // Exit early if podman is not installed — clean error instead of a cryptic
@@ -159,7 +174,7 @@ fn run(mut cli: Cli) -> Result<()> {
     }
 
     let ctx = Ctx::from_cli(&cli);
-    let target = dispatch::target_name(&cli.command, cli.container.as_deref());
+    let target = dispatch::target_name(&cli.command, cli.global.container.as_deref());
     // `$PODBOX_CONTAINER` and the active context enter after
     // `validate_cli_names`, so validate the resolved target too.
     if let Some(name) = &target {

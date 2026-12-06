@@ -1,26 +1,24 @@
-//! Pre-migration parser contract.
-//!
-//! These tests pin the Clap-era command shape before the Usage-RS migration.
-//! Phase 2 will port them to `usage_rs::test` while keeping the same cases.
+//! Parser contract kept stable across the Usage-RS migration.
 
 use std::path::PathBuf;
 
-use clap::Parser;
+use usage_rs::test;
 
 use podbox::cli::{
     Cli, Command, ConfigCommand, ExportCommand, ExportTarget, OutputFormat, ProfileCommand,
     ProvisionCommand, PublishEngine, PublishFormat, Shell, SnapshotCommand, StreamFormat, TextJson,
 };
 
-fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
-    Cli::try_parse_from(std::iter::once("podbox").chain(args.iter().copied()))
+fn parse(args: &[&str]) -> Result<Cli, String> {
+    let words = test::argv(args);
+    test::parse(Cli::spec(), &words.words(), Cli::parse_from)
 }
 
 fn parsed(args: &[&str]) -> Cli {
     parse(args).unwrap_or_else(|e| panic!("{args:?} should parse: {e}"))
 }
 
-fn rejected(args: &[&str]) -> clap::Error {
+fn rejected(args: &[&str]) -> String {
     match parse(args) {
         Ok(_) => panic!("{args:?} should be rejected"),
         Err(error) => error,
@@ -51,19 +49,23 @@ fn global_options_work_before_and_after_the_subcommand() {
     ]);
 
     for cli in [before, after] {
-        assert_eq!(cli.config, Some(PathBuf::from("custom.toml")));
-        assert!(cli.dry_run);
-        assert_eq!(cli.container.as_deref(), Some("dev"));
-        assert!(cli.quiet);
-        assert_eq!(cli.verbose, 2);
+        assert_eq!(cli.global.config, Some(PathBuf::from("custom.toml")));
+        assert!(cli.global.dry_run);
+        assert_eq!(cli.global.container.as_deref(), Some("dev"));
+        assert!(cli.global.quiet);
+        assert_eq!(cli.global.verbose, 2);
         assert!(matches!(
             cli.command,
-            Command::Status {
-                output: TextJson::Text,
-                ..
-            }
+            Command::Status(args) if args.output == TextJson::Text
         ));
     }
+}
+
+#[test]
+fn unknown_flags_are_rejected_at_root_and_subcommands() {
+    rejected(&["--bogus"]);
+    rejected(&["status", "--bogus"]);
+    rejected(&["exec", "--bogus"]);
 }
 
 #[test]
@@ -74,23 +76,23 @@ fn verbose_accepts_repeated_short_and_long_flags() {
         vec!["--verbose", "--verbose", "info"],
     ] {
         let cli = parsed(&args);
-        assert_eq!(cli.verbose, 2, "{args:?}");
+        assert_eq!(cli.global.verbose, 2, "{args:?}");
     }
 }
 
 #[test]
 fn exec_preserves_arbitrary_command_arguments() {
     let cli = parsed(&["exec", "-C", "dev", "--", "htop", "--sort-key=CPU"]);
-    let Command::Exec { args, .. } = cli.command else {
+    let Command::Exec(args) = cli.command else {
         panic!("expected exec");
     };
-    assert_eq!(args, ["htop", "--sort-key=CPU"]);
+    assert_eq!(args.args, ["htop", "--sort-key=CPU"]);
 
     let cli = parsed(&["exec", "dev", "ls", "-la"]);
-    let Command::Exec { args, .. } = cli.command else {
+    let Command::Exec(args) = cli.command else {
         panic!("expected exec");
     };
-    assert_eq!(args, ["dev", "ls", "-la"]);
+    assert_eq!(args.args, ["dev", "ls", "-la"]);
 }
 
 #[test]
@@ -99,43 +101,43 @@ fn run_preserves_application_arguments() {
     rejected(&["run", "-C", "dev", "firefox", "--new-window"]);
 
     let cli = parsed(&["run", "-C", "dev", "firefox", "--", "--new-window"]);
-    let Command::Run { app, app_args, .. } = cli.command else {
+    let Command::Run(args) = cli.command else {
         panic!("expected run");
     };
-    assert_eq!(app, "firefox");
-    assert_eq!(app_args, ["--new-window"]);
+    assert_eq!(args.app, "firefox");
+    assert_eq!(args.app_args, ["--new-window"]);
 
     let cli = parsed(&["run", "--", "firefox", "--new-window"]);
-    let Command::Run { app, app_args, .. } = cli.command else {
+    let Command::Run(args) = cli.command else {
         panic!("expected run");
     };
-    assert_eq!(app, "firefox");
-    assert_eq!(app_args, ["--new-window"]);
+    assert_eq!(args.app, "firefox");
+    assert_eq!(args.app_args, ["--new-window"]);
 
     let cli = parsed(&["run", "dev", "gedit", "~/notes.txt"]);
-    let Command::Run { app, app_args, .. } = cli.command else {
+    let Command::Run(args) = cli.command else {
         panic!("expected run");
     };
-    assert_eq!(app, "dev");
-    assert_eq!(app_args, ["gedit", "~/notes.txt"]);
+    assert_eq!(args.app, "dev");
+    assert_eq!(args.app_args, ["gedit", "~/notes.txt"]);
 }
 
 #[test]
 fn repeatable_flags_still_collect_every_value() {
     let cli = parsed(&["exec", "-e", "A=1", "-e", "B=2", "--", "true"]);
-    let Command::Exec { env, .. } = cli.command else {
+    let Command::Exec(args) = cli.command else {
         panic!("expected exec");
     };
-    assert_eq!(env, ["A=1", "B=2"]);
+    assert_eq!(args.env, ["A=1", "B=2"]);
 
     let cli = parsed(&["provision", "sync", "--step", "one", "--step", "two"]);
-    let Command::Provision {
-        provision_cmd: ProvisionCommand::Sync { steps, .. },
-    } = cli.command
-    else {
+    let Command::Provision(args) = cli.command else {
+        panic!("expected provision");
+    };
+    let ProvisionCommand::Sync(sync) = args.provision_cmd else {
         panic!("expected provision sync");
     };
-    assert_eq!(steps, ["one", "two"]);
+    assert_eq!(sync.steps, ["one", "two"]);
 }
 
 #[test]
@@ -182,77 +184,90 @@ fn argument_relationships_are_enforced() {
     parsed(&["export", "bin", "--all"]);
 
     rejected(&["publish", "--push", "--no-push"]);
-    // Today Clap accepts this pair because the conflict is declared on the
-    // subcommand and `--dry-run` is a root global. Usage will need a
-    // post-parse check to enforce the documented relationship.
-    parsed(&["--dry-run", "publish", "--list"]);
+}
+
+#[test]
+fn publish_list_and_global_dry_run_are_rejected_by_application_validation() {
+    // Usage cannot express this across the flattened global boundary; the
+    // relationship is preserved by `validate_cli_names`.
+    let out = assert_cmd::Command::cargo_bin("podbox")
+        .unwrap()
+        .args(["--dry-run", "publish", "--list"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("either --list or --dry-run"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
 fn defaults_and_narrow_output_enums_are_unchanged() {
     let cli = parsed(&["start"]);
-    let Command::Start { timeout, .. } = cli.command else {
+    let Command::Start(args) = cli.command else {
         panic!("expected start");
     };
-    assert_eq!(timeout, 30);
+    assert_eq!(args.timeout, 30);
 
     let cli = parsed(&["history"]);
-    let Command::History { limit, output, .. } = cli.command else {
+    let Command::History(args) = cli.command else {
         panic!("expected history");
     };
-    assert_eq!(limit, 25);
-    assert!(matches!(output, TextJson::Text));
+    assert_eq!(args.limit, 25);
+    assert!(matches!(args.output, TextJson::Text));
 
     let cli = parsed(&["snapshot", "prune"]);
-    let Command::Snapshot {
-        snapshot_cmd: SnapshotCommand::Prune { keep, .. },
-    } = cli.command
-    else {
+    let Command::Snapshot(args) = cli.command else {
+        panic!("expected snapshot");
+    };
+    let SnapshotCommand::Prune(prune) = args.snapshot_cmd else {
         panic!("expected snapshot prune");
     };
-    assert_eq!(keep, 5);
+    assert_eq!(prune.keep, 5);
 
     let cli = parsed(&["status"]);
-    let Command::Status { output, .. } = cli.command else {
+    let Command::Status(args) = cli.command else {
         panic!("expected status");
     };
-    assert!(matches!(output, TextJson::Text));
+    assert!(matches!(args.output, TextJson::Text));
 
     let cli = parsed(&["stats"]);
-    let Command::Stats { output, .. } = cli.command else {
+    let Command::Stats(args) = cli.command else {
         panic!("expected stats");
     };
-    assert!(matches!(output, TextJson::Text));
+    assert!(matches!(args.output, TextJson::Text));
 
     let cli = parsed(&["inspect"]);
-    let Command::Inspect { output, .. } = cli.command else {
+    let Command::Inspect(args) = cli.command else {
         panic!("expected inspect");
     };
-    assert!(matches!(output, TextJson::Text));
+    assert!(matches!(args.output, TextJson::Text));
 
     let cli = parsed(&["doctor"]);
-    let Command::Doctor { output, .. } = cli.command else {
+    let Command::Doctor(args) = cli.command else {
         panic!("expected doctor");
     };
-    assert!(matches!(output, TextJson::Text));
+    assert!(matches!(args.output, TextJson::Text));
 
     let cli = parsed(&["build"]);
-    let Command::Build { output, .. } = cli.command else {
+    let Command::Build(args) = cli.command else {
         panic!("expected build");
     };
-    assert!(matches!(output, StreamFormat::Text));
+    assert!(matches!(args.output, StreamFormat::Text));
 
     let cli = parsed(&["watch"]);
-    let Command::Watch { output, .. } = cli.command else {
+    let Command::Watch(args) = cli.command else {
         panic!("expected watch");
     };
-    assert!(matches!(output, StreamFormat::Ndjson));
+    assert!(matches!(args.output, StreamFormat::Ndjson));
 
     let cli = parsed(&["publish"]);
-    let Command::Publish { output, .. } = cli.command else {
+    let Command::Publish(args) = cli.command else {
         panic!("expected publish");
     };
-    assert!(matches!(output, PublishFormat::Text));
+    assert!(matches!(args.output, PublishFormat::Text));
 }
 
 #[test]
@@ -266,75 +281,71 @@ fn value_enums_reject_values_a_command_does_not_support() {
 
 #[test]
 fn aliases_and_hidden_internal_commands_still_resolve() {
-    assert!(matches!(parsed(&["rm"]).command, Command::Remove { .. }));
-    assert!(matches!(parsed(&["shell"]).command, Command::Enter { .. }));
-    assert!(matches!(parsed(&["ls"]).command, Command::List { .. }));
+    assert!(matches!(parsed(&["rm"]).command, Command::Remove(_)));
+    assert!(matches!(parsed(&["shell"]).command, Command::Enter(_)));
+    assert!(matches!(parsed(&["ls"]).command, Command::List(_)));
 
     assert!(matches!(
-        parsed(&["__complete-names"]).command,
-        Command::CompleteNames
-    ));
-    assert!(matches!(
         parsed(&["serve", "dev"]).command,
-        Command::Serve { .. }
+        Command::Serve(_)
     ));
     assert!(matches!(
         parsed(&["compositor", "dev"]).command,
-        Command::Compositor { .. }
+        Command::Compositor(_)
     ));
     assert!(matches!(
         parsed(&["internal-stdin-watchdog", "42"]).command,
-        Command::InternalStdinWatchdog { parent_pid: 42 }
+        Command::InternalStdinWatchdog(args) if args.parent_pid == 42
     ));
 }
 
 #[test]
 fn hidden_remove_alias_still_sets_home() {
     let cli = parsed(&["remove", "--all"]);
-    let Command::Remove { home, .. } = cli.command else {
+    let Command::Remove(args) = cli.command else {
         panic!("expected remove");
     };
-    assert!(home);
+    assert!(args.home);
 }
 
 #[test]
 fn nested_command_shapes_are_stable() {
     let cli = parsed(&["config", "get", "container.memory", "--output", "json"]);
-    let Command::Config {
-        config_cmd: ConfigCommand::Get { key, output },
-    } = cli.command
-    else {
+    let Command::Config(args) = cli.command else {
+        panic!("expected config");
+    };
+    let ConfigCommand::Get(get) = args.config_cmd else {
         panic!("expected config get");
     };
-    assert_eq!(key, "container.memory");
-    assert!(matches!(output, TextJson::Json));
+    assert_eq!(get.key, "container.memory");
+    assert!(matches!(get.output, TextJson::Json));
 
     let cli = parsed(&["export", "remove", "bin", "rg"]);
-    let Command::Export {
-        export_cmd: ExportCommand::Remove { target, item },
-    } = cli.command
-    else {
+    let Command::Export(args) = cli.command else {
+        panic!("expected export");
+    };
+    let ExportCommand::Remove(remove) = args.export_cmd else {
         panic!("expected export remove");
     };
-    assert_eq!(target, ExportTarget::Bin);
-    assert_eq!(item, "rg");
+    assert_eq!(remove.target, ExportTarget::Bin);
+    assert_eq!(remove.item, "rg");
 
     let cli = parsed(&["profile", "export", "fedora", "--output", "fedora.toml"]);
-    let Command::Profile {
-        profile_cmd: ProfileCommand::Export { name, output },
-    } = cli.command
-    else {
+    let Command::Profile(args) = cli.command else {
+        panic!("expected profile");
+    };
+    let ProfileCommand::Export(export) = args.profile_cmd else {
         panic!("expected profile export");
     };
-    assert_eq!(name, "fedora");
-    assert_eq!(output, Some(PathBuf::from("fedora.toml")));
+    assert_eq!(export.name, "fedora");
+    assert_eq!(export.output, Some(PathBuf::from("fedora.toml")));
 
     let cli = parsed(&["completions", "fish"]);
-    let Command::Completions { shell, abbrs } = cli.command else {
+    let Command::Completions(args) = cli.command else {
         panic!("expected completions");
     };
-    assert!(matches!(shell, Shell::Fish));
-    assert!(!abbrs);
+    assert_eq!(args.shell, Shell::Fish);
+    assert!(!args.abbrs);
 }
 
 #[test]
@@ -353,8 +364,8 @@ fn broad_output_format_conversion_is_preserved() {
     ));
 
     let cli = parsed(&["publish", "--engine", "buildx"]);
-    let Command::Publish { engine, .. } = cli.command else {
+    let Command::Publish(args) = cli.command else {
         panic!("expected publish");
     };
-    assert_eq!(engine, Some(PublishEngine::Buildx));
+    assert_eq!(args.engine, Some(PublishEngine::Buildx));
 }

@@ -123,6 +123,23 @@ the site and regenerates the search index; don't edit
   included). Ideas are fine, so re-implement from a description.
 - Security issues: don't open a public issue. See [SECURITY.md](SECURITY.md).
 
+## CLI metadata
+
+The command tree is declared with Usage-RS. Its generated spec is the
+portable source for completions, docs, and manpages:
+
+```bash
+cargo install usage-cli --locked
+cargo run -- __usage_spec__ > podbox.usage.kdl
+usage lint podbox.usage.kdl
+# Optional review output; docs/cli.md is hand-maintained today.
+usage generate markdown --file podbox.usage.kdl --out-file /tmp/podbox-cli.md
+usage generate manpage --file podbox.usage.kdl > /tmp/podbox.1
+```
+
+The KDL spec and the `usage lint` result must stay valid whenever CLI
+metadata changes.
+
 ## Versioning and releases
 
 ```bash

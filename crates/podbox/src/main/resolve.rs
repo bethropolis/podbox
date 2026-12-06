@@ -161,7 +161,7 @@ pub(crate) fn resolve_config(
     cli: &Cli,
     target_name: Option<String>,
 ) -> std::result::Result<(Config, String), ConfigResolveError> {
-    let config = match &cli.config {
+    let config = match &cli.global.config {
         // A missing explicit path is an error, never the embedded default:
         // `--config typo.toml rm --force` must not act on some other box.
         Some(path) => {
@@ -196,7 +196,7 @@ pub(crate) fn resolve_config_lenient(
     cli: &Cli,
     target_name: Option<String>,
 ) -> std::result::Result<(Config, String), ConfigResolveError> {
-    let config = match &cli.config {
+    let config = match &cli.global.config {
         Some(path) => {
             if !path.is_file() {
                 return Err(ConfigResolveError::Invalid {
@@ -255,7 +255,7 @@ fn lookup_path_with_wizard(
                     // wizard; nothing special left to add here.
                     return Err(err);
                 }
-                crate::commands::create::run_init(cli.dry_run, None, None, true, None)
+                crate::commands::create::run_init(cli.global.dry_run, None, None, true, None)
                     .map_err(ConfigResolveError::Report)?;
                 // Continue with the config the wizard wrote, not the embedded
                 // default. The retry sees a non-empty list, so it cannot loop.
@@ -305,7 +305,7 @@ fn load_lenient_by_lookup(
 fn needs_image_labels(cmd: &Command) -> bool {
     matches!(
         cmd,
-        Command::Build { .. } | Command::Enable { .. } | Command::Update { .. }
+        Command::Build(_) | Command::Enable(_) | Command::Update(_)
     )
 }
 

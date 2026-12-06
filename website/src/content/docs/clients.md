@@ -228,7 +228,7 @@ Data goes to stdout. Diagnostics go to stderr. A client should show stderr to
 the user, and should not parse it.
 
 In JSON mode, failures also print a structured error on stdout with the
-same exit code. **Today** (except argument-parse errors, which clap reports
+same exit code. **Today** (except argument-parse errors, which Usage reports
 on stderr with exit code 2):
 
 ```json

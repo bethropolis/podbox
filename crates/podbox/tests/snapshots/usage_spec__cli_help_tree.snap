@@ -1,0 +1,1686 @@
+---
+source: crates/podbox/tests/usage_spec.rs
+expression: "test::help_tree(Cli::spec(), Page::Long)"
+---
+=== podbox ===
+podbox 0.9.9
+Podman-native container environment manager
+
+Usage: podbox [FLAGS] <SUBCOMMAND>
+
+Commands:
+  create           Create and start a container from a profile, image, or
+                   imported TOML in one step.
+  init             Initialize a new container config.
+  profile          Manage container profiles.
+  enter            Open an interactive shell in the container. [aliases: shell]
+  exec             Execute a command in the container.
+  run              Run a GUI application in the container (detached).
+  start            Start the container.
+  stop             Stop the container.
+  list             List all managed containers. [aliases: ls]
+  restart          Restart the container (systemd unit, or `podman restart`
+                   without one).
+  status           Show container status.
+  info             Show podbox/podman versions and client-contract capabilities.
+  edit             Open the container config in your preferred editor.
+  build            Build the container image from the definition.
+  enable           Install Quadlet systemd files and enable the container.
+  disable          Disable and remove Quadlet systemd files.
+  update           Pull the latest image and restart the container.
+  pull             Pull a prebuilt image without building.
+  diff             Compare declared packages against the running container.
+  logs             Show container logs.
+  inspect          Inspect container configuration, generated Quadlet, or
+                   computed environment.
+  stats            Show resource usage for the container (wraps podman stats).
+  doctor           Run diagnostic checks.
+  find-definition  Find the definition file that would be used.
+  recover          Guided repair for a container that won't start.
+  history          Show the recent lifecycle action history.
+  watch            Stream container status changes as newline-delimited JSON.
+  clone            Clone an existing container config to a new name.
+  snapshot         Snapshot the current container state as a tagged image.
+  restore          Restore a container from a snapshot.
+  rollback         Roll back to the image captured before the last update or
+                   rebuild.
+  export           Export a .desktop app or binary shim to the host.
+  cache            Manage persistent shared cache volumes.
+  remove           Remove the container. [aliases: rm]
+  publish          Build prebuilt OCI images from a manifest.
+  use              Set or show active context.
+  migrate          Migrate legacy config files from ~/.config/podbox/ to
+                   ~/.config/podbox/profiles/
+  config           Read and change container configuration without hand-editing
+                   TOML.
+  completions      Generate shell completions.
+  translate-path   Translate a path between host and container.
+  dotfiles         Provision or inspect configured dotfiles.
+  provision        Run one-shot guest provisioning steps.
+
+Flags:
+  -h, --help                   Print help
+  -V, --version                Print version
+
+Global options:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+Common workflow:
+podbox create <profile> Create and start a prebuilt environment
+podbox enter Open a shell in the active container
+podbox list Show managed containers
+podbox doctor Diagnose host and container issues
+
+=== podbox cache ===
+Manage persistent shared cache volumes.
+
+Usage: podbox cache <SUBCOMMAND>
+
+Commands:
+  list   List provisioned shared caches and their attachments.
+  prune  Remove one cache volume, or prompt before removing all caches (`--yes`
+         skips the prompt, also for stdin that is not a terminal).
+  help   Print this message or the help of the given subcommand(s)
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox cache list ===
+List provisioned shared caches and their attachments.
+
+Usage: podbox cache list
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox cache prune ===
+Remove one cache volume, or prompt before removing all caches (`--yes` skips the
+prompt, also for stdin that is not a terminal).
+
+Usage: podbox cache prune [--yes] [NAME]
+
+Arguments:
+  [NAME]  Restrict pruning to this shared cache (omit for all of them).
+
+Flags:
+      --yes                    Skip the confirmation prompt.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox internal-stdin-watchdog (hidden) ===
+Internal stdin watchdog for interactive sessions. Not for direct use.
+
+Usage: podbox internal-stdin-watchdog <PARENT_PID>
+
+Arguments:
+  <PARENT_PID>  PID of the process to terminate when stdin hangs up.
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox build ===
+Build the container image from the definition.
+
+Usage: podbox build [FLAGS] [NAME]
+
+Arguments:
+  [NAME]  Container name to build (overrides auto-detection).
+
+Flags:
+      --rebuild                Force rebuild even if definition hasn't changed.
+      --no-diff                Skip post-build drift check.
+      --edit                   Open config in editor before building.
+      --output <OUTPUT>        Output format (text, or ndjson for streamed
+                               progress events).
+                               [possible values: text, ndjson]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox enable ===
+Install Quadlet systemd files and enable the container.
+
+Usage: podbox enable [--yes] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --yes                    Skip confirmation when reinstalling Quadlet on a
+                               running container.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox disable ===
+Disable and remove Quadlet systemd files.
+
+Usage: podbox disable [--force] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --force                  Skip config loading and remove Quadlet files by
+                               name only.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox start ===
+Start the container.
+
+Usage: podbox start [--timeout <TIMEOUT>] [--edit] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --timeout <TIMEOUT>      Maximum seconds to wait for the container to
+                               become ready.
+                               (default: 30)
+      --edit                   Open config in editor before starting.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox stop ===
+Stop the container.
+
+Usage: podbox stop [--all] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --all                    Stop every running managed container.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox restart ===
+Restart the container (systemd unit, or `podman restart` without one).
+
+Usage: podbox restart [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox exec ===
+Execute a command in the container.
+
+Usage: podbox exec [FLAGS] <ARGS>…
+
+Arguments:
+  <ARGS>…  Command and arguments to execute.
+
+Flags:
+      --root                   Run as root inside the container (omit -u flag).
+  -e, --env <KEY=VALUE>        Set an environment variable in the container
+                               (KEY=VALUE). Repeatable.
+      --here                   Use the current directory when it is already
+                               shared with the container.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+Examples:
+    $ podbox exec -C dev -- htop
+
+    $ podbox exec dev htop   # leading name is promoted when dev is a managed config
+
+=== podbox run ===
+Run a GUI application in the container (detached).
+
+Usage: podbox run [-e --env <KEY=VALUE>] <APP> [APP_ARGS]…
+
+Arguments:
+  <APP>        Application to run.
+  [APP_ARGS]…  Additional arguments for the application.
+
+Flags:
+  -e, --env <KEY=VALUE>        Set an environment variable in the container
+                               (KEY=VALUE). Repeatable.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+Examples:
+    $ podbox run -C dev firefox
+
+    $ podbox run dev firefox   # leading name is promoted when dev is a managed config
+
+    $ podbox run -C dev gedit ~/notes.txt
+
+=== podbox status ===
+Show container status.
+
+Usage: podbox status [--output <OUTPUT>] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox logs ===
+Show container logs.
+
+Usage: podbox logs [FLAGS] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+  -f, --follow                 Follow log output.
+  -t, --tail <TAIL>            Number of lines to show from the end (default:
+                               50).
+      --since <SINCE>          Show logs since this duration (e.g. "5m", "1h",
+                               "2024-01-01").
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox export ===
+Export a .desktop app or binary shim to the host.
+
+Usage: podbox export <SUBCOMMAND>
+
+Commands:
+  app     Export a .desktop application.
+  bin     Export a binary shim.
+  clean   Remove all exports for the container.
+  list    List apps and bins exported to the host for the container.
+  remove  Remove one exported app or bin shim from the host.
+  help    Print this message or the help of the given subcommand(s)
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox export app ===
+Export a .desktop application.
+
+Usage: podbox export app [--all] [NAME]
+
+Arguments:
+  [NAME]  Application name to export (omit with --all).
+
+Flags:
+      --all                    Export all apps listed in the config.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox export bin ===
+Export a binary shim.
+
+Usage: podbox export bin [--all] [NAME]
+
+Arguments:
+  [NAME]  Binary name to export (omit with --all).
+
+Flags:
+      --all                    Export all bins listed in the config.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox export clean ===
+Remove all exports for the container.
+
+Usage: podbox export clean
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox export remove ===
+Remove one exported app or bin shim from the host.
+
+Usage: podbox export remove <TARGET> <ITEM>
+
+Arguments:
+  <TARGET>  Whether to remove an app launcher or a bin shim.
+            [possible values: app, bin]
+  <ITEM>    Exported item name (the app id or bin name).
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox export list ===
+List apps and bins exported to the host for the container.
+
+Usage: podbox export list [--output <OUTPUT>]
+
+Flags:
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox stats ===
+Show resource usage for the container (wraps podman stats).
+
+Usage: podbox stats [--no-stream] [--output <OUTPUT>] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --no-stream              Only show one snapshot, don't stream.
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox remove ===
+Remove the container.
+
+Usage: podbox remove [FLAGS] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --home                   Also remove the home directory.
+      --force                  Skip confirmation prompt.
+      --stale                  Remove stale/orphaned containers (no valid
+                               config, not running).
+      --remove-config          Also delete the TOML definition file.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox inspect ===
+Inspect container configuration, generated Quadlet, or computed environment.
+
+Usage: podbox inspect [FLAGS] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --toml                   Show the resolved TOML config.
+      --quadlet                Show the generated Quadlet (.container file).
+      --env                    Show the computed environment variables.
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox serve (hidden) ===
+Run the host socket server (socket-activated by systemd).
+
+Usage: podbox serve <NAME>
+
+Arguments:
+  <NAME>  Container name to serve.
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox compositor (hidden) ===
+Run the Wayland firewall proxy (systemd companion service).
+
+Usage: podbox compositor <NAME>
+
+Arguments:
+  <NAME>  Container name to proxy.
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox enter ===
+Open an interactive shell in the container.
+
+Usage: podbox enter [FLAGS] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --edit                   Open config in editor before entering shell.
+      --here                   Use the current directory when it is already
+                               shared with the container.
+  -e, --env <KEY=VALUE>        Set an environment variable in the container
+                               (KEY=VALUE). Repeatable.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox create ===
+Create and start a container from a profile, image, or imported TOML in one
+step.
+
+An on-disk `profiles/<name>.toml` always wins over a bundled profile of the same
+name.
+
+Usage: podbox create [FLAGS] [IMAGE]
+
+Arguments:
+  [IMAGE]  Profile name (fedora, cachy) or full image reference.
+
+Flags:
+  -n, --name <NAME>            Override the container name.
+  -p, --packages <PACKAGES>    Comma-separated list of packages to install (e.g.
+                               "fastfetch,btop").
+      --import <PATH>          Import a TOML file into profiles/ and create from
+                               it.
+      --no-start               Skip starting the container after setup.
+      --edit                   Open config in editor before creating (writes the
+                               file first when missing, re-reads it after the
+                               editor closes).
+      --yes                    Never prompt: derive the container name when
+                               `--name` is omitted. Without it, an unnamed
+                               raw-image create stops with a suggestion.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox edit ===
+Open the container config in your preferred editor.
+
+Usage: podbox edit [--rebuild] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --rebuild                After saving, rebuild the image if image config
+                               changed.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox list ===
+List all managed containers.
+
+Usage: podbox list [--output <OUTPUT>]
+
+Flags:
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox info ===
+Show podbox/podman versions and client-contract capabilities.
+
+Usage: podbox info [--output <OUTPUT>]
+
+Flags:
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox clone ===
+Clone an existing container config to a new name.
+
+Usage: podbox clone [--copy-home] <SRC> <DST>
+
+Arguments:
+  <SRC>  Source container name.
+  <DST>  Destination container name.
+
+Flags:
+      --copy-home              Also copy the home directory contents.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox init ===
+Initialize a new container config.
+
+Usage: podbox init [FLAGS] [IMAGE]
+
+Arguments:
+  [IMAGE]  Base image reference (e.g. "fedora:44") for a non-prebuilt container.
+           If omitted, defaults to "fedora:44".
+
+Flags:
+      --name <NAME>            Container name (defaults to the image name).
+  -i, --interactive            Run an interactive wizard to build the config.
+      --profile <PROFILE>      Use a named profile (cachy, fedora, dev) as
+                               template.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox update ===
+Pull the latest image and restart the container.
+
+Usage: podbox update [--no-restart] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --no-restart             Skip restart after update.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox pull ===
+Pull a prebuilt image without building.
+
+Usage: podbox pull [IMAGE]
+
+Arguments:
+  [IMAGE]  Distro shorthand or full image reference.
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox profile ===
+Manage container profiles.
+
+Usage: podbox profile <SUBCOMMAND>
+
+Commands:
+  export  Print a profile's TOML to stdout, or write it to a file with
+          `--output`.
+  import  Install a TOML file into profiles/ as a new user profile.
+  list    List all available profiles (built-in and custom).
+  show    Show the configuration of a specific profile.
+  help    Print this message or the help of the given subcommand(s)
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox profile list ===
+List all available profiles (built-in and custom).
+
+Usage: podbox profile list
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox profile show ===
+Show the configuration of a specific profile.
+
+Usage: podbox profile show <NAME>
+
+Arguments:
+  <NAME>  Name of the profile to display.
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox profile export ===
+Print a profile's TOML to stdout, or write it to a file with `--output`.
+
+Usage: podbox profile export [-o --output <OUTPUT>] <NAME>
+
+Arguments:
+  <NAME>  Name of the profile to export.
+
+Flags:
+  -o, --output <OUTPUT>        Write to this file instead of stdout.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox profile import ===
+Install a TOML file into profiles/ as a new user profile.
+
+Usage: podbox profile import [-n --name <NAME>] [--force] <PATH>
+
+Arguments:
+  <PATH>  TOML file to import (`-` reads stdin, requires `--name`).
+
+Flags:
+  -n, --name <NAME>            Profile name (defaults to the file stem).
+      --force                  Overwrite profiles/<name>.toml when it already
+                               exists.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox dotfiles ===
+Provision or inspect configured dotfiles.
+
+Usage: podbox dotfiles <SUBCOMMAND>
+
+Commands:
+  status  Show dotfiles provisioning state.
+  sync    Acquire dotfiles and run the configured install command.
+  help    Print this message or the help of the given subcommand(s)
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox dotfiles sync ===
+Acquire dotfiles and run the configured install command.
+
+Usage: podbox dotfiles sync [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides active context).
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox dotfiles status ===
+Show dotfiles provisioning state.
+
+Usage: podbox dotfiles status [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides active context).
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox provision ===
+Run one-shot guest provisioning steps.
+
+Usage: podbox provision <SUBCOMMAND>
+
+Commands:
+  status  Show provisioning step states.
+  sync    Run pending or stale provisioning steps.
+  help    Print this message or the help of the given subcommand(s)
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox provision sync ===
+Run pending or stale provisioning steps.
+
+Usage: podbox provision sync [--step <STEP>] [--force] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides active context).
+
+Flags:
+      --step <STEP>            Only run these named steps (repeatable).
+      --force                  Re-run applied steps too.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox provision status ===
+Show provisioning step states.
+
+Usage: podbox provision status [--output <OUTPUT>] [--check] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides active context).
+
+Flags:
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+      --check                  Exit 1 when any step is pending or stale (for
+                               scripting).
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox doctor ===
+Run diagnostic checks.
+
+Usage: podbox doctor [FLAGS] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --fix                    Auto-fix common issues (e.g. corrupted Wayland
+                               socket ownership).
+      --yes                    Apply `--fix` actions without prompting.
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox completions ===
+Generate shell completions.
+
+Usage: podbox completions [--abbrs] <SHELL>
+
+Arguments:
+  <SHELL>  Shell to generate completions for.
+           [possible values: bash, zsh, fish]
+
+Flags:
+      --abbrs                  Also print daily-driver `abbr` shorthand (fish
+                               only).
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox diff ===
+Compare declared packages against the running container.
+
+Usage: podbox diff [--apply] [--output <OUTPUT>] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --apply                  Update the config TOML's install list to match
+                               the container.
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox snapshot ===
+Snapshot the current container state as a tagged image.
+
+Usage: podbox snapshot <SUBCOMMAND>
+
+Commands:
+  create  Take a snapshot of the current container state.
+  list    List snapshots for a container.
+  prune   Prune old snapshots, keeping the newest N.
+  help    Print this message or the help of the given subcommand(s)
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox snapshot create ===
+Take a snapshot of the current container state.
+
+Usage: podbox snapshot create [-t --tag <TAG>] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+  -t, --tag <TAG>              Snapshot tag (defaults to timestamp).
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox snapshot list ===
+List snapshots for a container.
+
+Usage: podbox snapshot list [--output <OUTPUT>] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox snapshot prune ===
+Prune old snapshots, keeping the newest N.
+
+Usage: podbox snapshot prune [--keep <KEEP>] [--yes] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --keep <KEEP>            Number of snapshots to keep (default: 5).
+                               (default: 5)
+      --yes                    Skip the confirmation prompt.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox restore ===
+Restore a container from a snapshot.
+
+Usage: podbox restore <TAG> [NAME]
+
+Arguments:
+  <TAG>   Tag of the snapshot to restore.
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox rollback ===
+Roll back to the image captured before the last update or rebuild.
+
+Usage: podbox rollback [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox use ===
+Set or show active context.
+
+Usage: podbox use [--clear] [NAME]
+
+Arguments:
+  [NAME]  Container name to set as active (omit to show current context).
+
+Flags:
+      --clear                  Clear the active context.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox find-definition ===
+Find the definition file that would be used.
+
+Usage: podbox find-definition [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox recover ===
+Guided repair for a container that won't start.
+
+Usage: podbox recover [--yes] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --yes                    Run every step without prompting.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox history ===
+Show the recent lifecycle action history.
+
+Usage: podbox history [--limit <LIMIT>] [--output <OUTPUT>] [NAME]
+
+Arguments:
+  [NAME]  Container name filter (leave empty for all containers).
+
+Flags:
+      --limit <LIMIT>          Maximum number of entries to show (0 = no limit).
+                               (default: 25)
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox watch ===
+Stream container status changes as newline-delimited JSON.
+
+Runs in the foreground: prints the current state once, then one line per change
+until stopped. Nothing runs in the background, so the no-daemon promise holds —
+the client owns the child process.
+
+Usage: podbox watch [--interval <INTERVAL>] [--output <OUTPUT>] [NAME]
+
+Arguments:
+  [NAME]  Container name to watch (default: all managed containers).
+
+Flags:
+      --interval <INTERVAL>    Seconds between polls.
+                               (default: 2)
+      --output <OUTPUT>        Output format (ndjson or text).
+                               [possible values: text, ndjson]
+                               (default: ndjson)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox translate-path ===
+Translate a path between host and container.
+
+Usage: podbox translate-path [--to-container] [--to-host] <PATH>
+
+Arguments:
+  <PATH>  Path to translate.
+
+Flags:
+      --to-container           Translate a host path into the container.
+      --to-host                Translate a container path onto the host.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox migrate ===
+Migrate legacy config files from ~/.config/podbox/ to ~/.config/podbox/profiles/
+
+Usage: podbox migrate [--force]
+
+Flags:
+      --force                  Overwrite files in target profiles/ directory if
+                               they exist.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox publish ===
+Build prebuilt OCI images from a manifest.
+
+Reads `images.toml` (or discovers `envs/*.toml` / `podbox.toml`), builds each
+selected image, tags it, and pushes only with `--push`. Images whose inputs have
+not changed are skipped.
+
+Usage: podbox publish [FLAGS] [KEYS]…
+
+Arguments:
+  [KEYS]…  Image keys to publish (from the manifest). Omit to publish all.
+
+Flags:
+  -h, --help                      Print help
+
+Manifest:
+      --manifest <MANIFEST>       Use this manifest (default: discovery).
+      --dir <DIR>                 Repo root; manifest and config paths resolve
+                                  from here.
+                                  (default: .)
+      --registry <REGISTRY>       Registry host (default: ghcr.io, or the
+                                  manifest's `registry`).
+      --containerfile <CONTAINERFILE>  Name of the generated build file in the
+                                  context (default: `Containerfile`).
+                                  Overrides `images.toml`.
+
+Build:
+      --push                      Push results to the registry (default: safe
+                                  `--no-push`).
+      --no-push                   Do not push (default).
+      --force                     Ignore the up-to-date shortcut and rebuild
+                                  everything.
+      --list                      Print the plan only. No network, no build, no
+                                  registry reads.
+      --engine <ENGINE>           Build engine: `buildx` or `podman`.
+                                  [possible values: buildx, podman]
+
+CI context:
+      --ci <CI>                   Fill the context from `GITHUB_*` variables.
+      --owner <OWNER>             Registry owner (overrides `--ci github`).
+      --repo <REPO>               Registry repo (overrides `--ci github`).
+      --sha <SHA>                 Commit SHA (overrides `--ci github`).
+      --ref-name <REF_NAME>       Ref name (overrides `--ci github`).
+      --ref-type <REF_TYPE>       Ref type: `branch` or `tag` (overrides `--ci
+                                  github`).
+      --event <EVENT>             Event name (overrides `--ci github`).
+      --default-branch <DEFAULT_BRANCH>  Default branch (overrides `--ci
+                                  github`).
+
+Output:
+      --output <OUTPUT>           Output format (text, json, or ndjson).
+                                  [possible values: text, json, ndjson]
+                                  (default: text)
+
+Global flags:
+  -c, --config <CONFIG>           Path to the definition TOML file.
+      --dry-run                   Print what would happen without executing.
+  -C, --container <CONTAINER>     Container name to use for commands (overrides
+                                  config file detection)
+      --quiet                     Suppress progress output; errors and data are
+                                  still printed.
+  -v, --verbose                   Increase log verbosity (repeatable: -v debug,
+                                  -vv trace).
+
+=== podbox config ===
+Read and change container configuration without hand-editing TOML.
+
+Usage: podbox config <SUBCOMMAND>
+
+Commands:
+  get       Print one effective configuration value (dotted `table.key` path).
+            Target via `-C`, active context, or `--config` (`KEY` is positional,
+            so there is no positional `NAME` here).
+  set       Set one configuration value, preserving comments and formatting.
+            Values parse as TOML (`4`, `true`, `["a"]`); anything else becomes a
+            string. Keys under `image.` report that a rebuild is needed.
+  validate  Validate the configuration file, reporting errors with line numbers.
+  help      Print this message or the help of the given subcommand(s)
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox config get ===
+Print one effective configuration value (dotted `table.key` path). Target via
+`-C`, active context, or `--config` (`KEY` is positional, so there is no
+positional `NAME` here).
+
+Usage: podbox config get [--output <OUTPUT>] <KEY>
+
+Arguments:
+  <KEY>  Dotted key path, e.g. `container.memory`.
+
+Flags:
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox config set ===
+Set one configuration value, preserving comments and formatting. Values parse as
+TOML (`4`, `true`, `["a"]`); anything else becomes a string. Keys under `image.`
+report that a rebuild is needed.
+
+Usage: podbox config set [--output <OUTPUT>] <KEY> <VALUE>
+
+Arguments:
+  <KEY>    Dotted key path, e.g. `container.memory`.
+  <VALUE>  New value.
+
+Flags:
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+
+=== podbox config validate ===
+Validate the configuration file, reporting errors with line numbers.
+
+Usage: podbox config validate [--output <OUTPUT>] [NAME]
+
+Arguments:
+  [NAME]  Container to validate (defaults to the active context).
+
+Flags:
+      --output <OUTPUT>        Output format (text or json).
+                               [possible values: text, json]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).

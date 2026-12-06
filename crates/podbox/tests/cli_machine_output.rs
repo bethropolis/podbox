@@ -154,7 +154,7 @@ fn info_json_shape() {
     );
 }
 
-/// Contract P5: unsupported output values are rejected by clap (exit 2),
+/// Contract P5: unsupported output values are rejected by the parser (exit 2),
 /// not by the handler after it starts.
 #[test]
 fn ndjson_rejected_outside_streams() {
@@ -172,7 +172,7 @@ fn ndjson_rejected_outside_streams() {
     );
 }
 
-/// Contract P5: `build` advertises only text and ndjson; json is a clap
+/// Contract P5: `build` advertises only text and ndjson; json is a parser
 /// error, and dry-run ndjson still prints the human plan.
 #[test]
 fn build_output_modes() {

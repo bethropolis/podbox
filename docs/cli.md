@@ -20,8 +20,8 @@ description: podbox CLI reference — every command grouped by workflow, contain
 | Storage | `cache list`, `cache prune` |
 | Publish | `publish` |
 
-`serve`, `compositor`, `__complete-names`, and `internal-stdin-watchdog`
-are hidden systemd plumbing — callable, but not for daily use.
+`serve`, `compositor`, and `internal-stdin-watchdog` are hidden systemd
+plumbing — callable, but not for daily use.
 
 ## Naming a container
 
@@ -112,9 +112,10 @@ podbox completions zsh  > "${fpath[1]}/_podbox"
 podbox completions fish > ~/.config/fish/completions/podbox.fish
 ```
 
-Names complete after name-taking subcommands and as `-C` values, for
-**bash**, **zsh**, and **fish**. No configs, no candidates — completion
-never errors.
+Names complete after explicit name-taking subcommands and as `-C` values,
+for **bash**, **zsh**, and **fish**. `exec` and `run` keep executable
+completion for their first positional. No configs, no candidates —
+completion never errors.
 
 <details>
 <summary>Fish abbreviations</summary>
