@@ -20,6 +20,11 @@ builds:
     flags:
       - --release
       - -p=podbox-cli
+    # Releases must embed the static musl guest. Without this, build.rs
+    # silently falls back to a dynamic guest when the musl target is missing
+    # from the builder, which then needs gcompat in Alpine images.
+    env:
+      - PODBOX_GUEST_STATIC=1
 
   - id: podbox-guest
     builder: rust
@@ -237,7 +242,7 @@ aur_sources:
       rustup target add "$(_musl_target)"
     build: |-
       cd "$pkgname-$pkgver"
-      PODBOX_VERSION="v$pkgver" cargo build --release --locked -p podbox-cli 2>&1 | tee build.log
+      PODBOX_GUEST_STATIC=1 PODBOX_VERSION="v$pkgver" cargo build --release --locked -p podbox-cli 2>&1 | tee build.log
       local rc="${PIPESTATUS[0]}"
       [ "$rc" -eq 0 ] || return "$rc"
 
