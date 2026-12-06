@@ -73,6 +73,7 @@ podbox-guest = { path = "../podbox-guest" }
 insta      = { workspace = true }
 predicates = { workspace = true }
 tempfile   = { workspace = true }
+usage-rs   = { version = "7.5.0", features = ["test", "completions"] }
 
 [lints]
 workspace = true
