@@ -61,7 +61,9 @@ pub fn run_init(
         }
         if !result.confirmed {
             println!("{toml}");
-            podbox::wizard::offer_studio(&toml, print_url);
+            if print_url {
+                podbox::wizard::print_studio_url(&toml);
+            }
             return Ok(());
         }
         let config_dir = config::profiles_dir();
