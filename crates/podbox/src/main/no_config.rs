@@ -40,6 +40,8 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
             args.name.as_deref(),
             args.interactive,
             args.profile.as_deref(),
+            args.print_url,
+            args.ephemeral,
         ),
 
         Command::Create(args) => commands::create::run_create(

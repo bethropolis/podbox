@@ -255,8 +255,16 @@ fn lookup_path_with_wizard(
                     // wizard; nothing special left to add here.
                     return Err(err);
                 }
-                crate::commands::create::run_init(cli.global.dry_run, None, None, true, None)
-                    .map_err(ConfigResolveError::Report)?;
+                crate::commands::create::run_init(
+                    cli.global.dry_run,
+                    None,
+                    None,
+                    true,
+                    None,
+                    false,
+                    false,
+                )
+                .map_err(ConfigResolveError::Report)?;
                 // Continue with the config the wizard wrote, not the embedded
                 // default. The retry sees a non-empty list, so it cannot loop.
                 if config::list_configs().is_empty() {

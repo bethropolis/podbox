@@ -38,6 +38,8 @@ pub fn run_init(
     name: Option<&str>,
     interactive: bool,
     profile: Option<&str>,
+    print_url: bool,
+    ephemeral: bool,
 ) -> Result<()> {
     let shell_info = podbox::wizard::detect_host_shell();
     if !shell_info.detected && !interactive {
@@ -49,10 +51,19 @@ pub fn run_init(
             anyhow::bail!("--interactive requires a TTY (stdin is not a terminal)");
         }
         let profiles = podbox::profiles::all();
-        let result = podbox::wizard::run_wizard(&profiles, &shell_info)?;
+        let result = podbox::wizard::run_wizard(&profiles, &shell_info, ephemeral)?;
+        let toml = toml_string(&result.config)?;
+        if ephemeral {
+            result.config.validate()?;
+            println!("Ephemeral config (not written):\n{toml}");
+            podbox::wizard::offer_studio(&toml, print_url);
+            return Ok(());
+        }
         if !result.confirmed {
-            let toml = toml_string(&result.config)?;
             println!("{toml}");
+            if print_url {
+                podbox::wizard::print_studio_url(&toml);
+            }
             return Ok(());
         }
         let config_dir = config::profiles_dir();
@@ -64,20 +75,22 @@ pub fn run_init(
             );
         }
         if dry_run {
-            let toml = toml_string(&result.config)?;
             println!("Would write to: {}", config_path.display());
             println!("---\n{toml}");
+            if print_url {
+                podbox::wizard::print_studio_url(&toml);
+            }
             return Ok(());
         }
         std::fs::create_dir_all(&config_dir)?;
         result.config.validate()?;
-        let toml = toml_string(&result.config)?;
         podbox::fsutil::write_atomic(&config_path, toml.as_bytes())?;
         println!("Created: {}", config_path.display());
         println!(
-            "Run `podbox start -C {}` to build, enable, and start.",
-            result.name
+            "Next: `podbox start -C {}`, then `podbox enter {}`.",
+            result.name, result.name
         );
+        podbox::wizard::offer_studio(&toml, print_url);
         return Ok(());
     }
 
@@ -101,6 +114,14 @@ pub fn run_init(
         let config_dir = config::profiles_dir();
         let config_path = config_dir.join(format!("{container_name}.toml"));
 
+        if ephemeral {
+            println!("Ephemeral config (not written):\n{toml_str}");
+            if print_url {
+                podbox::wizard::print_studio_url(&toml_str);
+            }
+            return Ok(());
+        }
+
         if config::find_config_path(&container_name).is_some() && !dry_run {
             anyhow::bail!(
                 "Config already exists at '{}'. Remove it first or use a different name.",
@@ -111,6 +132,9 @@ pub fn run_init(
         if dry_run {
             println!("Would create: {}", config_path.display());
             println!("---\n{toml_str}");
+            if print_url {
+                podbox::wizard::print_studio_url(&toml_str);
+            }
             return Ok(());
         }
 
@@ -121,6 +145,9 @@ pub fn run_init(
         println!(
             "Profile created! Run `podbox create {container_name}` or `podbox start` to spin it up."
         );
+        if print_url {
+            podbox::wizard::print_studio_url(&toml_str);
+        }
         return Ok(());
     }
 
@@ -155,6 +182,14 @@ pub fn run_init(
     let config_dir = config::profiles_dir();
     let config_path = config_dir.join(format!("{container_name}.toml"));
 
+    if ephemeral {
+        println!("Ephemeral config (not written):\n{toml_str}");
+        if print_url {
+            podbox::wizard::print_studio_url(&toml_str);
+        }
+        return Ok(());
+    }
+
     if config::find_config_path(&container_name).is_some() && !dry_run {
         let alt = format!("{container_name}-alt");
         anyhow::bail!(
@@ -168,6 +203,9 @@ pub fn run_init(
     if dry_run {
         println!("Would create: {}", config_path.display());
         println!("---\n{toml_str}");
+        if print_url {
+            podbox::wizard::print_studio_url(&toml_str);
+        }
         return Ok(());
     }
 
@@ -178,6 +216,9 @@ pub fn run_init(
     println!(
         "Container created! Run `podbox create {container_name}` or `podbox start` to spin it up."
     );
+    if print_url {
+        podbox::wizard::print_studio_url(&toml_str);
+    }
 
     Ok(())
 }

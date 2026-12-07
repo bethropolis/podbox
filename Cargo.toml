@@ -38,6 +38,8 @@ fd-lock              = "4.0.4"
 tracing              = "0.1.44"
 tracing-subscriber   = { version = "0.3.23", features = ["env-filter", "fmt", "registry"] }
 tracing-journald     = "0.3.2"
+base64               = "0.22"
+flate2               = "1.1"
 podbox-protocol      = { path = "crates/podbox-protocol", version = "0.9" }
 
 # Testing

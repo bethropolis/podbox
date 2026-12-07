@@ -22,7 +22,9 @@ path = "src/main.rs"
 [features]
 default = ["cli"]
 cli = [
+    "dep:base64",
     "dep:dialoguer",
+    "dep:flate2",
     "dep:indexmap",
     "dep:nix",
     "dep:notify-rust",
@@ -54,6 +56,8 @@ nix             = { workspace = true, optional = true }
 rustix          = { workspace = true, optional = true }
 signal-hook     = { workspace = true, optional = true }
 dialoguer       = { workspace = true, optional = true }
+base64          = { workspace = true, optional = true }
+flate2          = { workspace = true, optional = true }
 sha2            = { workspace = true }
 hex             = { workspace = true }
 tempfile        = { workspace = true }

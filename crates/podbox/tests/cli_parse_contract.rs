@@ -346,6 +346,15 @@ fn nested_command_shapes_are_stable() {
     };
     assert_eq!(args.shell, Shell::Fish);
     assert!(!args.abbrs);
+
+    let cli = parsed(&["init", "--interactive", "--print-url", "--ephemeral"]);
+    let Command::Init(args) = cli.command else {
+        panic!("expected init");
+    };
+    assert!(args.interactive);
+    assert!(args.print_url);
+    assert!(args.ephemeral);
+    assert!(args.profile.is_none());
 }
 
 #[test]

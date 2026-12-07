@@ -36,6 +36,22 @@ podbox config set --help      # dotted keys and TOML values
 The `__usage_spec__` KDL carries the same examples for documentation and
 completion tooling.
 
+## Interactive setup
+
+`podbox init -i` walks through the container, desktop integration, network,
+workflow options (host-exec allowlist, shared caches, forwarded env, exports),
+hardware passthrough, and lifecycle. Profile values become the prompt
+defaults; declining "Customize" keeps a named profile untouched.
+
+At the end the wizard offers the optional web Studio, defaulting to no. The
+link carries the generated config in the same `#c=` share payload the Studio's
+Share button produces, so the page opens preloaded. Add `--print-url` to print
+the link without prompting, or answer no — the config is already written
+either way.
+
+`--ephemeral` builds and prints the config without writing it to disk. It is
+meant for trying the wizard and the share link; nothing is persisted.
+
 ## Naming a container
 
 Most commands resolve their target the same way:

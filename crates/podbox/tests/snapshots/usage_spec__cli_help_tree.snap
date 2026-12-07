@@ -1010,6 +1010,10 @@ Flags:
   -i, --interactive            Run an interactive wizard to build the config.
       --profile <PROFILE>      Use a named profile (cachy, fedora, dev) as
                                template.
+      --print-url              Print the web Studio URL instead of offering to
+                               open it.
+      --ephemeral              Build the config without writing it to disk (for
+                               testing).
   -h, --help                   Print help
 
 Global flags:
@@ -1028,6 +1032,10 @@ Examples:
     $ podbox init fedora:44 --name dev
 
     $ podbox init --interactive
+
+    $ podbox init --interactive --ephemeral --print-url
+
+    $ podbox init --interactive --print-url
 
     $ podbox init --profile cachy
 

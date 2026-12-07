@@ -119,6 +119,18 @@ podbox init -i
 podbox create dev
 ```
 
+The wizard reviews the container, desktop integration, network, workflow
+options (host-exec allowlist, shared caches, forwarded env, exports),
+hardware passthrough, and lifecycle. A named profile keeps its own values:
+decline "Customize" to accept it as-is, or accept to review it with those
+values as the defaults.
+
+`--print-url` prints the optional web Studio link instead of offering to
+open it. The link carries the generated config, so the Studio opens preloaded.
+`--ephemeral` prints the config without writing it to disk, which is handy for
+trying the wizard. The Studio hand-off is best-effort and never affects the
+written config.
+
 ### Verify it works
 
 ```bash
@@ -172,7 +184,7 @@ podbox init -i
 
 # Select "Custom (from scratch)" at the top of the list
 # Choose: base image, packages to install, extra RUN commands
-# Complete the wizard (shell, XDG dirs, GPU, lifecycle)
+# Review: desktop integration, network, workflow, hardware, lifecycle
 
 # Build and start
 podbox create myenv
@@ -495,6 +507,8 @@ your own file and fail as circular.
 | `podbox profile list` | List available profiles (bundled + custom) |
 | `podbox init <image>` | Scaffold a custom config from a base image |
 | `podbox init -i` | Interactive wizard (custom or profile) |
+| `podbox init -i --print-url` | Wizard, then print the preloaded web Studio link |
+| `podbox init -i --ephemeral` | Run the wizard without writing a config |
 | `podbox init --profile <name>` | Scaffold from a prebuilt profile |
 | `podbox create <name>` | Init → build → enable → start in one step (on-disk config wins over bundled profile) |
 | `podbox create <image> --name <n>` | Pull + create config + enable + start |

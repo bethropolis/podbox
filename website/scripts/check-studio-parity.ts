@@ -22,6 +22,7 @@ import {
   CUSTOM_SCHEMA_PATHS,
   ENUM_LABELS,
   FIELDS,
+  HOST_EXEC_SUGGESTIONS,
   initialStudioValues,
 } from "../src/design/islands/studio/schema";
 import { stateToConfig } from "../src/design/islands/studio/configShape";
@@ -300,6 +301,37 @@ if (failed > 0) {
     `✓ schema-enums: ${Object.keys(engineEnums).length} served lists cover all ${selectFields.length} select fields, all labeled`,
   );
 }
+// The wizard offers the same one-click host-exec commands as the Studio.
+// Both lists are hand-written on their own side of the wasm boundary, so
+// compare them here rather than letting them drift.
+{
+  const { readFileSync } = await import("node:fs");
+  const rust = readFileSync(
+    new URL("../../crates/podbox/src/wizard/host_exec.rs", import.meta.url),
+    "utf8",
+  );
+  const rustSuggestions = [
+    ...rust.matchAll(/alias:\s*"([^"]+)",\s*path:\s*"([^"]+)"/g),
+  ].map((match) => ({ alias: match[1], path: match[2] }));
+  if (rustSuggestions.length !== HOST_EXEC_SUGGESTIONS.length) {
+    fail(
+      `host-exec-suggestions: wizard has ${rustSuggestions.length}, Studio has ${HOST_EXEC_SUGGESTIONS.length}`,
+    );
+  }
+  for (let i = 0; i < rustSuggestions.length; i++) {
+    const wizard = rustSuggestions[i];
+    const studio = HOST_EXEC_SUGGESTIONS[i];
+    if (wizard.alias !== studio.alias || wizard.path !== studio.path) {
+      fail(
+        `host-exec-suggestions: entry ${i} differs (wizard ${wizard.alias}=${wizard.path}, Studio ${studio.alias}=${studio.path})`,
+      );
+    }
+  }
+  console.log(
+    `✓ host-exec-suggestions: wizard and Studio offer the same ${rustSuggestions.length} commands`,
+  );
+}
+
 console.log("\nAll Studio presets round-trip through the Rust engine.");
 
 // Structured errors carry field targets for input highlighting.

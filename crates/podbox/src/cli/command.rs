@@ -230,6 +230,8 @@ pub enum Command {
         example("podbox init"),
         example("podbox init fedora:44 --name dev"),
         example("podbox init --interactive"),
+        example("podbox init --interactive --ephemeral --print-url"),
+        example("podbox init --interactive --print-url"),
         example("podbox init --profile cachy")
     )]
     Init(InitArgs),
@@ -758,6 +760,12 @@ pub struct InitArgs {
     /// Use a named profile (cachy, fedora, dev) as template.
     #[usage(long)]
     pub profile: Option<String>,
+    /// Print the web Studio URL instead of offering to open it.
+    #[usage(long)]
+    pub print_url: bool,
+    /// Build the config without writing it to disk (for testing).
+    #[usage(long)]
+    pub ephemeral: bool,
 }
 
 #[derive(Debug, Args)]

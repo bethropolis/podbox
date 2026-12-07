@@ -39,7 +39,7 @@ pub use types::{
     ProvisionOnFailure, ProvisionStep, RunConfig, SecretEntry, SecretSource, SecretType,
     SecurityConfig, ServiceConfig, ServiceDetailConfig, SharedCachesConfig, StorageConfig,
     SystemdConfig, WaylandConfig, XdgDirConfig, XdgOpenConfig, all_builtin_cache_paths,
-    builtin_cache_mount_names, builtin_cache_names,
+    builtin_cache_list, builtin_cache_mount_names, builtin_cache_names,
 };
 #[cfg(feature = "cli")]
 pub use validation::parse_warnings_quiet;
