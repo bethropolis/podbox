@@ -1,0 +1,7 @@
+# GitHub Linguist language stats: the Astro site and Studio are not part of
+# the Rust project's language mix. Marking them vendored keeps TypeScript,
+# Astro, and JavaScript out of the repository language bar.
+website/** linguist-vendored
+
+# Styling for the rendered docs is documentation, not project source.
+docs/stylesheets/** linguist-documentation
