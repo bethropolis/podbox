@@ -250,14 +250,24 @@ mod tests {
                 }
             }
         });
-        // Deliver the real signal to this process after the shim has
-        // registered its trap — the iterator consumes it without killing
-        // the test, exactly as the trap works inside the shim.
+        // Deliver the real signal to this process until the wait loop has
+        // registered its trap. A single signal before `Signals::new` arms
+        // is lost (SIGWINCH defaults to ignore), which made this test flaky
+        // under load; repeating it covers the arming gap without changing
+        // what the test proves.
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal_stop = std::sync::Arc::clone(&stop);
         let handle = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            let _ = kill(Pid::this(), Signal::SIGWINCH);
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                if signal_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                let _ = kill(Pid::this(), Signal::SIGWINCH);
+            }
         });
         let code = wait_for_done_with_signals(&mut client);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = handle.join();
         code
     }
