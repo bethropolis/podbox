@@ -11,6 +11,54 @@ fn help_tree_snapshot() {
 }
 
 #[test]
+fn every_command_help_includes_examples() {
+    let tree = test::help_tree(Cli::spec(), Page::Long);
+    // Sections are separated by `\n=== `. The first is the root page, which
+    // has no command examples of its own.
+    for section in tree.split("\n=== ").skip(1) {
+        let title = section.lines().next().unwrap_or("<unnamed>");
+        assert!(
+            section.contains("\nExamples:\n"),
+            "{title} has no Examples section:\n{section}"
+        );
+    }
+}
+
+#[test]
+fn every_example_parses_against_the_spec() {
+    fn collect<'a>(cmd: &'a usage_rs::spec::CommandMeta<'a>, out: &mut Vec<&'a str>) {
+        for example in cmd.examples() {
+            out.push(example.code);
+        }
+        for subcommand in cmd.subcommands {
+            collect(subcommand, out);
+        }
+    }
+
+    let mut examples = Vec::new();
+    collect(Cli::spec().root, &mut examples);
+    assert!(!examples.is_empty());
+
+    for code in examples {
+        // Shell comments and redirections are documentation, not argv.
+        if code.contains(['#', '<', '>']) {
+            continue;
+        }
+        let mut tokens = code.split_whitespace();
+        assert_eq!(
+            tokens.next(),
+            Some("podbox"),
+            "example must start with podbox"
+        );
+        let argv = test::argv(tokens);
+        let words = argv.words();
+        if let Err(error) = test::parse(Cli::spec(), &words, Cli::parse_from) {
+            panic!("example does not parse: {code}\n{error}");
+        }
+    }
+}
+
+#[test]
 fn spec_endpoint_matches_the_compiled_spec() {
     let argv = [OsStr::new("__usage_spec__")];
     let kdl = Cli::to_kdl();

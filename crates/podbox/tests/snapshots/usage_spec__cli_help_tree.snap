@@ -102,6 +102,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox cache list
+
+    $ podbox cache prune --yes
+
 === podbox cache list ===
 List provisioned shared caches and their attachments.
 
@@ -119,6 +124,9 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox cache list
 
 === podbox cache prune ===
 Remove one cache volume, or prompt before removing all caches (`--yes` skips the
@@ -143,6 +151,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox cache prune
+
+    $ podbox cache prune npm --yes
+
 === podbox internal-stdin-watchdog (hidden) ===
 Internal stdin watchdog for interactive sessions. Not for direct use.
 
@@ -163,6 +176,9 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox internal-stdin-watchdog 4242
 
 === podbox build ===
 Build the container image from the definition.
@@ -192,6 +208,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox build
+
+    $ podbox build dev --rebuild
+
+    $ podbox build dev --output ndjson
+
 === podbox enable ===
 Install Quadlet systemd files and enable the container.
 
@@ -215,6 +238,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox enable
+
+    $ podbox enable dev
+
+    $ podbox enable dev --yes
+
 === podbox disable ===
 Disable and remove Quadlet systemd files.
 
@@ -237,6 +267,13 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox disable
+
+    $ podbox disable dev
+
+    $ podbox disable dev --force
 
 === podbox start ===
 Start the container.
@@ -263,6 +300,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox start
+
+    $ podbox start dev
+
+    $ podbox start dev --timeout 60
+
 === podbox stop ===
 Stop the container.
 
@@ -285,6 +329,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox stop
+
+    $ podbox stop dev
+
+    $ podbox stop --all
+
 === podbox restart ===
 Restart the container (systemd unit, or `podman restart` without one).
 
@@ -305,6 +356,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox restart
+
+    $ podbox restart dev
 
 === podbox exec ===
 Execute a command in the container.
@@ -337,6 +393,8 @@ Examples:
 
     $ podbox exec dev htop   # leading name is promoted when dev is a managed config
 
+    $ podbox exec -C dev -e DEBUG=1 -- ./run.sh
+
 === podbox run ===
 Run a GUI application in the container (detached).
 
@@ -368,6 +426,8 @@ Examples:
 
     $ podbox run -C dev gedit ~/notes.txt
 
+    $ podbox run -C dev firefox -- --new-window
+
 === podbox status ===
 Show container status.
 
@@ -391,6 +451,13 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox status
+
+    $ podbox status dev
+
+    $ podbox status --output json
 
 === podbox logs ===
 Show container logs.
@@ -418,6 +485,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox logs
+
+    $ podbox logs dev --follow
+
+    $ podbox logs dev --tail 200 --since 1h
+
 === podbox export ===
 Export a .desktop app or binary shim to the host.
 
@@ -444,6 +518,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox export app firefox
+
+    $ podbox export bin rg
+
+    $ podbox export list
+
 === podbox export app ===
 Export a .desktop application.
 
@@ -465,6 +546,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox export app firefox
+
+    $ podbox export app --all
 
 === podbox export bin ===
 Export a binary shim.
@@ -488,6 +574,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox export bin rg
+
+    $ podbox export bin --all
+
 === podbox export clean ===
 Remove all exports for the container.
 
@@ -505,6 +596,9 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox export clean
 
 === podbox export remove ===
 Remove one exported app or bin shim from the host.
@@ -529,6 +623,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox export remove app firefox
+
+    $ podbox export remove bin rg
+
 === podbox export list ===
 List apps and bins exported to the host for the container.
 
@@ -549,6 +648,9 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox export list --output json
 
 === podbox stats ===
 Show resource usage for the container (wraps podman stats).
@@ -575,6 +677,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox stats
+
+    $ podbox stats dev --no-stream
+
+    $ podbox stats --output json
+
 === podbox remove ===
 Remove the container.
 
@@ -600,6 +709,15 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox remove
+
+    $ podbox rm dev --force
+
+    $ podbox remove dev --home --remove-config
+
+    $ podbox remove --stale
 
 === podbox inspect ===
 Inspect container configuration, generated Quadlet, or computed environment.
@@ -628,6 +746,15 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox inspect
+
+    $ podbox inspect dev --toml
+
+    $ podbox inspect dev --quadlet
+
+    $ podbox inspect dev --env --output json
+
 === podbox serve (hidden) ===
 Run the host socket server (socket-activated by systemd).
 
@@ -649,6 +776,9 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox serve dev
+
 === podbox compositor (hidden) ===
 Run the Wayland firewall proxy (systemd companion service).
 
@@ -669,6 +799,9 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox compositor dev
 
 === podbox enter ===
 Open an interactive shell in the container.
@@ -695,6 +828,15 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox enter
+
+    $ podbox enter dev
+
+    $ podbox enter dev --here
+
+    $ podbox enter dev -e TERM=xterm-256color
 
 === podbox create ===
 Create and start a container from a profile, image, or imported TOML in one
@@ -733,6 +875,17 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox create fedora
+
+    $ podbox create fedora --name work
+
+    $ podbox create fedora --packages fastfetch,btop
+
+    $ podbox create --import ~/env.toml
+
+    $ podbox create ghcr.io/bethropolis/podbox:fedora-latest
+
 === podbox edit ===
 Open the container config in your preferred editor.
 
@@ -756,6 +909,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox edit
+
+    $ podbox edit dev
+
+    $ podbox edit dev --rebuild
+
 === podbox list ===
 List all managed containers.
 
@@ -777,6 +937,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox list
+
+    $ podbox ls --output json
+
 === podbox info ===
 Show podbox/podman versions and client-contract capabilities.
 
@@ -797,6 +962,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox info
+
+    $ podbox info --output json
 
 === podbox clone ===
 Clone an existing container config to a new name.
@@ -820,6 +990,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox clone dev dev-copy
+
+    $ podbox clone dev dev-copy --copy-home
 
 === podbox init ===
 Initialize a new container config.
@@ -847,6 +1022,15 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox init
+
+    $ podbox init fedora:44 --name dev
+
+    $ podbox init --interactive
+
+    $ podbox init --profile cachy
+
 === podbox update ===
 Pull the latest image and restart the container.
 
@@ -869,6 +1053,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox update
+
+    $ podbox update dev
+
+    $ podbox update dev --no-restart
+
 === podbox pull ===
 Pull a prebuilt image without building.
 
@@ -889,6 +1080,13 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox pull
+
+    $ podbox pull fedora
+
+    $ podbox pull ghcr.io/bethropolis/podbox:fedora-latest
 
 === podbox profile ===
 Manage container profiles.
@@ -916,6 +1114,15 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox profile list
+
+    $ podbox profile show fedora
+
+    $ podbox profile export fedora --output fedora.toml
+
+    $ podbox profile import ~/my-profile.toml --name mine
+
 === podbox profile list ===
 List all available profiles (built-in and custom).
 
@@ -933,6 +1140,9 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox profile list
 
 === podbox profile show ===
 Show the configuration of a specific profile.
@@ -955,6 +1165,9 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox profile show cachy
+
 === podbox profile export ===
 Print a profile's TOML to stdout, or write it to a file with `--output`.
 
@@ -976,6 +1189,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox profile export cachy
+
+    $ podbox profile export cachy --output cachy.toml
 
 === podbox profile import ===
 Install a TOML file into profiles/ as a new user profile.
@@ -1001,6 +1219,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox profile import ~/profiles/dev.toml
+
+    $ podbox profile import - --name dev < dev.toml
+
 === podbox dotfiles ===
 Provision or inspect configured dotfiles.
 
@@ -1024,6 +1247,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox dotfiles status
+
+    $ podbox dotfiles sync
+
+    $ podbox dotfiles sync dev
+
 === podbox dotfiles sync ===
 Acquire dotfiles and run the configured install command.
 
@@ -1045,6 +1275,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox dotfiles sync
+
+    $ podbox dotfiles sync dev
+
 === podbox dotfiles status ===
 Show dotfiles provisioning state.
 
@@ -1065,6 +1300,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox dotfiles status
+
+    $ podbox dotfiles status dev
 
 === podbox provision ===
 Run one-shot guest provisioning steps.
@@ -1089,6 +1329,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox provision status
+
+    $ podbox provision sync
+
+    $ podbox provision sync dev --step packages --force
+
 === podbox provision sync ===
 Run pending or stale provisioning steps.
 
@@ -1111,6 +1358,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox provision sync
+
+    $ podbox provision sync dev --step packages
 
 === podbox provision status ===
 Show provisioning step states.
@@ -1137,6 +1389,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox provision status
+
+    $ podbox provision status dev --check
 
 === podbox doctor ===
 Run diagnostic checks.
@@ -1165,6 +1422,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox doctor
+
+    $ podbox doctor dev --fix --yes
+
+    $ podbox doctor --output json
+
 === podbox completions ===
 Generate shell completions.
 
@@ -1188,6 +1452,13 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox completions bash
+
+    $ podbox completions zsh
+
+    $ podbox completions fish --abbrs
 
 === podbox diff ===
 Compare declared packages against the running container.
@@ -1215,6 +1486,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox diff
+
+    $ podbox diff dev
+
+    $ podbox diff dev --apply
+
 === podbox snapshot ===
 Snapshot the current container state as a tagged image.
 
@@ -1239,6 +1517,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox snapshot create
+
+    $ podbox snapshot list
+
+    $ podbox snapshot prune --keep 3
+
 === podbox snapshot create ===
 Take a snapshot of the current container state.
 
@@ -1260,6 +1545,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox snapshot create
+
+    $ podbox snapshot create dev --tag before-upgrade
 
 === podbox snapshot list ===
 List snapshots for a container.
@@ -1285,6 +1575,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox snapshot list
+
+    $ podbox snapshot list dev --output json
+
 === podbox snapshot prune ===
 Prune old snapshots, keeping the newest N.
 
@@ -1309,6 +1604,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox snapshot prune
+
+    $ podbox snapshot prune dev --keep 3 --yes
+
 === podbox restore ===
 Restore a container from a snapshot.
 
@@ -1331,6 +1631,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox restore pre-upgrade
+
+    $ podbox restore pre-upgrade dev
+
 === podbox rollback ===
 Roll back to the image captured before the last update or rebuild.
 
@@ -1351,6 +1656,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox rollback
+
+    $ podbox rollback dev
 
 === podbox use ===
 Set or show active context.
@@ -1374,6 +1684,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox use
+
+    $ podbox use dev
+
+    $ podbox use --clear
+
 === podbox find-definition ===
 Find the definition file that would be used.
 
@@ -1394,6 +1711,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox find-definition
+
+    $ podbox find-definition dev
 
 === podbox recover ===
 Guided repair for a container that won't start.
@@ -1416,6 +1738,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox recover
+
+    $ podbox recover dev --yes
 
 === podbox history ===
 Show the recent lifecycle action history.
@@ -1442,6 +1769,13 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox history
+
+    $ podbox history dev --limit 100
+
+    $ podbox history --output json
 
 === podbox watch ===
 Stream container status changes as newline-delimited JSON.
@@ -1473,6 +1807,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox watch
+
+    $ podbox watch dev
+
+    $ podbox watch --output text
+
 === podbox translate-path ===
 Translate a path between host and container.
 
@@ -1496,6 +1837,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox translate-path --to-container /home/me/notes
+
+    $ podbox translate-path --to-host /home/me/notes
+
 === podbox migrate ===
 Migrate legacy config files from ~/.config/podbox/ to ~/.config/podbox/profiles/
 
@@ -1515,6 +1861,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox migrate
+
+    $ podbox migrate --force
 
 === podbox publish ===
 Build prebuilt OCI images from a manifest.
@@ -1580,6 +1931,15 @@ Global flags:
   -v, --verbose                   Increase log verbosity (repeatable: -v debug,
                                   -vv trace).
 
+Examples:
+    $ podbox publish
+
+    $ podbox publish fedora-dev
+
+    $ podbox publish --list
+
+    $ podbox publish --push --output ndjson
+
 === podbox config ===
 Read and change container configuration without hand-editing TOML.
 
@@ -1608,6 +1968,13 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox config get container.memory
+
+    $ podbox config set container.memory 4g
+
+    $ podbox config validate
+
 === podbox config get ===
 Print one effective configuration value (dotted `table.key` path). Target via
 `-C`, active context, or `--config` (`KEY` is positional, so there is no
@@ -1633,6 +2000,11 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox config get container.memory
+
+    $ podbox config get image.base --output json
 
 === podbox config set ===
 Set one configuration value, preserving comments and formatting. Values parse as
@@ -1661,6 +2033,11 @@ Global flags:
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
 
+Examples:
+    $ podbox config set container.memory 4g
+
+    $ podbox config set network.mode host
+
 === podbox config validate ===
 Validate the configuration file, reporting errors with line numbers.
 
@@ -1684,3 +2061,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+
+Examples:
+    $ podbox config validate
+
+    $ podbox config validate dev --output json

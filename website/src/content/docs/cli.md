@@ -23,6 +23,19 @@ description: podbox CLI reference — every command grouped by workflow, contain
 `serve`, `compositor`, and `internal-stdin-watchdog` are hidden systemd
 plumbing — callable, but not for daily use.
 
+## Help and examples
+
+Every command page ends with runnable examples, including nested commands:
+
+```bash
+podbox create --help          # profiles, images, packages, imports
+podbox profile export --help  # stdout or --output
+podbox config set --help      # dotted keys and TOML values
+```
+
+The `__usage_spec__` KDL carries the same examples for documentation and
+completion tooling.
+
 ## Naming a container
 
 Most commands resolve their target the same way:
