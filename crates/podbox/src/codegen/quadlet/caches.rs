@@ -1,14 +1,17 @@
 //! `Volume=` lines for the two cache mechanisms.
 //!
-//! Shared caches ([`SharedCachesConfig`]) are podbox-managed named volumes
-//! tagged `:U` so rootless Podman remaps ownership into the container's
-//! user namespace — necessary because the volume is created by Podman
-//! rather than inherited from the host.
+//! Shared caches ([`SharedCachesConfig`]) are podbox-managed named volumes.
+//! They are deliberately *not* tagged `:U`: Podman would chown the volume to
+//! the unit's `User=`, and podbox runs the container as `root` for setup
+//! while user commands run as the host user. `:U` therefore hands the cache
+//! to a host subuid on every container creation, and the user can no longer
+//! write it. A fresh volume is fixed by the guest entrypoint, which repairs
+//! ownership under the home.
 //!
 //! Host caches ([`HostCachesConfig`]) are bind mounts of a directory that
 //! already lives on the host, so they carry the `:z` SELinux label and
-//! deliberately *not* `:U`: under `keep-id` the host and container UIDs
-//! already agree, and remapping an existing host directory would be wrong.
+//! neither need nor want an ownership remap: under `keep-id` the host and
+//! container UIDs already agree.
 
 use super::value;
 use crate::config::{Config, HostCachesConfig, SharedCachesConfig};
@@ -51,7 +54,7 @@ pub(super) fn emit_shared_caches(
             in_container_escaped(path.container_path, home),
         ) {
             (Ok(mount), Ok(target)) => {
-                value::push_composed(lines, format!("Volume=podbox-cache-{mount}:{target}:U"));
+                value::push_composed(lines, format!("Volume=podbox-cache-{mount}:{target}"));
             }
             _ => warnings.push(format!(
                 "skipping shared cache '{}': invalid characters in path",
@@ -65,7 +68,7 @@ pub(super) fn emit_shared_caches(
             in_container_escaped(&cache.container_path, home),
         ) {
             (Ok(mount), Ok(target)) => {
-                value::push_composed(lines, format!("Volume=podbox-cache-{mount}:{target}:U"));
+                value::push_composed(lines, format!("Volume=podbox-cache-{mount}:{target}"));
             }
             _ => warnings.push(format!(
                 "skipping shared cache '{}': invalid characters in path",

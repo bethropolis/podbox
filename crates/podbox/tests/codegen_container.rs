@@ -156,9 +156,9 @@ fn quadlet_emits_offline_scheduling_cache_and_service_policy() {
     assert!(!q.contains("PublishPort="));
     assert!(q.contains("Slice=podbox.slice"));
     assert!(q.contains("CPUWeight=260"));
-    assert!(q.contains("Volume=podbox-cache-cargo-registry:/home/%u/.cargo/registry:U"));
-    assert!(q.contains("Volume=podbox-cache-cargo-git:/home/%u/.cargo/git:U"));
-    assert!(!q.contains("Volume=podbox-cache-cargo:/home/%u/.cargo:U"));
+    assert!(q.contains("Volume=podbox-cache-cargo-registry:/home/%u/.cargo/registry"));
+    assert!(q.contains("Volume=podbox-cache-cargo-git:/home/%u/.cargo/git"));
+    assert!(!q.contains("Volume=podbox-cache-cargo:/home/%u/.cargo"));
     assert!(q.contains("Environment=PODBOX_SERVICES_JSON="));
 }
 
@@ -168,8 +168,8 @@ fn quadlet_host_cache_mbx_is_a_bind_mount_without_userns_flag() {
     config.storage.host_caches.builtins.mbx = true;
     let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
     assert!(q.contains("Volume=%h/.cache/mbx:/home/%u/.cache/mbx:rw,z"));
-    // A host directory is already owned by the host user, so the `:U`
-    // ownership remap that named volumes need would be wrong here.
+    // A host directory is already owned by the host user; an ownership
+    // remap would be wrong here.
     assert!(!q.contains(".cache/mbx:U"));
 }
 
@@ -421,11 +421,11 @@ fn both_cache_mechanisms_offer_every_builtin() {
         );
     }
     // Cargo is split across two mounts and never the whole ~/.cargo.
-    assert!(q.contains("Volume=podbox-cache-cargo-registry:/home/%u/.cargo/registry:U"));
-    assert!(q.contains("Volume=podbox-cache-cargo-git:/home/%u/.cargo/git:U"));
-    assert!(!q.contains("Volume=podbox-cache-cargo:/home/%u/.cargo:U"));
-    assert!(q.contains("Volume=podbox-cache-yarn-classic-cache:/home/%u/.cache/yarn:U"));
-    assert!(q.contains("Volume=podbox-cache-yarn-berry-cache:/home/%u/.yarn/berry/cache:U"));
+    assert!(q.contains("Volume=podbox-cache-cargo-registry:/home/%u/.cargo/registry"));
+    assert!(q.contains("Volume=podbox-cache-cargo-git:/home/%u/.cargo/git"));
+    assert!(!q.contains("Volume=podbox-cache-cargo:/home/%u/.cargo"));
+    assert!(q.contains("Volume=podbox-cache-yarn-classic-cache:/home/%u/.cache/yarn"));
+    assert!(q.contains("Volume=podbox-cache-yarn-berry-cache:/home/%u/.yarn/berry/cache"));
     assert!(q.contains("Volume=%h/.cargo/registry:/home/%u/.cargo/registry:rw,z"));
     assert!(q.contains("Volume=%h/.cargo/git:/home/%u/.cargo/git:rw,z"));
 
@@ -447,7 +447,7 @@ fn mbx_is_available_as_a_shared_volume() {
     let mut config = load_config("minimal.toml");
     config.storage.shared_caches.builtins.mbx = true;
     let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
-    assert!(q.contains("Volume=podbox-cache-mbx:/home/%u/.cache/mbx:U"));
+    assert!(q.contains("Volume=podbox-cache-mbx:/home/%u/.cache/mbx"));
 }
 
 /// Enabling every built-in in both mechanisms must not emit a duplicate
@@ -472,9 +472,9 @@ fn every_builtin_can_be_enabled_at_once() {
         mbx: true,
     };
     let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
-    assert!(q.contains("Volume=podbox-cache-cargo-registry:/home/%u/.cargo/registry:U"));
-    assert!(q.contains("Volume=podbox-cache-cargo-git:/home/%u/.cargo/git:U"));
-    assert!(!q.contains("Volume=podbox-cache-cargo:/home/%u/.cargo:U"));
+    assert!(q.contains("Volume=podbox-cache-cargo-registry:/home/%u/.cargo/registry"));
+    assert!(q.contains("Volume=podbox-cache-cargo-git:/home/%u/.cargo/git"));
+    assert!(!q.contains("Volume=podbox-cache-cargo:/home/%u/.cargo"));
 }
 
 #[test]

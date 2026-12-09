@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -75,30 +75,82 @@ fn create_user(user: &str, uid: u32, gid: u32, home_dir: &Path) {
     }
 }
 
-/// Mount points at or below `dir`, parsed from a /proc/self/mountinfo dump.
+/// Mounts at or below `dir`, parsed from a /proc/self/mountinfo dump.
+///
+/// The value is the mountinfo `root` field, the subpath of the mounted
+/// filesystem. It distinguishes a Podman volume (`…/containers/storage/
+/// volumes/<name>/_data`) from a host bind mount (`…/Projects`) without
+/// guessing from the destination path.
 ///
 /// Read-only host shares (fonts, icons, themes) are bind mounts under the
 /// home: their ownership belongs to the host, not to this box, so the
 /// ownership sweep skips them wholesale instead of chowning host state.
-fn mountpoints_from(content: &str, dir: &Path) -> HashSet<PathBuf> {
-    let mut out = HashSet::new();
+fn mounts_from(content: &str, dir: &Path) -> HashMap<PathBuf, PathBuf> {
+    let mut out = HashMap::new();
     for line in content.lines() {
         // mountinfo layout: "id parent major:minor root mountpoint
-        // options... - fstype source superopts" — field 5 is the mount
-        // point, and everything after the "-" separator is irrelevant here.
-        if let Some(mountpoint) = line.split_whitespace().nth(4)
+        // options... - fstype source superopts" — fields 4 and 5 are the
+        // mount root and the mount point, and everything after the "-"
+        // separator is irrelevant here.
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if let (Some(mount_root), Some(mountpoint)) = (fields.get(3), fields.get(4))
             && Path::new(mountpoint).starts_with(dir)
         {
-            out.insert(PathBuf::from(mountpoint));
+            out.insert(PathBuf::from(mountpoint), PathBuf::from(mount_root));
         }
     }
     out
+}
+
+/// Whether a mount comes from Podman's volume store.
+///
+/// Named volumes are the only mounts under the home that the box owns
+/// outright: podbox creates them and nothing on the host can write them.
+/// Bind mounts under the home belong to the host, even when their source
+/// happens to live under a container store path.
+fn is_podman_volume(mount_root: &Path) -> bool {
+    mount_root
+        .to_string_lossy()
+        .contains("/containers/storage/volumes/")
 }
 
 /// Whether a home entry's (uid, gid) differ from the runtime user's. Pure,
 /// so the rule stays testable without a real filesystem.
 fn needs_repair(entry: (u32, u32), runtime: (u32, u32)) -> bool {
     entry != runtime
+}
+
+/// Chown everything below `root` to `uid:gid`, never following symlinks
+/// and never entering nested mounts.
+///
+/// `root` itself is repaired by the caller. This is only used for Podman
+/// volumes under the home, which the box owns; host bind mounts are never
+/// entered.
+fn repair_tree(root: &Path, uid: u32, gid: u32, mounts: &HashMap<PathBuf, PathBuf>) -> usize {
+    let mut repaired = 0usize;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            // `lchown`, not `chown`: a link's target may live on the host,
+            // and following it would corrupt host ownership.
+            if needs_repair((meta.uid(), meta.gid()), (uid, gid))
+                && std::os::unix::fs::lchown(&path, Some(uid), Some(gid)).is_ok()
+            {
+                repaired += 1;
+            }
+            if meta.is_dir() && !mounts.contains_key(&path) {
+                stack.push(path);
+            }
+        }
+    }
+    repaired
 }
 
 /// Chown every foreign-owned entry under `root` to `uid:gid`.
@@ -109,15 +161,17 @@ fn needs_repair(entry: (u32, u32), runtime: (u32, u32)) -> bool {
 /// `~/.cache`, fish cannot write its history. This repairs the whole home,
 /// on every start, because it is cheap and idempotent.
 ///
-/// Two deliberate omissions: symlinks are skipped entirely (a link's own
-/// ownership is irrelevant to writes through it, and chowning *through* one
-/// could hit a host path), and bind mounts are never entered or touched —
-/// host-owned read-only shares must stay host-owned. The home root itself
-/// is left alone: podbox created it, and rewriting a volume mount point's
-/// ownership is the host's business, not a repair this box should attempt.
+/// Two deliberate omissions: symlinks are never followed (lchown changes
+/// only the link, whose target may live on the host), and host bind mounts
+/// are never entered — their ownership belongs to the host. Podman-managed
+/// volumes are the exception: the box owns them, so a cache left root-owned
+/// by an earlier `:U` mount (or a root-run build) is repaired recursively.
+/// The home root itself is left alone: podbox created it, and rewriting a
+/// volume mount point's ownership is the host's business, not a repair this
+/// box should attempt.
 fn repair_home_ownership(root: &Path, uid: u32, gid: u32) -> usize {
-    let mounts = std::fs::read_to_string("/proc/self/mountinfo")
-        .map_or_default(|c| mountpoints_from(&c, root));
+    let mounts =
+        std::fs::read_to_string("/proc/self/mountinfo").map_or_default(|c| mounts_from(&c, root));
     let mut repaired = 0usize;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -126,18 +180,24 @@ fn repair_home_ownership(root: &Path, uid: u32, gid: u32) -> usize {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            // `symlink_metadata`, not `metadata`: never follow links out of
-            // the home while probing, and skip link ownership itself.
+            // `symlink_metadata` + `lchown`: probe and change the link itself,
+            // never its target, which may live on the host.
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 continue;
             };
             if needs_repair((meta.uid(), meta.gid()), (uid, gid))
-                && std::os::unix::fs::chown(&path, Some(uid), Some(gid)).is_ok()
+                && std::os::unix::fs::lchown(&path, Some(uid), Some(gid)).is_ok()
             {
                 repaired += 1;
             }
-            if meta.is_dir() && !mounts.contains(&path) {
-                stack.push(path);
+            if meta.is_dir() {
+                match mounts.get(&path) {
+                    Some(mount_root) if is_podman_volume(mount_root) => {
+                        repaired += repair_tree(&path, uid, gid, &mounts);
+                    }
+                    Some(_) => {}
+                    None => stack.push(path),
+                }
             }
         }
     }
@@ -149,8 +209,9 @@ fn repair_home_ownership(root: &Path, uid: u32, gid: u32) -> usize {
 ///
 /// When the home directory already exists (e.g. bind-mounted), its actual
 /// owner UID from the filesystem is used instead of `HOST_UID`, because
-/// UserNS=keep-id idmapped mounts shift UIDs.  The chown step is skipped
-/// entirely for pre-existing directories to avoid corrupting host ownership.
+/// UserNS=keep-id keeps the host user's ids inside the container.  The chown
+/// step is skipped entirely for pre-existing directories to avoid corrupting
+/// host ownership.
 ///
 /// All operations are idempotent — safe to call on every container start.
 #[allow(clippy::too_many_lines)]
@@ -404,26 +465,46 @@ mod tests {
     }
 
     #[test]
-    fn mountinfo_mount_points_are_always_field_five() {
+    fn mountinfo_mount_points_and_roots_are_parsed() {
         // Real shapes: optional fields sit between the options and the "-"
-        // separator, so the mount point stays at index 4 either way.
+        // separator, so the mount root and point stay at indexes 3 and 4.
         let content = "36 35 98:0 / / rw,relatime shared:1 - ext4 /dev/root rw\n\
-                       45 35 0:61 / /home/bet/containers/android rw,relatime master:1 - ext4 /dev/sdb1 rw\n\
-                       46 45 0:62 / /home/bet/containers/android/.fonts ro,relatime master:2 - ext4 /dev/sdb2 ro\n\
+                       45 35 0:61 /@home/bet/containers/android /home/bet/containers/android rw,relatime master:1 - btrfs /dev/sdb1 rw\n\
+                       46 45 0:62 /@home/bet/containers/android/.fonts /home/bet/containers/android/.fonts ro,relatime master:2 - btrfs /dev/sdb2 ro\n\
                        47 45 0:63 / /etc/hosts rw,relatime - ext4 /dev/sdb3 rw\n";
         let home = Path::new("/home/bet/containers/android");
-        let mounts = mountpoints_from(content, home);
-        // The home volume and the read-only shares under it: skip both.
-        assert!(mounts.contains(home), "{mounts:?}");
+        let mounts = mounts_from(content, home);
+        // The home volume and the read-only shares under it: skip both, but
+        // keep the mount root so the sweep can tell volumes from binds.
+        assert_eq!(
+            mounts.get(home).map(PathBuf::as_path),
+            Some(Path::new("/@home/bet/containers/android"))
+        );
         assert!(
-            mounts.contains(Path::new("/home/bet/containers/android/.fonts")),
+            mounts.contains_key(Path::new("/home/bet/containers/android/.fonts")),
             "{mounts:?}"
         );
         // Outside the home is not ours to skip.
-        assert!(!mounts.contains(Path::new("/etc/hosts")), "{mounts:?}");
+        assert!(!mounts.contains_key(Path::new("/etc/hosts")), "{mounts:?}");
         // A mountinfo line without optional fields parses the same.
         let minimal = "25 1 0:22 / /home/bet/containers/android rw - ext4 /dev/sda4 rw\n";
-        assert!(mountpoints_from(minimal, home).contains(home));
+        assert_eq!(
+            mounts_from(minimal, home).get(home).map(PathBuf::as_path),
+            Some(Path::new("/"))
+        );
+    }
+
+    #[test]
+    fn podman_volume_mounts_are_recognised_by_their_store_root() {
+        for root in [
+            "/@home/bet/.local/share/containers/storage/volumes/podbox-cache-mbx/_data",
+            "/var/lib/containers/storage/volumes/podbox-cache-cargo-registry/_data",
+        ] {
+            assert!(is_podman_volume(Path::new(root)), "{root}");
+        }
+        for root in ["/@home/bet/Projects", "/@home/bet/.cache/mbx"] {
+            assert!(!is_podman_volume(Path::new(root)), "{root}");
+        }
     }
 
     #[test]

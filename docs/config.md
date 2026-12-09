@@ -269,6 +269,13 @@ removes one.
 These volumes serve containers only. To reuse a cache you already keep on
 the host, use `[storage.host_caches]` below.
 
+Volumes are not mounted with `:U`. That flag chowns the volume to the
+container's `User=` on every container creation; podbox runs as `root` for
+setup, so the cache would end up owned by a host subuid and unwritable by
+the container user. The guest entrypoint takes ownership instead: it repairs
+a cache left root-owned by an earlier podbox version, and the volume stays
+owned by your user from then on.
+
 ## `[storage.host_caches]`
 
 Same toggles, different source: a directory you already keep on the host,
@@ -304,9 +311,8 @@ container_path = "~/.cache/zig"
 `custom` mounts any host dir at any container path:
 
 Mounts stay correct when host and container usernames differ (`%h` on the
-host side, `/home/%u` on the container side). Unlike `shared_caches` there's
-no `:U` remap — the host dir is already yours, and `keep-id` keeps it that
-way inside.
+host side, `/home/%u` on the container side). There's no ownership remap —
+the host dir is already yours, and `keep-id` keeps it that way inside.
 
 <details>
 <summary>Three things that bite</summary>

@@ -134,17 +134,23 @@ podbox exec -- cat /etc/profile.d/podbox.sh         # PATH injection (fish: /etc
 
 ## UID mismatch or permission errors
 
-Host UID 1000 maps to container UID 999 (`UserNS=keep-id`, shifted by 1).
+`UserNS=keep-id` keeps your host IDs: host UID 1000 is container UID 1000.
+Container `root` is a different identity — an unprivileged host subuid (for
+example 100000) — so a root-run command writes files your user cannot modify.
 
 - Never `chown` a bind-mounted dir from inside the container — it changes
   ownership on the host too.
 - Foreign-owned entries inside the home (usually `~/.cache`, left by a run
-  under a different userns mapping) break writes: mise cannot create its
-  cache, fish cannot write history. The guest repairs them automatically on
-  the next start — one `podbox-guest: home: repaired ownership of N`
-  entry(ies)` line in the logs — and `podbox doctor` reports the state
-  before you start. Read-only host shares (fonts, icons, themes) keep the
-  host's ownership and are never touched by the repair.
+  under a different userns mapping or by an older podbox that mounted caches
+  with `:U`) break writes: mise cannot create its cache, fish cannot write
+  history. The guest repairs them automatically on the next start — one
+  `podbox-guest: home: repaired ownership of N entry(ies)` line in the logs —
+  and `podbox doctor` reports the state before you start. Read-only host
+  shares (fonts, icons, themes) keep the host's ownership and are never
+  touched by the repair.
+- A shared cache volume left root-owned can be repaired once from the host:
+  `podman unshare chown -R 0:0 <volume>/_data` (inside `podman unshare`,
+  root is your host user). `podbox cache list` shows the volume names.
 
 ## SSH agent not forwarding
 

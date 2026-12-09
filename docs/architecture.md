@@ -167,11 +167,17 @@ The container continues running without integration — this is intentional.
 
 ## UID Mapping
 
-`UserNS=keep-id` + `User=root` creates an idmapped mount that shifts UIDs by 1
-inside the container (host UID 1000 → container UID 999). The entrypoint reads
-the actual home owner and makes the directory world-writable. No `chown` is
-performed on bind-mounted directories — that would corrupt host ownership
-through the idmapped mount.
+`UserNS=keep-id` maps your host IDs to the same numbers inside the container:
+host UID 1000 is UID 1000 again. `User=root` is separate — the entrypoint runs
+as root to create the runtime account, then drops to it. Container root is
+not your host user; it is an unprivileged subuid, so files written as root
+inside the container are foreign-owned and unwritable by the runtime user.
+
+The entrypoint reads the actual home owner, chmods the home to 755, and
+repairs foreign-owned entries under it. Bind-mounted host directories are
+never chowned, since their ownership belongs to the host. Podman-managed
+volumes under the home are the exception: podbox owns them, so the sweep
+descends into them and restores ownership to the runtime user.
 
 ## Runtime Flow (Full Sequence)
 
