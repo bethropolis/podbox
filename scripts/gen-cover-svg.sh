@@ -102,7 +102,7 @@ for row, line in enumerate(lines):
 svg_footer = f"""  </g>
 
   <!-- 2. Tagline (system-sans, italicized, balanced spacing) -->
-  <text x="80" y="325" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="22" font-style="italic" font-weight="500" fill="#94a3b8" letter-spacing="-0.5px">Define once. Run anywhere. No daemon.</text>
+  <text x="80" y="325" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="22" font-style="italic" font-weight="500" fill="#94a3b8" letter-spacing="-0.5px">Define once. Run on Linux. No daemon.</text>
 
   <!-- 3. Glassmorphism Feature Chips (Y=375) -->
   <!-- Chip 1: Podman Native -->

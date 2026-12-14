@@ -80,6 +80,14 @@ jobs:
           components: rustfmt, clippy
       - run: rustup target add x86_64-unknown-linux-musl
       - run: rustup target add wasm32-unknown-unknown
+      # Purpose-built cargo cache: it knows cargo's registry, git db, target/
+      # and timings layout and prunes stale artifacts itself, so nothing has
+      # to be hand-rolled around actions/cache. The one third-party action
+      # this workflow adds. `shared-key` (instead of the default job-based
+      # key) lets `build` reuse what this job warmed.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-${{ runner.os }}
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -118,6 +126,12 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add x86_64-unknown-linux-musl
+      # Same shared-key as `check`: the registry/git caches are reused, and
+      # build.rs parks its nested release guest build in target/guest-build,
+      # which lives inside the ./target this action caches.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-${{ runner.os }}
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:

@@ -53,6 +53,21 @@ fn containerfile_has_custom_run_steps() {
     assert!(cf.contains("dnf clean all"));
 }
 #[test]
+fn containerfile_install_layer_mounts_the_package_cache() {
+    // A package-list change must re-use the build cache instead of
+    // re-downloading every package.
+    let config = load_config("full.toml");
+    let cf = containerfile::generate(&config, "podbox-guest", &default_env()).unwrap();
+    assert!(
+        cf.contains(
+            "RUN --mount=type=cache,target=/var/cache/dnf,sharing=locked \
+             --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
+             dnf install -y"
+        ),
+        "install layer must carry the dnf cache mounts:\n{cf}"
+    );
+}
+#[test]
 fn containerfile_removes_packages_after_install_dnf() {
     let mut config = load_config("minimal.toml");
     config.image.packages.remove = vec!["nano".into()];

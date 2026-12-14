@@ -165,7 +165,7 @@ def cover_svg() -> str:
         f'<g transform="translate(96 168) scale(1.05)" shape-rendering="crispEdges">'
         + "".join(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{d["shadow"] if s else d["text"]}"/>' for x, y, w, h, s in WORDMARK)
         + "</g>"
-        f'<text x="98" y="384" font-family="Geist, Inter, DejaVu Sans, sans-serif" font-size="34" fill="{d["sub"]}">Define once. Run anywhere. '
+        f'<text x="98" y="384" font-family="Geist, Inter, DejaVu Sans, sans-serif" font-size="34" fill="{d["sub"]}">Define once. Run on Linux. '
         f'<tspan fill="{d["mauve"]}">No host daemon.</tspan></text>'
         f"{chip_svg}"
         f'<g transform="translate(850 150) scale(0.6)">'

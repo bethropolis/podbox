@@ -74,5 +74,27 @@ if [[ -n "$WASM_OPT" ]]; then
   "$WASM_OPT" -O3 "$OUT_DIR/podbox_wasm_bg.wasm" -o "$OUT_DIR/podbox_wasm_bg.wasm"
 fi
 
+# Size budget for the committed bindings: 1 MiB, ~80 KiB of headroom over
+# today's 965,221-byte wasm-opt build — enough for normal growth, not enough
+# to absorb a heavyweight crate slipping into the wasm graph. Enforced only
+# under CI=true (same policy as wasm-opt: local builds warn). Raising the
+# constant is a deliberate decision, never the fix for a red build.
+MAX_WASM_BYTES=1048576
+
+WASM_BG="$OUT_DIR/podbox_wasm_bg.wasm"
+[[ -f "$WASM_BG" ]] || die "expected $WASM_BG after the build, but it is missing"
+WASM_BYTES="$(wc -c < "$WASM_BG" | tr -d '[:space:]')"
+[[ "$WASM_BYTES" =~ ^[0-9]+$ ]] || die "could not read the size of $WASM_BG"
+WASM_KIB=$((WASM_BYTES / 1024))
+if ((WASM_BYTES > MAX_WASM_BYTES)); then
+  size_report="$WASM_BG is ${WASM_BYTES} bytes (${WASM_KIB} KiB), over the ${MAX_WASM_BYTES}-byte budget"
+  if [[ "${CI:-}" == "true" ]]; then
+    die "$size_report — shrink the wasm surface (keep heavy deps out of the non-cli build) or raise MAX_WASM_BYTES in scripts/build-wasm.sh deliberately"
+  fi
+  warn "$size_report (CI fails on this; local builds only warn)"
+else
+  ok "wasm size ${WASM_BYTES} bytes (${WASM_KIB} KiB), budget ${MAX_WASM_BYTES} bytes"
+fi
+
 ok "WASM build complete in website/src/wasm"
 ls -la "$OUT_DIR"

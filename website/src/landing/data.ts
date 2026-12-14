@@ -29,8 +29,9 @@ export const installTabs = [
 export type InstallTabId = (typeof installTabs)[number]['id'];
 
 export const installCommands: Record<string, string> = {
-  curl: `# Grab the binary & verify its SHA-256 checksum
-# (skipped with a warning if sha256sum is missing; no signature check)
+  curl: `# Install the latest release binary. The script verifies its
+# SHA-256 against the release's checksums.txt (no signature check;
+# skipped with a warning if sha256sum is missing)
 curl -fsSL https://bethropolis.github.io/podbox/install.sh | sh`,
   mise: `# Install as a mise tool (Linux only)
 mise use -g github:bethropolis/podbox`,

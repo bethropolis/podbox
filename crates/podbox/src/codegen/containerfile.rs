@@ -142,13 +142,31 @@ pub fn generate_prebuilt_overlay(
 }
 
 /// Shared package-install layer for custom builds and prebuilt overlays
-/// alike: one `RUN` with the family install command, the CachyOS hook-sandbox
-/// relaxation, and the cache clean. `None` when there is nothing to install.
+/// alike: one `RUN` with the family's package-cache mounts, the install
+/// command, and the CachyOS hook-sandbox relaxation. `None` when there is
+/// nothing to install.
+///
+/// The cache mounts sit between `RUN` and the command so a package-list
+/// change re-uses downloaded packages instead of re-fetching them. They are
+/// build-time only, so they never appear in the layer the image keeps —
+/// which is why the clean command is dropped whenever a mount covers the
+/// cache: it would empty the very cache the mount asks BuildKit to keep,
+/// while cleaning nothing from the layer.
 pub(crate) fn install_layer(distro: DistroFamily, base_image: &str, pkgs: &str) -> Option<String> {
     if pkgs.trim().is_empty() {
         return None;
     }
-    let clean = distro.clean_cmd();
+    let mounts = distro.cache_mounts();
+    let clean = if mounts.is_empty() {
+        distro.clean_cmd()
+    } else {
+        ""
+    };
+    let mut run = String::from("RUN");
+    for mount in mounts {
+        run.push(' ');
+        run.push_str(mount);
+    }
     if needs_hook_sandbox_relaxation(distro, base_image) {
         let mut cmd = String::from(
             "sed 's/^\\[options\\]/[options]\\nDisableSandboxNetwork/' /etc/pacman.conf > /tmp/podbox-pacman.conf",
@@ -165,14 +183,14 @@ pub(crate) fn install_layer(distro: DistroFamily, base_image: &str, pkgs: &str) 
         if !clean.is_empty() {
             let _written = write!(cmd, " && {clean}"); // best effort: writing to an in-memory String cannot fail
         }
-        return Some(format!("RUN {cmd}"));
+        return Some(format!("{run} {cmd}"));
     }
     let body = if clean.is_empty() {
         format!("{} {}", distro.install_cmd(), pkgs)
     } else {
         format!("{} {} && {}", distro.install_cmd(), pkgs, clean)
     };
-    Some(format!("RUN {body}"))
+    Some(format!("{run} {body}"))
 }
 
 /// True when the base needs CachyOS's hook sandbox lifted for installs.
@@ -405,8 +423,9 @@ impl ContainerfileBuilder {
         lines.join("\n")
     }
 
-    /// The install layer: one `RUN`, including the cache clean. Shared with
-    /// prebuilt overlays through [`install_layer`].
+    /// The install layer: one `RUN`, with the family cache mounts and the
+    /// cache clean only when no mount covers the cache. Shared with prebuilt
+    /// overlays through [`install_layer`].
     fn install_command(&self, distro: DistroFamily, pkgs: &str) -> String {
         install_layer(distro, &self.base_image, pkgs).unwrap_or_default()
     }
@@ -462,9 +481,27 @@ mod tests {
         );
         let cf = builder.build();
         assert!(cf.contains("dnf install -y"));
+        assert!(
+            cf.contains(
+                "RUN --mount=type=cache,target=/var/cache/dnf,sharing=locked \
+                 --mount=type=cache,target=/var/cache/libdnf5,sharing=locked \
+                 dnf install -y"
+            ),
+            "dnf install must mount the build caches:\n{cf}"
+        );
         assert!(cf.contains("sudo"));
         assert!(cf.contains("zsh"));
         assert!(cf.contains("ENV PODBOX_CONTAINER=test"));
+        // Under a cache mount, cleaning would empty the cache BuildKit was
+        // asked to keep and remove nothing from the image layer.
+        let install_line = cf
+            .lines()
+            .find(|line| line.contains("dnf install -y"))
+            .expect("install RUN is present");
+        assert!(
+            !install_line.contains("dnf clean all"),
+            "the mounted install must not clean the cache:\n{install_line}"
+        );
         // Fedora uses glibc-all-langpacks (no localedef needed)
         assert!(!cf.contains("localedef"));
     }
@@ -497,6 +534,14 @@ mod tests {
         let cf = cachy.build();
         let unsandbox = "DisableSandboxNetwork";
         assert!(cf.contains(unsandbox));
+        // The hook-sandbox variant is still an install RUN, so it keeps the
+        // arch package cache mount in front of the command.
+        assert!(
+            cf.contains(
+                "RUN --mount=type=cache,target=/var/cache/pacman/pkg,sharing=locked sed 's/"
+            ),
+            "the sandbox relaxation must keep the cache mount:\n{cf}"
+        );
         // Scoped via --config on a temp copy: /etc/pacman.conf is never
         // rewritten in place, so the image keeps the sandbox.
         assert!(
@@ -547,6 +592,11 @@ mod tests {
         );
         let cf = builder.build();
         assert!(cf.contains("apk add --no-cache"));
+        // apk never caches downloads, so the layer must not mount a cache.
+        assert!(
+            !cf.contains("--mount=type=cache"),
+            "alpine install must not have a dead cache mount:\n{cf}"
+        );
         assert!(cf.contains("sudo"));
         assert!(cf.contains("ENV PODBOX_CONTAINER=test"));
     }

@@ -132,6 +132,39 @@ impl DistroFamily {
         }
     }
 
+    /// BuildKit `--mount=type=cache` fragments for this family's package
+    /// caches, ready to place between `RUN` and the install command.
+    ///
+    /// These caches are build-time only: a mount never contributes to the
+    /// image layer, and [`Self::clean_cmd`] is skipped inside a mounted
+    /// layer because it would empty the very cache the mount exists to keep.
+    /// `sharing=locked` because the package database and lock files must not
+    /// be written concurrently by parallel build steps sharing a cache.
+    ///
+    /// Alpine returns none: `apk add --no-cache` never populates
+    /// `/var/cache/apk`, so a mount would be dead weight. [`Self::Unknown`]
+    /// returns none too: without a proven package manager, guessing a cache
+    /// path would invent behaviour.
+    pub fn cache_mounts(&self) -> &'static [&'static str] {
+        match self {
+            Self::DebianLike => &[
+                "--mount=type=cache,target=/var/cache/apt,sharing=locked",
+                "--mount=type=cache,target=/var/lib/apt/lists,sharing=locked",
+            ],
+            // dnf5 (Fedora 41+) keeps its own cache dir, so cover both.
+            Self::FedoraLike => &[
+                "--mount=type=cache,target=/var/cache/dnf,sharing=locked",
+                "--mount=type=cache,target=/var/cache/libdnf5,sharing=locked",
+            ],
+            Self::ArchLike => &["--mount=type=cache,target=/var/cache/pacman/pkg,sharing=locked"],
+            Self::SuseLike => &[
+                "--mount=type=cache,target=/var/cache/zypp,sharing=locked",
+                "--mount=type=cache,target=/var/cache/zypp-packages,sharing=locked",
+            ],
+            Self::AlpineLike | Self::Unknown => &[],
+        }
+    }
+
     pub fn base_packages(&self, host_shell: Option<&str>) -> Vec<String> {
         let common: Vec<String> = [
             "sudo",
@@ -480,5 +513,39 @@ home = "~/env"
         );
         assert_eq!(DistroFamily::AlpineLike.install_cmd(), "apk add --no-cache");
         assert_eq!(DistroFamily::SuseLike.install_cmd(), "zypper install -y");
+    }
+
+    #[test]
+    fn test_cache_mounts_per_family() {
+        // Build caches are build-time only; the layer must never contain the
+        // mount, but the install RUN has to carry the family's cache paths.
+        assert_eq!(
+            DistroFamily::DebianLike.cache_mounts(),
+            [
+                "--mount=type=cache,target=/var/cache/apt,sharing=locked",
+                "--mount=type=cache,target=/var/lib/apt/lists,sharing=locked",
+            ]
+        );
+        assert_eq!(
+            DistroFamily::FedoraLike.cache_mounts(),
+            [
+                "--mount=type=cache,target=/var/cache/dnf,sharing=locked",
+                "--mount=type=cache,target=/var/cache/libdnf5,sharing=locked",
+            ]
+        );
+        assert_eq!(
+            DistroFamily::ArchLike.cache_mounts(),
+            ["--mount=type=cache,target=/var/cache/pacman/pkg,sharing=locked"]
+        );
+        assert_eq!(
+            DistroFamily::SuseLike.cache_mounts(),
+            [
+                "--mount=type=cache,target=/var/cache/zypp,sharing=locked",
+                "--mount=type=cache,target=/var/cache/zypp-packages,sharing=locked",
+            ]
+        );
+        // apk never caches, and an undetected manager must not invent one.
+        assert!(DistroFamily::AlpineLike.cache_mounts().is_empty());
+        assert!(DistroFamily::Unknown.cache_mounts().is_empty());
     }
 }

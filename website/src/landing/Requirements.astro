@@ -5,14 +5,17 @@ import SectionHeader from './SectionHeader.astro';
 const base = import.meta.env.BASE_URL;
 
 const needs = [
-  { text: 'Podman ≥ 5.5', note: '5.6+ for SSH agent passthrough' },
+  { text: 'Rootless Podman ≥ 5.5', note: '5.6+ for SSH agent passthrough' },
   { text: 'A systemd user session' },
   { text: 'Linux with a Wayland compositor', note: 'X11 apps via xwayland-satellite' },
 ];
 ---
 
 <section class="max-w-5xl mx-auto px-4 sm:px-6 py-16 sm:py-20 lg:py-24 border-t border-[var(--border)]">
-  <SectionHeader title="Before you start" />
+  <SectionHeader
+    title="Before you start"
+    lede="Linux only today, with systemd and rootless Podman as the baseline."
+  />
 
   <div class="grid gap-12 lg:grid-cols-2 lg:gap-16">
     <div>

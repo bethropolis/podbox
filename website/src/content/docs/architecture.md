@@ -36,8 +36,9 @@ separate.
 ```dockerfile
 FROM fedora:44
 
-# [image.packages]
-RUN dnf install -y git gcc ripgrep && dnf clean all
+# [image.packages] — the package cache is a BuildKit cache mount, so a
+# package-list change re-uses downloads instead of re-fetching them
+RUN --mount=type=cache,target=/var/cache/dnf,sharing=locked --mount=type=cache,target=/var/cache/libdnf5,sharing=locked dnf install -y git gcc ripgrep
 
 # [image.run] custom steps
 RUN dnf clean all

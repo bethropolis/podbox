@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <em>Define once. Run anywhere. No host daemon.</em>
+  <em>Define once. Run on Linux. No host daemon.</em>
 </p>
 
 podbox is a declarative container environment manager for Linux. You write a TOML file, podbox turns it into an OCI image and a set of systemd Quadlet units, and from then on systemd owns the lifecycle: autostart, restart, socket activation, all of it. No background service of podbox's own running on your machine.

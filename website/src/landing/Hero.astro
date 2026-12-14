@@ -10,9 +10,25 @@ const base = import.meta.env.BASE_URL;
 // Only COMPLETED runs are considered: this page is deployed by the very
 // push that triggers CI, so the newest run is always the one still in
 // flight and would report "running" forever. On any failure (rate limit,
-// offline, no completed run) the chip reads "unknown" in muted text —
-// never "passing", which would assert a result nobody checked.
-let ciStatus = 'unknown';
+// offline, non-OK response, no completed run) the chip reads "status
+// unavailable" in muted text — never "passing", which would assert a
+// result nobody checked. The lookup is non-fatal: the build must not
+// depend on GitHub being reachable.
+type CiStatus = 'passing' | 'failing' | 'cancelled' | 'unavailable';
+
+interface WorkflowRun {
+  status?: string;
+  conclusion?: string | null;
+}
+
+const CI_LABEL: Record<CiStatus, string> = {
+  passing: 'passing',
+  failing: 'failing',
+  cancelled: 'cancelled',
+  unavailable: 'status unavailable',
+};
+
+let ciStatus: CiStatus = 'unavailable';
 let ciColor = 'var(--text-muted)';
 try {
   const res = await fetch(
@@ -28,22 +44,21 @@ try {
     },
   );
   if (res.ok) {
-    const runs = ((await res.json()) as any)?.workflow_runs ?? [];
-    const last = runs.find((r: any) => r?.status === 'completed');
-    if (!last) {
-      ciStatus = 'unknown';
-      ciColor = 'var(--text-muted)';
-    } else if (last.conclusion === 'success') {
+    const body = (await res.json()) as { workflow_runs?: WorkflowRun[] };
+    const last = body.workflow_runs?.find((run) => run.status === 'completed');
+    if (last?.conclusion === 'success') {
       ciStatus = 'passing';
       ciColor = 'var(--accent-green)';
-    } else {
-      ciStatus = last.conclusion === 'cancelled' ? 'cancelled' : 'failing';
-      ciColor = last.conclusion === 'cancelled' ? 'var(--text-muted)' : 'var(--accent-red)';
+    } else if (last?.conclusion === 'cancelled') {
+      ciStatus = 'cancelled';
+    } else if (last) {
+      ciStatus = 'failing';
+      ciColor = 'var(--accent-red)';
     }
   }
-  // Non-OK response (rate limit, 5xx, …): keep the "unknown" fallback.
+  // Non-OK response (rate limit, 5xx, …): keep the neutral fallback.
 } catch {
-  // Keep the "unknown" fallback: a failed fetch asserts nothing about CI.
+  // Keep the neutral fallback: a failed fetch asserts nothing about CI.
 }
 ---
 
@@ -51,14 +66,14 @@ try {
   <div>
     <h1 class="text-[clamp(2.35rem,10.5vw,3.75rem)] font-semibold tracking-[-0.032em] leading-[1.04] text-[var(--text-primary)]">
       Define once.<br />
-      Run on any Linux.<br />
+      Run on Linux.<br />
       <span class="text-[var(--accent-mauve)]">No resident podbox daemon under systemd.</span>
     </h1>
 
     <p class="mt-6 max-w-xl text-base sm:text-lg leading-relaxed text-[var(--text-subtext)]">
-      Write one TOML file. podbox turns it into a container image and a few systemd units,
-      then gets out of the way. No podbox daemon stays resident under systemd — only
-      socket-activated units that wake when a container asks.
+      Write one TOML file. podbox turns it into an OCI image and a few systemd user
+      units for rootless Podman, then gets out of the way. There is no resident
+      podbox daemon: socket-activated units wake only when a container asks.
     </p>
 
     <div class="mt-8 flex items-center gap-3">
@@ -97,7 +112,7 @@ try {
           class="inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors"
         >
           <span class="inline-block h-1.5 w-1.5 rounded-full" style={`background: ${ciColor}`} aria-hidden="true"></span>
-          CI {ciStatus}
+          CI {CI_LABEL[ciStatus]}
         </a>
       </li>
       <li aria-hidden="true" class="hidden sm:block">·</li>
