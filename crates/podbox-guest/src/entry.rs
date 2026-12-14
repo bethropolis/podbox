@@ -21,7 +21,10 @@ use user_setup::{passwd_shell, setup_user};
 /// command (replacing this process), or loops with a sleep in background
 /// mode (no TTY, no cmd). The spawned daemon survives the exec and is
 /// reparented when this process eventually exits.
-#[allow(clippy::similar_names)]
+#[expect(
+    clippy::similar_names,
+    reason = "host_user/host_uid/host_gid mirror the HOST_* env names they are parsed from"
+)]
 pub fn run(cmd: &[String]) -> ! {
     let host_user = std::env::var("HOST_USER").ok();
     let host_uid = std::env::var("HOST_UID")
@@ -65,8 +68,7 @@ pub fn run(cmd: &[String]) -> ! {
     if let Some((uid, gid, user)) = drop.as_ref()
         && let Err(e) = drop_privileges(user, *uid, *gid)
     {
-        let _ = e;
-        eprintln!("podbox-guest: refusing to run the user shell");
+        eprintln!("podbox-guest: refusing to run the user shell: {e}");
         std::process::exit(1);
     }
 
@@ -81,14 +83,14 @@ pub fn run(cmd: &[String]) -> ! {
         .map(|(_, _, user)| (format!("/home/{user}"), user.clone(), user.clone()));
 
     // Expose guest version for host doctor (file); env for shell is set per-Command below.
-    let _ = std::fs::create_dir_all("/run/podbox");
-    let _ = std::fs::write("/run/podbox/guest-version", crate::VERSION);
+    let _ = std::fs::create_dir_all("/run/podbox"); // best effort: pre-create; the version write below is likewise best-effort
+    let _ = std::fs::write("/run/podbox/guest-version", crate::VERSION); // best effort: version marker for host doctor; a miss degrades gracefully
 
     let exec_shell_cmd = |program: &str, args: &[String], arg0: Option<String>| -> ! {
         let mut c = Command::new(program);
         c.args(args);
         if let Some(a0) = arg0 {
-            let _ = c.arg0(a0);
+            let _ = c.arg0(a0); // best effort: the arg0 setter cannot fail; the conditional form keeps it compact
         }
         c.env("PODBOX_GUEST_VERSION", crate::VERSION);
         if let Some((ref home, ref user, ref logname)) = user_env {

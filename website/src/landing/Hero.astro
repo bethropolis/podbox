@@ -9,10 +9,11 @@ const base = import.meta.env.BASE_URL;
 // CI status is resolved once at build time and baked into the static HTML.
 // Only COMPLETED runs are considered: this page is deployed by the very
 // push that triggers CI, so the newest run is always the one still in
-// flight and would report "running" forever. Falls back to "passing" if
-// the request fails (rate limit, offline).
-let ciStatus = 'passing';
-let ciColor = 'var(--accent-green)';
+// flight and would report "running" forever. On any failure (rate limit,
+// offline, no completed run) the chip reads "unknown" in muted text —
+// never "passing", which would assert a result nobody checked.
+let ciStatus = 'unknown';
+let ciColor = 'var(--text-muted)';
 try {
   const res = await fetch(
     'https://api.github.com/repos/bethropolis/podbox/actions/workflows/ci.yml/runs?per_page=10',
@@ -30,7 +31,7 @@ try {
     const runs = ((await res.json()) as any)?.workflow_runs ?? [];
     const last = runs.find((r: any) => r?.status === 'completed');
     if (!last) {
-      ciStatus = 'no runs yet';
+      ciStatus = 'unknown';
       ciColor = 'var(--text-muted)';
     } else if (last.conclusion === 'success') {
       ciStatus = 'passing';
@@ -40,8 +41,9 @@ try {
       ciColor = last.conclusion === 'cancelled' ? 'var(--text-muted)' : 'var(--accent-red)';
     }
   }
+  // Non-OK response (rate limit, 5xx, …): keep the "unknown" fallback.
 } catch {
-  // keep fallback
+  // Keep the "unknown" fallback: a failed fetch asserts nothing about CI.
 }
 ---
 
@@ -49,26 +51,27 @@ try {
   <div>
     <h1 class="text-[clamp(2.35rem,10.5vw,3.75rem)] font-semibold tracking-[-0.032em] leading-[1.04] text-[var(--text-primary)]">
       Define once.<br />
-      Run anywhere.<br />
-      <span class="text-[var(--accent-mauve)]">No host daemon.</span>
+      Run on any Linux.<br />
+      <span class="text-[var(--accent-mauve)]">No resident podbox daemon under systemd.</span>
     </h1>
 
     <p class="mt-6 max-w-xl text-base sm:text-lg leading-relaxed text-[var(--text-subtext)]">
       Write one TOML file. podbox turns it into a container image and a few systemd units,
-      then gets out of the way. Nothing of podbox keeps running on your machine.
+      then gets out of the way. No podbox daemon stays resident under systemd — only
+      socket-activated units that wake when a container asks.
     </p>
 
     <div class="mt-8 flex items-center gap-3">
       <a
         href={`${base}/docs/getting-started/`}
-        class="inline-flex flex-1 sm:flex-none justify-center items-center gap-2 rounded-md bg-[var(--accent-mauve)] px-4 py-2.5 text-sm font-semibold text-[var(--bg-crust)] transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-mauve)]"
+        class="inline-flex flex-1 sm:flex-none justify-center items-center gap-2 rounded-control bg-[var(--accent-mauve)] px-4 py-2.5 text-sm font-semibold text-[var(--bg-crust)] transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-mauve)]"
       >
         Get started
         <ArrowRight className="w-4 h-4" />
       </a>
       <a
         href={`${base}/docs/`}
-        class="inline-flex flex-1 sm:flex-none justify-center items-center rounded-md border border-[var(--border)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-focus)] hover:bg-[var(--bg-mantle)]"
+        class="inline-flex flex-1 sm:flex-none justify-center items-center rounded-control border border-[var(--border)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-focus)] hover:bg-[var(--bg-mantle)]"
       >
         Documentation
       </a>
@@ -76,7 +79,7 @@ try {
         href="https://github.com/bethropolis/podbox"
         target="_blank"
         rel="noopener noreferrer"
-        class="hidden sm:inline-flex items-center gap-2 rounded-md px-3 py-2.5 text-sm text-[var(--text-subtext)] transition-colors hover:text-[var(--text-primary)]"
+        class="hidden sm:inline-flex items-center gap-2 rounded-control px-3 py-2.5 text-sm text-[var(--text-subtext)] transition-colors hover:text-[var(--text-primary)]"
       >
         <GithubIcon className="w-4 h-4" />
         GitHub

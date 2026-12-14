@@ -5,6 +5,7 @@ mod host_exec;
 mod image;
 mod integration;
 mod lifecycle;
+pub mod project;
 mod provision;
 mod runtime;
 mod xdg_open;
@@ -15,13 +16,18 @@ pub use cache::{
     builtin_cache_mount_names, builtin_cache_names,
 };
 pub use container::{
-    ContainerConfig, ContainerEnvConfig, MountConfig, ServiceConfig, ServiceDetailConfig,
+    ContainerConfig, ContainerEnvConfig, ContainerName, MountConfig, MountSpec, ServiceConfig,
+    ServiceDetailConfig,
 };
 pub use desktop::{DbusConfig, DbusPreset, WaylandConfig, dbus_preset_talk};
 pub use host_exec::{HostExecConfig, HostExecCwd, HostExecEntry};
 pub use image::{ImageConfig, PackageConfig, RunConfig};
-pub use integration::{ExportConfig, HardwareConfig, IntegrationConfig, XdgDirConfig};
+pub use integration::{
+    ClipboardAccess, ExportConfig, HardwareConfig, IntegrationConfig, TERMINAL_OSC_TOKENS,
+    TerminalConfig, TerminalPathMap, XdgDirConfig,
+};
 pub use lifecycle::{LifecycleConfig, SystemdConfig};
+pub use project::{ProjectConfig, ProjectMount};
 pub use provision::{
     DOTFILES_TARGET, DotfilesCloneOn, DotfilesConfig, ProvisionOnFailure, ProvisionStep,
 };

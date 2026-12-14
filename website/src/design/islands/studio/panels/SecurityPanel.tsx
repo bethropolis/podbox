@@ -5,21 +5,157 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  SchemaField,
   StudioInput,
   StudioSelect,
-  StudioSwitch,
-  StudioTagInput,
   STUDIO_FIELD,
+  type SchemaFieldProps,
 } from '../../../components/StudioControls';
 import { StudioTooltip } from '../../../components/StudioTooltip';
 import type { SecretItem } from '../types';
-import { capPresetOptions, secretSourceOptions, secretTypeOptions, usernsOptions } from '../schema';
+import { FIELDS, capPresetOptions, secretSourceOptions, secretTypeOptions, usernsOptions, type FieldDef } from '../schema';
 import type { StudioState } from '../useStudioState';
 
 type SecurityPanelProps = Pick<StudioState, 'apparmor' | 'capPreset' | 'extraCapAddList' | 'noNewPrivileges' | 'readOnlyRootfs' | 'secLabelDisable' | 'seccomp' | 'secrets' | 'setApparmor' | 'setCapPreset' | 'setExtraCapAddList' | 'setNoNewPrivileges' | 'setReadOnlyRootfs' | 'setSecLabelDisable' | 'setSeccomp' | 'setSecrets' | 'setUsernsMode' | 'usernsMode'>;
 
+/** Resolve a FIELDS entry by TOML path; a miss is schema drift, so throw. */
+function fieldByPath(tomlPath: string): FieldDef {
+  const found = FIELDS.find((f) => f.tomlPath === tomlPath);
+  if (!found) throw new Error(`FIELDS is missing ${tomlPath}`);
+  return found;
+}
+
 export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
   const { apparmor, capPreset, extraCapAddList, secrets, noNewPrivileges, readOnlyRootfs, seccomp, secLabelDisable, setApparmor, setCapPreset, setExtraCapAddList, setSecrets, setNoNewPrivileges, setReadOnlyRootfs, setSecLabelDisable, setSeccomp, setUsernsMode, usernsMode } = st;
+  const mainFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('security.security_label_disable'),
+      value: secLabelDisable,
+      onChange: (v) => setSecLabelDisable(v as boolean),
+      id: 'sec-label',
+      label: (
+        <div className="flex items-center">
+          <span>Disable SELinux Labeling</span>
+          <StudioTooltip
+            section="[security]"
+            title="security_label_disable = true"
+            description="Lets the container access unlabelled files. Needed for GPU and Wayland."
+            quadlet="SecurityLabelDisable=true"
+            security="Disable only when hardware or socket passthrough requires it."
+          />
+        </div>
+      ),
+      description: 'security_label_disable = true (needed for Wayland/GPU)',
+    },
+    {
+      field: fieldByPath('security.no_new_privileges'),
+      value: noNewPrivileges,
+      onChange: (v) => setNoNewPrivileges(v as boolean),
+      id: 'sec-no-new-priv',
+      label: (
+        <div className="flex items-center">
+          <span>No New Privileges</span>
+          <StudioTooltip
+            section="[security]"
+            title="no_new_privileges = true"
+            description="Blocks setuid/setgid privilege escalation."
+            quadlet="NoNewPrivileges=true"
+            security="Strongly recommended for all desktop and web environments."
+          />
+        </div>
+      ),
+      description: 'Disallow setuid/setgid privilege escalation',
+    },
+    {
+      field: fieldByPath('security.read_only_rootfs'),
+      value: readOnlyRootfs,
+      onChange: (v) => setReadOnlyRootfs(v as boolean),
+      id: 'sec-readonly',
+      label: (
+        <div className="flex items-center">
+          <span>Read-Only Root Filesystem</span>
+          <StudioTooltip
+            section="[security]"
+            title="read_only_rootfs = true"
+            description="Root filesystem read-only. Only $HOME and mounted volumes stay writable."
+            quadlet="ReadOnly=true"
+          />
+        </div>
+      ),
+      description: 'Prevents arbitrary writes to container OS directories',
+    },
+    {
+      field: fieldByPath('security.userns'),
+      value: usernsMode,
+      onChange: (v) => setUsernsMode(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>UserNS Mode</span>
+          <StudioTooltip
+            section="[security]"
+            title="userns = &quot;keep-id&quot;"
+            description="Your host user maps straight through, so files you create keep your ownership."
+            quadlet="UserNS=keep-id"
+          />
+        </div>
+      ),
+      options: usernsOptions(),
+    },
+  ];
+  const apparmorFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('security.apparmor'),
+      value: apparmor,
+      onChange: (v) => setApparmor(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>AppArmor Profile</span>
+          <StudioTooltip
+            section="[security]"
+            title="apparmor = &quot;...&quot;"
+            description="AppArmor profile. Empty = podman default."
+          />
+        </div>
+      ),
+      placeholder: 'podman default',
+      id: 'studio-input-security-apparmor',
+    },
+  ];
+  const capFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('security.cap_preset'),
+      value: capPreset,
+      onChange: (v) => setCapPreset(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>Capability Preset</span>
+          <StudioTooltip
+            section="[security]"
+            title="cap_preset = &quot;default&quot;"
+            description="Capability bundles: development, strict isolation, or admin."
+          />
+        </div>
+      ),
+      options: capPresetOptions(),
+    },
+    {
+      field: fieldByPath('security.cap_add'),
+      value: extraCapAddList,
+      onChange: (v) => setExtraCapAddList(v as string[]),
+      label: (
+        <div className="flex items-center">
+          <span>Extra Linux Capabilities (cap_add)</span>
+          <StudioTooltip
+            section="[security]"
+            title="cap_add = [&quot;SYS_PTRACE&quot;]"
+            description="Extra capabilities, e.g. for gdb, perf, or bpftrace."
+            quadlet="AddCapability=SYS_PTRACE"
+          />
+        </div>
+      ),
+      placeholder: 'e.g. SYS_PTRACE, NET_BIND_SERVICE',
+    },
+  ];
   return (
 <div className="space-y-5 animate-fadeIn">
   <div className="pb-3 border-b border-[var(--border)]">
@@ -35,100 +171,18 @@ export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
   </div>
 
   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-    <StudioSwitch
-      id="sec-label"
-      checked={secLabelDisable}
-      onChange={setSecLabelDisable}
-      label={
-        <div className="flex items-center">
-          <span>Disable SELinux Labeling</span>
-          <StudioTooltip
-            section="[security]"
-            title="security_label_disable = true"
-            description="Lets the container access unlabelled files. Needed for GPU and Wayland."
-            quadlet="SecurityLabelDisable=true"
-            security="Disable only when hardware or socket passthrough requires it."
-          />
-        </div>
-      }
-      description="security_label_disable = true (needed for Wayland/GPU)"
-    />
-
-    <StudioSwitch
-      id="sec-no-new-priv"
-      checked={noNewPrivileges}
-      onChange={setNoNewPrivileges}
-      label={
-        <div className="flex items-center">
-          <span>No New Privileges</span>
-          <StudioTooltip
-            section="[security]"
-            title="no_new_privileges = true"
-            description="Blocks setuid/setgid privilege escalation."
-            quadlet="NoNewPrivileges=true"
-            security="Strongly recommended for all desktop and web environments."
-          />
-        </div>
-      }
-      description="Disallow setuid/setgid privilege escalation"
-    />
-
-    <StudioSwitch
-      id="sec-readonly"
-      checked={readOnlyRootfs}
-      onChange={setReadOnlyRootfs}
-      label={
-        <div className="flex items-center">
-          <span>Read-Only Root Filesystem</span>
-          <StudioTooltip
-            section="[security]"
-            title="read_only_rootfs = true"
-            description="Root filesystem read-only. Only $HOME and mounted volumes stay writable."
-            quadlet="ReadOnly=true"
-          />
-        </div>
-      }
-      description="Prevents arbitrary writes to container OS directories"
-    />
-
-    <div className="space-y-1">
-      <StudioSelect
-        label={
-          <div className="flex items-center">
-            <span>UserNS Mode</span>
-            <StudioTooltip
-              section="[security]"
-              title="userns = &quot;keep-id&quot;"
-              description="Your host user maps straight through, so files you create keep your ownership."
-              quadlet="UserNS=keep-id"
-            />
-          </div>
-        }
-        value={usernsMode}
-        onChange={setUsernsMode}
-        options={usernsOptions()}
-      />
-    </div>
+    {mainFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
   </div>
 
   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[var(--border)]">
-    <StudioInput
-      label={
-        <div className="flex items-center">
-          <span>AppArmor Profile</span>
-          <StudioTooltip
-            section="[security]"
-            title="apparmor = &quot;...&quot;"
-            description="AppArmor profile. Empty = podman default."
-          />
-        </div>
-      }
-      value={apparmor}
-      onChange={(e) => setApparmor(e.target.value)}
-      placeholder="podman default"
-      id="studio-input-security-apparmor"
-    />
+    {apparmorFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
 
+    {/* Seccomp stays bespoke: 'default' is the Studio's no-token, mapped to
+        an empty input below rather than a plain FIELDS string value. */}
     <StudioInput
       label={
         <div className="flex items-center">
@@ -148,38 +202,9 @@ export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
   </div>
 
   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[var(--border)]">
-    <StudioSelect
-      label={
-        <div className="flex items-center">
-          <span>Capability Preset</span>
-          <StudioTooltip
-            section="[security]"
-            title="cap_preset = &quot;default&quot;"
-            description="Capability bundles: development, strict isolation, or admin."
-          />
-        </div>
-      }
-      value={capPreset}
-      onChange={setCapPreset}
-      options={capPresetOptions()}
-    />
-
-    <StudioTagInput
-      label={
-        <div className="flex items-center">
-          <span>Extra Linux Capabilities (cap_add)</span>
-          <StudioTooltip
-            section="[security]"
-            title="cap_add = [&quot;SYS_PTRACE&quot;]"
-            description="Extra capabilities, e.g. for gdb, perf, or bpftrace."
-            quadlet="AddCapability=SYS_PTRACE"
-          />
-        </div>
-      }
-      tags={extraCapAddList}
-      onChange={setExtraCapAddList}
-      placeholder="e.g. SYS_PTRACE, NET_BIND_SERVICE"
-    />
+    {capFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
   </div>
 
   {/* Podman / systemd secrets */}
@@ -214,7 +239,7 @@ export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
           setSecrets(next);
         };
         return (
-          <div key={idx} className="space-y-2 rounded-[2px] border border-[var(--border)] bg-[var(--bg-mantle)] p-2">
+          <div key={idx} className="space-y-2 rounded-field border border-[var(--border)] bg-[var(--bg-mantle)] p-2">
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -228,7 +253,7 @@ export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
               <button
                 type="button"
                 onClick={() => setSecrets(secrets.filter((_, i) => i !== idx))}
-                className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-[2px] cursor-pointer shrink-0"
+                className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-field cursor-pointer shrink-0"
                 title={`Remove ${sec.name || 'secret'}`}
               >
                 <Trash2 className="w-3.5 h-3.5" />

@@ -21,6 +21,7 @@ podbox doctor --fix   # offers to fix them; --yes accepts all
 | Stale image or failed build | [Build](#build-fails-or-produces-a-stale-image) |
 | `podbox shell` hangs | [Shell missing](#container-starts-but-podbox-shell-hangs) |
 | Wrong colours or missing terminal features | [Terminal identity](#terminal-identity-or-colours-are-wrong) |
+| OSC features dead (cwd, prompt marks, titles) | [OSC features not working](#osc-features-not-working-cwd-prompt-marks-titles) |
 | Commands hit the wrong container | [Targeting](#commands-target-the-wrong-container) |
 
 ## Quick recovery
@@ -48,6 +49,52 @@ reinstall, image rebuild (only when missing), stale-handle cleanup plus
 stop/start — confirming each on a TTY.
 
 </details>
+
+## Attaching evidence to a bug report
+
+`podbox doctor` diagnoses and fixes; for a bug report, attach what
+`podbox debug` collected instead of screenshots of terminal output:
+
+```bash
+podbox debug --bundle podbox-debug.tar.gz   # redacted evidence bundle
+podbox debug last                           # just the captured last error
+podbox events                               # host-side audit events (journal)
+podbox exec <name> -- podbox-guest --diagnose   # guest-side handshake/caps
+```
+
+The bundle holds `debug.txt` (versions, what was redacted) plus one
+text file per section: resolved config and its `extends` chain,
+generated unit files, box/unit state, `podman inspect`, guest-socket
+state, bounded journal tails per role, the host-exposure summary,
+terminal-env names, cgroup mode, subuid/subgid ranges, and the recent
+`last-error.log`. Secret values and your home path are redacted (the
+sections that needed it are listed on stderr and in `debug.txt`), and
+clipboard contents are never collected. `--no-redact-paths` keeps home
+paths verbatim if a maintainer asks for them. Re-running the failing
+command with `-v` shows every spawned command (`+ podman … (N ms, exit
+0)`); `PODBOX_TIMING=1` adds a phase table at exit.
+
+## Upgrading from podmgr-era installs
+
+Pre-rename installs used the `podmgr` name in image labels, guest binary
+names and icon paths, and kept config files directly in
+`~/.config/podbox/` instead of `profiles/`. That compatibility is gone:
+podbox reads only `podbox.*` labels and `profiles/*.toml`, and guests
+answer only to `podbox-guest`/`podbox-clipboard`. To upgrade:
+
+1. Move old configs into place (or let the one-shot mover do it):
+   `podbox migrate` moves `~/.config/podbox/<name>.toml` files into
+   `~/.config/podbox/profiles/`; files already in `profiles/` are left
+   alone. A project `.podmgr.toml` is likewise ignored — rename it to
+   `.podbox.toml`.
+2. Rebuild images: guests baked into old images carry the old names and
+   labels, so `podbox doctor` reports an unknown guest version/protocol
+   on them. `podbox build --rebuild <name>` fixes it.
+3. Re-export apps and bins (`podbox export ...`): exported icons now live
+   under `~/.local/share/icons/podbox/<container>/` instead of
+   `icons/podmgr/<container>/`, and launchers from the old layout point at
+   the old icon path. Re-running the export rewrites them; the stale
+   `icons/podmgr/` tree can then be deleted.
 
 ## Container stuck in `removing` or inspect says `container not known`
 
@@ -235,6 +282,34 @@ mounted over the container's system terminfo directory, so image-specific
 system entries are shadowed while the host database is in use. If you
 deliberately set `TERM` in `[container.env]` or pass `-e TERM=...`, that
 explicit value wins.
+
+## OSC features not working (cwd, prompt marks, titles)
+
+Symptom: `[integration.terminal]` lists features (`7`, `133`, `title`,
+…) but the terminal does not report the container cwd, prompt-jump does
+nothing, or titles/badges never appear.
+
+Cause: usually one of four — the image predates the guest snippet, the
+env never arrived, the snippet deliberately no-ops, or the terminal
+does not honour the sequence. See
+[terminal-integration.md](terminal-integration.md) for the full matrix.
+
+Fix, in order:
+
+```bash
+podbox doctor                                   # TERM terminfo + terminal identity checks
+podbox exec <name> sh -c 'echo $PODBOX_TERMINAL_OSC $PODBOX_PATH_MAP'
+podbox exec <name> sh -c 'ls /usr/local/share/podbox/'
+podbox build --rebuild <name>                   # if the ls above finds no snippet
+```
+
+The snippet no-ops when stdout is not a tty, `TERM=dumb`, or the
+terminal already injected its own integration
+(`KITTY_SHELL_INTEGRATION`/`VSCODE_INJECTION` set — e.g. kitty's and
+VS Code's own integrations already emit these sequences). Inside tmux,
+enable passthrough for OSC sequences. A user rc that replaces `PS1`/
+`PROMPT` or sets its own `DEBUG`/`EXIT` trap after `profile.d` wins
+over the snippet's A/B marks (OSC 7/title still work).
 
 ## Commands target the wrong container
 

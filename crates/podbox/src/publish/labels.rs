@@ -83,7 +83,6 @@ pub fn integration_label_pairs(
         ("audio", integration.audio),
         ("dbus", integration.dbus),
         ("notify", integration.notify),
-        ("clipboard", integration.clipboard),
         ("sync_fonts", integration.sync_fonts),
         ("sync_icons", integration.sync_icons),
         ("sync_themes", integration.sync_themes),
@@ -92,6 +91,13 @@ pub fn integration_label_pairs(
         if explicit_contains(explicit, &format!("integration.{name}")) {
             out.push((format!("podbox.integration.{name}"), value.to_string()));
         }
+    }
+
+    if explicit_contains(explicit, "integration.clipboard") {
+        out.push((
+            "podbox.integration.clipboard".to_string(),
+            integration.clipboard.as_str().to_string(),
+        ));
     }
 
     if explicit_contains(explicit, "integration.xdg_open") {
@@ -165,7 +171,7 @@ mod tests {
                 enabled: true,
                 allowed_schemes: vec![],
             },
-            clipboard: true,
+            clipboard: crate::config::ClipboardAccess::Full,
             host_exec: HostExecConfig::default(),
             ssh_agent: false,
             gpg_agent: false,
@@ -183,6 +189,7 @@ mod tests {
                 projects: XdgDirValue::Simple(true),
             },
             export: ExportConfig::default(),
+            terminal: crate::config::TerminalConfig::default(),
         }
     }
 

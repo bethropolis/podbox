@@ -161,18 +161,12 @@ pub(crate) fn check_guest_version(config: &Config) -> Vec<Check> {
             let local_tag = config.local_image_tag();
             if let Ok(labels) = podbox::labels::fetch(&local_tag) {
                 if guest_ver.is_none() {
-                    if let Some(v) = labels
-                        .get("podbox.guest_version")
-                        .or_else(|| labels.get("podmgr.guest_version"))
-                    {
+                    if let Some(v) = labels.get("podbox.guest_version") {
                         guest_ver = Some(v.clone());
                     }
                 }
                 if guest_proto.is_none() {
-                    if let Some(v) = labels
-                        .get("podbox.protocol_version")
-                        .or_else(|| labels.get("podmgr.protocol_version"))
-                    {
+                    if let Some(v) = labels.get("podbox.protocol_version") {
                         guest_proto = Some(v.clone());
                     }
                 }
@@ -261,6 +255,29 @@ pub(crate) fn check_guest_version(config: &Config) -> Vec<Check> {
                     ));
                 }
             }
+        }
+    }
+    out
+}
+
+/// Project-registry entries whose recorded root or definition file is
+/// gone (spec 13): the project moved or was deleted, so the runtime
+/// name it owns now resolves nowhere. Emits nothing when every entry
+/// is intact, like `check_orphaned_snapshots`.
+pub(crate) fn check_orphaned_projects() -> Vec<Check> {
+    let mut out = Vec::new();
+    for (name, entry) in podbox::config::project::project_registry_entries() {
+        let orphaned = !std::path::Path::new(&entry.file).is_file()
+            || !std::path::Path::new(&entry.root).is_dir();
+        if orphaned {
+            out.push(Check::new(
+                "project registry",
+                "warn",
+                format!(
+                    "orphaned project definition {} (move it back or `podbox rm {name}`)",
+                    entry.root
+                ),
+            ));
         }
     }
     out

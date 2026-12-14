@@ -21,6 +21,10 @@ pub fn quiet() -> bool {
 /// Claim and print one diagnostic line: quietly skipped under
 /// [`set_quiet`], and deduplicated by text so repeating a parse in the
 /// same process does not n-repeat the same line.
+#[expect(
+    clippy::print_stderr,
+    reason = "this module is the parse-diagnostics printer; stderr is its contract"
+)]
 pub fn note(message: impl Into<String>) {
     if QUIET.load(Ordering::Relaxed) {
         return;

@@ -18,6 +18,10 @@ pub fn run_pull(config: &Config, image: &Option<String>, dry_run: bool) -> Resul
         return Ok(());
     }
     let local_tag = config.local_image_tag();
+    // O6: coarse progress milestones; the helper gates on tty/env and
+    // the pull streams the child's own output, so no intermediate
+    // percentages are invented between start and completion.
+    podbox::ui::osc_progress(0, "pull");
     println!("Pulling {image_ref}...");
     let status = std::process::Command::new("podman")
         .args(["pull", &image_ref])
@@ -69,5 +73,6 @@ pub fn run_pull(config: &Config, image: &Option<String>, dry_run: bool) -> Resul
         podbox::lock::write(&lock_path, &lock)?;
         println!("Lock file written to {}", lock_path.display());
     }
+    podbox::ui::osc_progress(100, "pull");
     Ok(())
 }

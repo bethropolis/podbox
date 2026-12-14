@@ -66,6 +66,10 @@ impl InstallTransaction {
             })
             .collect::<Result<Vec<_>>>()?;
 
+        tracing::debug!(
+            roots = roots.len(),
+            "quadlet install transaction prepared (spec 13/SM9: snapshot + per-path undo)"
+        );
         Ok(Self {
             roots,
             state: TransactionState::Prepared,
@@ -74,14 +78,25 @@ impl InstallTransaction {
 
     /// Mark a successful install. A committed transaction cannot roll back.
     pub(super) fn commit(&mut self) {
+        tracing::debug!("quadlet install transaction committed");
         self.state = TransactionState::Committed;
     }
 
     /// Restore the snapshotted paths, returning the number that failed.
+    ///
+    /// Spec 13/SM9: the steps here were already enum-shaped —
+    /// `TransactionState` is the lifecycle, `PriorKind` + `restore_path`
+    /// is the per-path undo — so no `Step` enum was introduced; the
+    /// remaining work (writing the new units) is linear code in the
+    /// caller, whose failure simply triggers this rollback.
     pub(super) fn rollback(&mut self) -> usize {
         if self.state != TransactionState::Prepared {
             return 0;
         }
+        tracing::debug!(
+            roots = self.roots.len(),
+            "quadlet install transaction rolling back"
+        );
         let mut failed = 0;
         for root in &self.roots {
             if let Err(error) = restore_path(&root.path, &root.kind) {
@@ -97,6 +112,11 @@ impl InstallTransaction {
         } else {
             TransactionState::RollbackFailed
         };
+        tracing::debug!(
+            failed,
+            "quadlet install transaction rollback outcome: {:?}",
+            self.state
+        );
         failed
     }
 

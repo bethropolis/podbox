@@ -196,7 +196,7 @@ pub(crate) fn check_dead_exports(fix: bool, yes: bool) -> Vec<Check> {
             for entry in entries.flatten() {
                 let fname = entry.file_name();
                 let fname_str = fname.to_string_lossy();
-                if (fname_str.starts_with("podbox-") || fname_str.starts_with("podmgr-"))
+                if fname_str.starts_with("podbox-")
                     && fname_str.ends_with(".desktop")
                     && let Some(content) = read_prefix(&entry.path(), 4096)
                     && let Some(name) = podbox::export::desktop_exec_container(&content)
@@ -291,9 +291,7 @@ pub(crate) fn check_desktop_entries() -> Vec<Check> {
     for entry in entries.flatten() {
         let fname = entry.file_name();
         let fname_str = fname.to_string_lossy();
-        if !(fname_str.starts_with("podbox-") || fname_str.starts_with("podmgr-"))
-            || !fname_str.ends_with(".desktop")
-        {
+        if !fname_str.starts_with("podbox-") || !fname_str.ends_with(".desktop") {
             continue;
         }
         let Some(content) = read_prefix(&entry.path(), 4096) else {

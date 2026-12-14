@@ -54,7 +54,7 @@ pub fn run_compositor(config: &Config, name: &str) -> Result<()> {
         .join("podbox")
         .join(format!("{name}-wayland.sock"));
 
-    let _ = std::fs::remove_file(&socket_path);
+    drop(std::fs::remove_file(&socket_path)); // best effort: stale socket cleanup; bind below surfaces any survivor
     std::fs::create_dir_all(socket_path.parent().context("socket path has no parent")?)?;
 
     let shutdown = setup_signal_handler()?;
@@ -471,7 +471,7 @@ mod tests {
                     break;
                 };
                 let mut buf = [0u8; 12];
-                let _ = conn.read_exact(&mut buf);
+                drop(conn.read_exact(&mut buf)); // best effort: fake-host test reader; a short read still tears the slot down via EOF
                 forwarded_host.fetch_add(1, AtomicOrdering::SeqCst);
             }
         }));

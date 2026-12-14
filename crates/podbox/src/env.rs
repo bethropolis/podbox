@@ -15,6 +15,15 @@ pub struct HostEnv {
     pub gid: u32,
     pub username: String,
     pub home_dir: PathBuf,
+    /// Host XDG data dir, as probed by [`resolve`] (`dirs::data_dir()`).
+    ///
+    /// Codegen needs it for the build-context `.flatpak-info` mount
+    /// ([`build_context_dir_for`]); carrying it here keeps codegen pure
+    /// instead of re-reading `dirs` (and the process environment) at
+    /// render time. `None` means "not probed" — the preview/tests —
+    /// and the legacy `dirs` derivation applies, mirroring
+    /// `host_cache_dirs`.
+    pub data_dir: Option<PathBuf>,
     pub xdg_runtime_dir: PathBuf,
     pub wayland_display: Option<String>,
     pub wayland_socket: Option<PathBuf>,
@@ -70,6 +79,7 @@ impl HostEnv {
             gid: 1000,
             username: "user".into(),
             home_dir: PathBuf::from("/home/user"),
+            data_dir: None,
             xdg_runtime_dir: PathBuf::from("/run/user/1000"),
             wayland_display: Some("wayland-0".into()),
             wayland_socket: Some(PathBuf::from("/run/user/1000/wayland-0")),
@@ -106,10 +116,46 @@ impl HostEnv {
 /// the `cli`-gated `build` module — `codegen` needs it for the
 /// `.flatpak-info` marker mount.
 pub fn build_context_dir(name: &str) -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("~/.local/share"))
+    build_context_dir_with(
+        dirs::data_dir().as_deref(),
+        dirs::home_dir().as_deref(),
+        name,
+    )
+}
+
+/// [`build_context_dir`] with the data/home dirs supplied by the caller.
+/// Pure, so tests can pin the context dir without mutating the
+/// environment; see [`data_dir_from`] for the fallback ladder.
+pub fn build_context_dir_with(data_dir: Option<&Path>, home: Option<&Path>, name: &str) -> PathBuf {
+    data_dir_from(data_dir.map(Path::to_path_buf), home.map(Path::to_path_buf))
         .join("podbox")
         .join(name)
+}
+
+/// Build context directory for a resolved [`HostEnv`]: the probed
+/// `data_dir` when present, else the legacy `dirs` derivation (the
+/// unprobed preview case). Production hosts go through [`resolve`], so
+/// this is byte-identical to [`build_context_dir`] there.
+pub fn build_context_dir_for(env: &HostEnv, name: &str) -> PathBuf {
+    match &env.data_dir {
+        Some(dir) => build_context_dir_with(Some(dir), Some(&env.home_dir), name),
+        None => build_context_dir(name),
+    }
+}
+
+/// Pure fallback derivation for [`build_context_dir`], factored out so
+/// tests need no environment mutation.
+///
+/// A literal `~` would be a *relative* path (creating `./~/.local/share`
+/// under the CWD), so when neither `$XDG_DATA_HOME`/`$HOME` resolves,
+/// fall back to the home-based path and finally to absolute `/root`.
+fn data_dir_from(data: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    if let Some(dir) = data {
+        return dir;
+    }
+    home.unwrap_or_else(|| PathBuf::from("/root"))
+        .join(".local")
+        .join("share")
 }
 
 /// Resolve the host environment.
@@ -200,6 +246,7 @@ pub fn resolve() -> Result<HostEnv> {
         gid,
         username,
         home_dir: home.clone(),
+        data_dir: dirs::data_dir(),
         xdg_runtime_dir,
         wayland_display,
         wayland_socket,
@@ -353,12 +400,217 @@ fn probe_host_cache_dirs(home: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Canonical XDG user-directory names, in the order the wizard lists them.
+pub const XDG_DIR_NAMES: [&str; 7] = [
+    "Documents",
+    "Downloads",
+    "Pictures",
+    "Music",
+    "Videos",
+    "Desktop",
+    "Projects",
+];
+
+/// A wizard prompt family whose applicability depends on host facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptTopic {
+    Wayland,
+    X11,
+    Audio,
+    Gpu,
+    Dbus,
+    SshAgent,
+    GpgAgent,
+    GitIdentity,
+    XdgDirs,
+}
+
+/// Pure snapshot of host capabilities that decide which optional wizard
+/// prompts even apply. Gathered once ([`HostFacts::gather`]); the decision
+/// helpers are pure, so tests fabricate facts instead of touching the host.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostFacts {
+    pub wayland_display: Option<String>,
+    pub x11_display: Option<String>,
+    pub has_dri: bool,
+    pub has_nvidia: bool,
+    pub pipewire_socket: bool,
+    pub pulse_socket: bool,
+    pub has_dbus_proxy: bool,
+    pub has_xwayland_satellite: bool,
+    pub selinux_mode: Option<String>,
+    pub podman_rootless: bool,
+    pub ssh_agent_sock: Option<PathBuf>,
+    pub gpg_agent_sock: Option<PathBuf>,
+    pub git_identity_present: bool,
+    /// Names from [`XDG_DIR_NAMES`] whose directory exists under `$HOME`.
+    pub existing_xdg_dirs: Vec<&'static str>,
+}
+
+impl HostFacts {
+    /// Whether the prompt for `topic` can possibly work on this host.
+    pub fn prompt_applies(&self, topic: PromptTopic) -> bool {
+        self.skip_reason(topic).is_none()
+    }
+
+    /// Why `topic` does not apply here, when it does not.
+    pub fn skip_reason(&self, topic: PromptTopic) -> Option<&'static str> {
+        match topic {
+            PromptTopic::Wayland if self.wayland_display.is_none() => {
+                Some("no Wayland session detected")
+            }
+            PromptTopic::X11 if self.x11_display.is_none() && self.wayland_display.is_none() => {
+                Some("no X11 or Wayland session detected")
+            }
+            PromptTopic::Audio if !self.pipewire_socket && !self.pulse_socket => {
+                Some("no PipeWire or PulseAudio socket detected")
+            }
+            PromptTopic::Gpu if !self.has_dri && !self.has_nvidia => {
+                Some("no GPU device (/dev/dri) detected")
+            }
+            PromptTopic::Dbus if !self.has_dbus_proxy => Some("xdg-dbus-proxy not installed"),
+            PromptTopic::SshAgent if self.ssh_agent_sock.is_none() => {
+                Some("no SSH_AUTH_SOCK agent detected")
+            }
+            PromptTopic::GpgAgent if self.gpg_agent_sock.is_none() => {
+                Some("no GPG agent socket detected")
+            }
+            PromptTopic::GitIdentity if !self.git_identity_present => {
+                Some("no git user.name/user.email configured")
+            }
+            PromptTopic::XdgDirs if self.existing_xdg_dirs.is_empty() => {
+                Some("no XDG user directories found")
+            }
+            _ => None,
+        }
+    }
+
+    /// Probe the host once: session environment, sockets, device nodes,
+    /// helper binaries, and agent sockets.
+    #[cfg(feature = "cli")]
+    pub fn gather() -> Self {
+        let xdg_runtime = crate::protocol::sysutil::xdg_runtime_dir();
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/root"));
+        let gpg_home = env::var_os("GNUPGHOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".gnupg"));
+        Self {
+            wayland_display: env::var("WAYLAND_DISPLAY").ok().filter(|s| !s.is_empty()),
+            x11_display: env::var("DISPLAY").ok().filter(|s| !s.is_empty()),
+            has_dri: Path::new("/dev/dri").exists(),
+            has_nvidia: Path::new("/dev/nvidiactl").exists() || which_cmd("nvidia-smi"),
+            pipewire_socket: xdg_runtime.join("pipewire-0").exists(),
+            pulse_socket: xdg_runtime.join("pulse/native").exists(),
+            has_dbus_proxy: which_cmd("xdg-dbus-proxy"),
+            has_xwayland_satellite: which_cmd("xwayland-satellite"),
+            selinux_mode: selinux_mode(),
+            podman_rootless: podman_rootless(),
+            ssh_agent_sock: env::var_os("SSH_AUTH_SOCK")
+                .map(PathBuf::from)
+                .filter(|p| p.exists()),
+            gpg_agent_sock: Some(gpg_home.join("S.gpg-agent")).filter(|p| p.exists()),
+            git_identity_present: git_identity_present(),
+            existing_xdg_dirs: XDG_DIR_NAMES
+                .iter()
+                .copied()
+                .filter(|name| home.join(name).is_dir())
+                .collect(),
+        }
+    }
+}
+
+#[cfg(feature = "cli")]
+fn which_cmd(cmd: &str) -> bool {
+    which::which(cmd).is_ok()
+}
+
+/// SELinux mode from `/sys/fs/selinux/enforce` (`1`/`0`), best-effort.
+#[cfg(feature = "cli")]
+fn selinux_mode() -> Option<String> {
+    match std::fs::read_to_string("/sys/fs/selinux/enforce")
+        .ok()?
+        .trim()
+    {
+        "1" => Some("enforcing".to_string()),
+        "0" => Some("permissive".to_string()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// Whether podman runs rootless, via one `podman info` probe.
+#[cfg(feature = "cli")]
+fn podman_rootless() -> bool {
+    std::process::Command::new("podman")
+        .args(["info", "--format", "{{.Host.Security.Rootless}}"])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "true")
+}
+
+/// Whether `git` has both a `user.name` and a `user.email` on this host.
+#[cfg(feature = "cli")]
+fn git_identity_present() -> bool {
+    let configured = |key: &str| {
+        std::process::Command::new("git")
+            .args(["config", "--get", key])
+            .output()
+            .is_ok_and(|out| {
+                out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+            })
+    };
+    configured("user.name") && configured("user.email")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn write(dir: &Path, name: &str) {
         std::fs::write(dir.join(name), "cdiVersion: 0.1.0\n").unwrap();
+    }
+
+    #[test]
+    fn build_context_data_dir_fallback_uses_home_then_absolute_root() {
+        assert_eq!(
+            data_dir_from(
+                Some(PathBuf::from("/xdg-data")),
+                Some(PathBuf::from("/home/user"))
+            ),
+            PathBuf::from("/xdg-data")
+        );
+        assert_eq!(
+            data_dir_from(None, Some(PathBuf::from("/home/user"))),
+            PathBuf::from("/home/user/.local/share")
+        );
+        let neither = data_dir_from(None, None);
+        assert_eq!(neither, PathBuf::from("/root/.local/share"));
+        assert!(neither.is_absolute());
+    }
+
+    #[test]
+    fn build_context_dir_with_injected_dirs() {
+        assert_eq!(
+            build_context_dir_with(
+                Some(Path::new("/xdg-data")),
+                Some(Path::new("/home/user")),
+                "env"
+            ),
+            PathBuf::from("/xdg-data/podbox/env")
+        );
+        assert_eq!(
+            build_context_dir_with(None, Some(Path::new("/home/user")), "env"),
+            PathBuf::from("/home/user/.local/share/podbox/env")
+        );
+        assert_eq!(
+            build_context_dir_with(None, None, "env"),
+            PathBuf::from("/root/.local/share/podbox/env")
+        );
+        // A probed data_dir wins; home only feeds the fallback ladder.
+        let mut env = HostEnv::mock_preview();
+        env.data_dir = Some(PathBuf::from("/home/testuser/.local/share"));
+        assert_eq!(
+            build_context_dir_for(&env, "myenv"),
+            PathBuf::from("/home/testuser/.local/share/podbox/myenv")
+        );
     }
 
     #[test]
@@ -409,6 +661,64 @@ mod tests {
             select_terminfo_dir(&candidates, Some("xterm-ghostty"), home.path()).as_deref(),
             Some(expected.as_path())
         );
+    }
+
+    #[test]
+    fn hostfacts_skip_reasons_cover_a_bare_host() {
+        let facts = HostFacts::default();
+        assert!(!facts.prompt_applies(PromptTopic::Wayland));
+        assert_eq!(
+            facts.skip_reason(PromptTopic::Wayland),
+            Some("no Wayland session detected")
+        );
+        assert_eq!(
+            facts.skip_reason(PromptTopic::Audio),
+            Some("no PipeWire or PulseAudio socket detected")
+        );
+        assert_eq!(
+            facts.skip_reason(PromptTopic::Gpu),
+            Some("no GPU device (/dev/dri) detected")
+        );
+        assert_eq!(
+            facts.skip_reason(PromptTopic::Dbus),
+            Some("xdg-dbus-proxy not installed")
+        );
+        assert_eq!(
+            facts.skip_reason(PromptTopic::GitIdentity),
+            Some("no git user.name/user.email configured")
+        );
+        assert_eq!(
+            facts.skip_reason(PromptTopic::XdgDirs),
+            Some("no XDG user directories found")
+        );
+    }
+
+    #[test]
+    fn hostfacts_apply_when_the_capability_is_present() {
+        let facts = HostFacts {
+            wayland_display: Some("wayland-1".to_string()),
+            has_dri: true,
+            pipewire_socket: true,
+            has_dbus_proxy: true,
+            existing_xdg_dirs: vec!["Documents"],
+            git_identity_present: true,
+            ..HostFacts::default()
+        };
+        for topic in [
+            PromptTopic::Wayland,
+            PromptTopic::X11,
+            PromptTopic::Audio,
+            PromptTopic::Gpu,
+            PromptTopic::Dbus,
+            PromptTopic::GitIdentity,
+            PromptTopic::XdgDirs,
+        ] {
+            assert!(facts.prompt_applies(topic), "{topic:?}");
+            assert_eq!(facts.skip_reason(topic), None, "{topic:?}");
+        }
+        // Agents stay skipped until their sockets show up.
+        assert!(!facts.prompt_applies(PromptTopic::SshAgent));
+        assert!(!facts.prompt_applies(PromptTopic::GpgAgent));
     }
 
     #[test]

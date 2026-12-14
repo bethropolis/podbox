@@ -12,7 +12,6 @@ use super::{PublishFormat, Shell, StreamFormat, TextJson};
 #[derive(Debug, Subcommands)]
 // Every command's typed argument payload is intentionally inline here; boxing
 // one variant would obscure the declaration surface for no runtime benefit.
-#[allow(clippy::large_enum_variant)]
 pub enum Command {
     /// Manage persistent shared cache volumes.
     #[usage(
@@ -132,9 +131,35 @@ pub enum Command {
         display_order = 42,
         example("podbox stats"),
         example("podbox stats dev --no-stream"),
-        example("podbox stats --output json")
+        example("podbox stats --output json"),
+        example("podbox stats --watch --interval 1s"),
+        example("podbox stats dev --output ndjson")
     )]
     Stats(StatsArgs),
+
+    /// Collect a redacted evidence dump for a bug report.
+    #[usage(
+        display_order = 44,
+        example("podbox debug"),
+        example("podbox debug dev"),
+        example("podbox debug dev --bundle podbox-debug.tar.gz"),
+        example("podbox debug last"),
+        example("podbox debug --output json")
+    )]
+    Debug(DebugArgs),
+
+    /// Show host-side audit events from the journal (podbox-host).
+    #[usage(
+        display_order = 48,
+        example("podbox events"),
+        example("podbox events --follow"),
+        example("podbox events --since today")
+    )]
+    Events(EventsArgs),
+
+    /// Show processes running in the container (podman top passthrough).
+    #[usage(display_order = 49, example("podbox top dev"))]
+    Top(TopArgs),
 
     /// Remove the container.
     #[usage(
@@ -409,6 +434,41 @@ pub enum Command {
     )]
     Publish(PublishArgs),
 
+    /// Trust a project definition's risk surface (direnv-style).
+    ///
+    /// Without arguments, trusts the `.podbox.toml` enclosing the current
+    /// directory. `--list` shows every trusted path; `--revoke [PATH]`
+    /// removes trust again.
+    #[usage(
+        display_order = 72,
+        example("podbox trust"),
+        example("podbox trust ~/work/repo"),
+        example("podbox trust --list"),
+        example("podbox trust --revoke")
+    )]
+    Trust(TrustArgs),
+
+    /// Bring the project (or named) container up: build if stale, start, enter.
+    ///
+    /// With no name, the project `.podbox.toml` enclosing the current
+    /// directory is used (and must be trusted first — see `podbox trust`).
+    #[usage(
+        display_order = 22,
+        example("podbox up"),
+        example("podbox up --no-enter"),
+        example("podbox up dev")
+    )]
+    Up(UpArgs),
+
+    /// Stop the project (or named) container; `--rm` also removes it.
+    #[usage(
+        display_order = 24,
+        example("podbox down"),
+        example("podbox down --rm"),
+        example("podbox down dev")
+    )]
+    Down(DownArgs),
+
     /// Read and change container configuration without hand-editing TOML.
     #[usage(
         display_order = 76,
@@ -587,12 +647,74 @@ pub struct StatsArgs {
     /// Container name (overrides auto-detection / active context).
     #[usage(arg, complete = complete_stats_name)]
     pub name: Option<String>,
-    /// Only show one snapshot, don't stream.
+    /// Only show one snapshot, don't stream (accepted for compatibility;
+    /// stats is one-shot unless `--watch` is given).
     #[usage(long)]
     pub no_stream: bool,
+    /// Refresh the table repeatedly until Ctrl-C (text mode redraws in
+    /// place; json/ndjson emit one sample per line per tick).
+    #[usage(long)]
+    pub watch: bool,
+    /// Seconds between samples in `--watch` mode (e.g. `1s`, `500ms`,
+    /// or a bare number of seconds). Default: `1s`.
+    #[usage(long, value_name = "INTERVAL")]
+    pub interval: Option<String>,
+    /// Also append every sample (ndjson) to this file while the command
+    /// runs. Nothing is kept after the command exits.
+    #[usage(long, value_name = "FILE", value_hint = usage_rs::ValueHint::FilePath)]
+    pub record: Option<PathBuf>,
+    /// Output format (text, json, or ndjson; ndjson is one sample per line).
+    #[usage(long, value_enum, default = "text")]
+    pub output: PublishFormat,
+}
+
+#[derive(Debug, Args)]
+#[usage(effect = "read", args_override_self = false)]
+pub struct DebugArgs {
+    /// Container name (overrides auto-detection / active context).
+    /// The special name `last` prints the captured `last-error.log`
+    /// instead of collecting sections.
+    #[usage(arg, complete = complete_debug_name)]
+    pub name: Option<String>,
+    /// Write a redacted `tar.gz` evidence bundle to FILE instead of
+    /// printing the summary.
+    #[usage(long, value_name = "FILE", value_hint = usage_rs::ValueHint::FilePath)]
+    pub bundle: Option<PathBuf>,
+    /// Only collect these sections (repeatable or comma-separated):
+    /// versions, cgroup, subuid, config, units, state, inspect,
+    /// socket, journal, exposure, env, last-error.
+    #[usage(long = "only", value_name = "SECTION")]
+    pub only: Vec<String>,
+    /// Skip these sections (repeatable or comma-separated).
+    #[usage(long = "skip", value_name = "SECTION")]
+    pub skip: Vec<String>,
+    /// Keep home-directory paths verbatim instead of collapsing them
+    /// to `~` in the redacted output.
+    #[usage(long = "no-redact-paths")]
+    pub no_redact_paths: bool,
     /// Output format (text or json).
     #[usage(long, value_enum, default = "text")]
     pub output: TextJson,
+}
+
+#[derive(Debug, Args)]
+#[usage(effect = "read", args_override_self = false)]
+pub struct EventsArgs {
+    /// Follow new audit events as they arrive (`-f`).
+    #[usage(short, long)]
+    pub follow: bool,
+    /// Only show events since this time (`today`, `1h ago`, a date, … —
+    /// whatever `journalctl --since` accepts).
+    #[usage(long)]
+    pub since: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[usage(effect = "read", args_override_self = false)]
+pub struct TopArgs {
+    /// Container name whose processes to show.
+    #[usage(arg, complete = complete_top_name)]
+    pub name: String,
 }
 
 #[derive(Debug, Args)]
@@ -718,6 +840,10 @@ pub struct ListArgs {
     /// Output format (text or json).
     #[usage(long, value_enum, default = "text")]
     pub output: TextJson,
+    /// Add a resource-usage column (one sampling pass over the running
+    /// boxes; json gains an additive `stats` object per running row).
+    #[usage(long)]
+    pub stats: bool,
 }
 
 #[derive(Debug, Args)]
@@ -766,6 +892,79 @@ pub struct InitArgs {
     /// Build the config without writing it to disk (for testing).
     #[usage(long)]
     pub ephemeral: bool,
+    /// Write `.podbox.toml` into the current directory (a project-local
+    /// definition) instead of the profiles directory. Picks a base hint
+    /// from repo markers (Cargo.toml, package.json, pyproject.toml) and
+    /// adds `.podbox.local.toml` to `.git/info/exclude`.
+    #[usage(long)]
+    pub local: bool,
+    /// Accept defaults without prompting (the non-interactive twin of
+    /// `-i`): builds from `--profile` or `--base`/the positional image
+    /// (default `fedora:44`), applies `--posture` when given, and writes
+    /// the config. Pair with `--name` for a fixed name.
+    #[usage(long)]
+    pub yes: bool,
+    /// Base image reference for `--yes`/`--answers` forms (same value as
+    /// the positional image; giving both must agree).
+    #[usage(long)]
+    pub base: Option<String>,
+    /// Wizard posture preset to apply without prompting:
+    /// `isolated`, `desktop`, `dev`, or `custom` (no overlay). Posture
+    /// is a wizard-time preset, never written as a config key.
+    #[usage(long)]
+    pub posture: Option<String>,
+    /// Answers file: a podbox config TOML fragment (same tables as a
+    /// profile) merged over the `--profile`/embedded base, then written
+    /// without prompting. Scalars override, lists union.
+    #[usage(long, value_name = "FILE", value_hint = usage_rs::ValueHint::FilePath)]
+    pub answers: Option<PathBuf>,
+    /// Import a config from a Studio share URL (`#c=` payload) and write
+    /// it as a named profile without opening the browser.
+    #[usage(long = "from-link", value_name = "URL")]
+    pub from_link: Option<String>,
+    /// Import a config from a bare Studio `#c=` hash payload.
+    #[usage(long = "from-studio-hash", value_name = "HASH")]
+    pub from_studio_hash: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[usage(args_override_self = false)]
+#[usage(effect = "write")]
+pub struct TrustArgs {
+    /// Project directory or `.podbox.toml` to trust (default: the project
+    /// enclosing the current directory).
+    #[usage(arg, value_hint = usage_rs::ValueHint::AnyPath)]
+    pub path: Option<PathBuf>,
+    /// List every trusted project path and its surface hash.
+    #[usage(long, conflicts("--revoke"))]
+    pub list: bool,
+    /// Remove trust for PATH (or the enclosing project when omitted).
+    #[usage(long)]
+    pub revoke: bool,
+}
+
+#[derive(Debug, Args)]
+#[usage(args_override_self = false)]
+#[usage(effect = "write")]
+pub struct UpArgs {
+    /// Container name (overrides auto-detection / active context).
+    #[usage(arg, complete = complete_up_name)]
+    pub name: Option<String>,
+    /// Stop before entering the shell.
+    #[usage(long)]
+    pub no_enter: bool,
+}
+
+#[derive(Debug, Args)]
+#[usage(args_override_self = false)]
+#[usage(effect = "write")]
+pub struct DownArgs {
+    /// Container name (overrides auto-detection / active context).
+    #[usage(arg, complete = complete_down_name)]
+    pub name: Option<String>,
+    /// Also remove the container (and its project registry entry).
+    #[usage(long)]
+    pub rm: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1414,6 +1613,8 @@ container_completers! {
     complete_status_name => StatusArgs,
     complete_logs_name => LogsArgs,
     complete_stats_name => StatsArgs,
+    complete_debug_name => DebugArgs,
+    complete_top_name => TopArgs,
     complete_remove_name => RemoveArgs,
     complete_inspect_name => InspectArgs,
     complete_enter_name => EnterArgs,
@@ -1437,4 +1638,6 @@ container_completers! {
     complete_snapshot_create_name => SnapshotCreateArgs,
     complete_snapshot_list_name => SnapshotListArgs,
     complete_snapshot_prune_name => SnapshotPruneArgs,
+    complete_up_name => UpArgs,
+    complete_down_name => DownArgs,
 }

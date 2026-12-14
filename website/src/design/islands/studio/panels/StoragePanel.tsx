@@ -28,7 +28,7 @@ const ACTIVE_CLASS: Record<CacheMode, string> = {
 // grids of toggles: shared and host are mutually exclusive by construction.
 function ModeControl({ mode, onChange }: { mode: CacheMode; onChange: (m: CacheMode) => void }) {
   return (
-    <div className="flex items-center gap-0.5 p-0.5 rounded-[2px] bg-[var(--bg-mantle)] border border-[var(--border)] shrink-0">
+    <div className="flex items-center gap-0.5 p-0.5 rounded-field bg-[var(--bg-mantle)] border border-[var(--border)] shrink-0">
       {MODE_OPTIONS.map((o) => (
         <button
           key={o.id}
@@ -36,7 +36,7 @@ function ModeControl({ mode, onChange }: { mode: CacheMode; onChange: (m: CacheM
           onClick={() => onChange(o.id)}
           title={o.title}
           aria-pressed={mode === o.id}
-          className={`px-1.5 py-0.5 rounded-[1px] text-[10px] font-mono uppercase tracking-tight transition-colors cursor-pointer ${
+          className={`px-1.5 py-0.5 rounded-field text-[10px] font-mono uppercase tracking-tight transition-colors cursor-pointer ${
             mode === o.id ? ACTIVE_CLASS[o.id] : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
           }`}
         >
@@ -133,7 +133,7 @@ export function StoragePanel({ st }: { st: StoragePanelProps }) {
       </span>
     </div>
 
-    <div className="divide-y divide-[var(--border)] rounded-[2px] border border-[var(--border)] overflow-hidden">
+    <div className="divide-y divide-[var(--border)] rounded-field border border-[var(--border)] overflow-hidden">
       {onCaches.map(row)}
       {offCaches.length > 0 && (
         <button
@@ -210,7 +210,7 @@ export function StoragePanel({ st }: { st: StoragePanelProps }) {
           <button
             type="button"
             onClick={() => setExtraMounts(extraMounts.filter((_, i) => i !== idx))}
-            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-[2px] cursor-pointer"
+            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-field cursor-pointer"
             title="Remove mount"
           >
             <Trash2 className="w-3.5 h-3.5" />

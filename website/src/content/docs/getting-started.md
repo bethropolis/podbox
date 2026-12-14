@@ -119,11 +119,62 @@ podbox init -i
 podbox create dev
 ```
 
-The wizard reviews the container, desktop integration, network, workflow
-options (host-exec allowlist, shared caches, forwarded env, exports),
-hardware passthrough, and lifecycle. A named profile keeps its own values:
-decline "Customize" to accept it as-is, or accept to review it with those
-values as the defaults.
+The wizard walks: base image/profile → name → **posture** → shell and
+packages → sections on demand, and ends with a *reach summary* ("This
+container CAN reach: …") before the TOML review. Prompts that cannot
+apply on your host (no Wayland session, no `/dev/dri`, no
+`xdg-dbus-proxy`, …) are skipped with a one-line `skipped:` note instead
+of being asked. Risky choices (D-Bus, host-exec, agent sockets) carry a
+dim consequence line, and isolation-reducing menu rows are marked `!`.
+
+**Postures** pre-answer the integration surface in one choice (posture
+is a wizard-time preset, never a config key):
+
+| Posture | What it sets |
+|---------|--------------|
+| `isolated` | Wayland, X11, audio, GPU, D-Bus, clipboard, agents, host-exec, XDG dirs, hardware — all off |
+| `desktop` | Wayland, audio, GPU auto, notifications, clipboard, xdg-open, theme/icon/font sync, shared XDG dirs |
+| `dev` | Desktop plus D-Bus, ssh/gpg agents, git identity, shared caches (cargo/npm/pip/uv), host-exec presets (git, podman, make) |
+| `custom` | No overlay; walk every section yourself |
+
+After the posture you get a **section menu** — Container, Desktop,
+Network, Workflow, Hardware, Lifecycle — pick any section to edit it
+(repeat freely), or **Finish**. Picking `custom` starts at the Container
+basics straight-line and still lands in the same menu. Interrupted runs
+save a draft to `~/.local/state/podbox/wizard-draft.toml` (mode 0600);
+the next `podbox init -i` offers to resume it. After the write confirm
+the wizard can also create the container right away.
+
+Inside a git repository the first question is project vs global:
+**Project** writes `.podbox.toml` in the repository root (name derived
+from the directory, `[project] mount = "same-path"`, trust recorded for
+the file you just authored); **Global** writes a normal profile.
+
+Non-interactive twins of the wizard (CI, scripts, the Studio's "copy
+command"):
+
+```bash
+podbox init --yes --base fedora:44 --name dev --posture desktop
+podbox init --yes --profile cachy --name game --posture isolated
+podbox init --answers ./answers.toml --name dev   # config fragment, merged over the base
+podbox init --from-link 'https://…/studio/#c=…'   # import a shared Studio config
+podbox init --from-studio-hash '…'                # bare #c= payload instead of a URL
+```
+
+`--answers` takes a podbox config TOML fragment — the same tables as a
+profile file — merged over the `--profile` (or embedded) base: scalars
+override, lists union. Set `container.name` in it or pass `--name`.
+
+```toml
+# answers.toml
+[container]
+name = "dev"
+memory = "8g"
+
+[integration]
+ssh_agent = true
+git_identity = true
+```
 
 `--print-url` prints the optional web Studio link instead of offering to
 open it. The link carries the generated config, so the Studio opens preloaded.
@@ -510,6 +561,9 @@ your own file and fail as circular.
 | `podbox init -i --print-url` | Wizard, then print the preloaded web Studio link |
 | `podbox init -i --ephemeral` | Run the wizard without writing a config |
 | `podbox init --profile <name>` | Scaffold from a prebuilt profile |
+| `podbox init --yes --posture dev --name dev` | Non-interactive: write a config from the defaults plus a posture overlay |
+| `podbox init --answers <file> --name dev` | Non-interactive: write a config-fragment overlay over the base |
+| `podbox init --from-link <url>` | Import a Studio share link as a named profile |
 | `podbox create <name>` | Init → build → enable → start in one step (on-disk config wins over bundled profile) |
 | `podbox create <image> --name <n>` | Pull + create config + enable + start |
 | `podbox create --import <file>` | Install a TOML file into profiles/ and create from it |
@@ -589,6 +643,12 @@ directly.
 use `podman`, which is the fallback. With neither probe tool installed it
 exits 5 (`registry_probe_unavailable`); a probe failure other than a missing
 image exits 6 (`registry_probe_failed`).
+
+Publish manifests may declare `linux/amd64` and/or `linux/arm64` platforms.
+Each platform build bakes the matching-architecture guest binary, selected
+from the guests embedded in the `podbox` binary at compile time
+(`PODBOX_GUEST_ARCHES`); publishing for an architecture that was not
+embedded fails before building with the embedded architectures listed.
 
 #### Build context file name
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 #[cfg(feature = "cli")]
 use anyhow::Result;
 
-use super::paths::config_dir;
+use super::paths::profiles_dir;
 
 /// Parse a comma-separated package list into trimmed, non-empty entries.
 pub fn parse_package_list(input: &str) -> Vec<String> {
@@ -21,9 +21,9 @@ pub fn parse_package_list(input: &str) -> Vec<String> {
 /// drifts between the three dispatch paths that reach it.
 pub fn missing_config_error(name: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "no config found for container '{}' at '{}/{{profiles/,}}{}.toml'",
+        "no config found for container '{}' at '{}/{}.toml'",
         name,
-        config_dir().display(),
+        profiles_dir().display(),
         name
     )
 }
@@ -57,7 +57,7 @@ mod tests {
         let err = missing_config_error("dev").to_string();
         assert!(
             err.contains("no config found for container 'dev'")
-                && err.contains("{profiles/,}dev.toml"),
+                && err.contains("/profiles/dev.toml"),
             "{err}"
         );
     }

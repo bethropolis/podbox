@@ -60,7 +60,7 @@ export function DocsSidebar({ items, currentPath }: DocsSidebarProps) {
             onClick={() => setIsOpenMobile(false)}
             type="button"
             aria-label="Close documentation menu"
-            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-[2px]"
+            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-field"
           >
             <X className="w-5 h-5" />
           </button>

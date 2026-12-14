@@ -29,34 +29,76 @@ pub enum Runtime {
     Podman,
 }
 
+/// Which layer performs lifecycle verbs, decided purely from facts
+/// (spec 13/SM2; 05/06's supervisor/backends split is held, so this is
+/// deliberately just the podman/systemd choice, not a trait).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RuntimeKind {
+    /// Verbs go through `systemctl --user` against `<name>.service`.
+    Systemd,
+    /// Verbs call `podman` directly.
+    PlainPodman,
+}
+
+/// The one supervisor-choice rule behind the three [`Runtime`]
+/// constructors, as a pure function of the facts each consults:
+///
+/// - With a config: systemd when the box enables Quadlet *and* systemctl
+///   exists (`installed` is not consulted).
+/// - Without one: systemd when systemctl exists (`for_system`) or when
+///   Quadlet files are installed (`for_installed`); plain podman when
+///   neither holds.
+///
+/// The constructors keep their exact legacy behaviour by passing
+/// `false` for the fact their rule never consulted (see each
+/// constructor), so this table is the whole decision in one place.
+pub(crate) fn resolve_runtime_kind(
+    cfg: Option<&Config>,
+    installed: bool,
+    systemd_available: bool,
+) -> RuntimeKind {
+    let use_systemd = match cfg {
+        Some(cfg) => cfg.lifecycle.quadlet && systemd_available,
+        None => systemd_available || installed,
+    };
+    if use_systemd {
+        RuntimeKind::Systemd
+    } else {
+        RuntimeKind::PlainPodman
+    }
+}
+
+impl RuntimeKind {
+    fn into_runtime(self) -> Runtime {
+        match self {
+            Self::Systemd => Runtime::Systemd,
+            Self::PlainPodman => Runtime::Podman,
+        }
+    }
+}
+
 impl Runtime {
     /// Decide for a loaded config: through systemd when Quadlet is enabled
     /// for the box and systemctl exists, plain podman otherwise.
     pub fn for_config(cfg: &Config) -> Self {
-        if cfg.lifecycle.quadlet && systemd::is_available() {
-            Self::Systemd
-        } else {
-            Self::Podman
-        }
+        // `installed` is never consulted on the with-config rung.
+        resolve_runtime_kind(Some(cfg), false, systemd::is_available()).into_runtime()
     }
 
     /// Decide without a Quadlet config in play (`create` just staged the
     /// unit; whether systemd owns it depends only on systemctl being there).
     pub fn for_system() -> Self {
-        if systemd::is_available() {
-            Self::Systemd
-        } else {
-            Self::Podman
-        }
+        // `installed` is never consulted here (legacy rule: availability
+        // alone), so it is passed as `false`.
+        resolve_runtime_kind(None, false, systemd::is_available()).into_runtime()
     }
 
     /// Decide for a container whose config is gone: by what is installed.
     pub fn for_installed(name: &str) -> Self {
-        if podbox::quadlet_install::is_installed(name) {
-            Self::Systemd
-        } else {
-            Self::Podman
-        }
+        // Availability is never consulted here (legacy rule: installed
+        // files alone), so it is passed as `false`.
+        resolve_runtime_kind(None, podbox::quadlet_install::is_installed(name), false)
+            .into_runtime()
     }
 
     /// Start the container of a freshly installed unit (the `create`
@@ -70,8 +112,8 @@ impl Runtime {
             return Ok(());
         }
         match self {
-            Self::Systemd => systemd::start_unit(cfg.runtime_name()),
-            Self::Podman => Self::podman_verb("start", cfg.runtime_name()),
+            Self::Systemd => systemd::start_unit(cfg.runtime_name().as_str()),
+            Self::Podman => Self::podman_verb("start", cfg.runtime_name().as_str()),
         }
     }
 
@@ -101,7 +143,7 @@ impl Runtime {
     /// tracks the transition (a plain podman stop would leave systemd
     /// reporting a stale state), `podman stop` otherwise.
     pub fn stop(&self, ctx: &Ctx, cfg: &Config) -> Result<()> {
-        self.stop_named(ctx, cfg.runtime_name())
+        self.stop_named(ctx, cfg.runtime_name().as_str())
     }
 
     /// The body of [`stop`](Self::stop) for a box known only by name (its
@@ -121,6 +163,7 @@ impl Runtime {
     /// `update`).
     pub fn restart(&self, ctx: &Ctx, cfg: &Config) -> Result<()> {
         let name = cfg.runtime_name();
+        let name = name.as_str();
         if ctx.dry_run {
             println!("{}", self.describe_restart(name));
             return Ok(());
@@ -195,5 +238,57 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(Runtime::for_config(&cfg), Runtime::Podman));
+    }
+
+    fn config_with_quadlet(quadlet: bool) -> podbox::config::Config {
+        podbox::config::Config::parse(&format!(
+            "[image]\nbase = \"fedora:41\"\nname = \"env\"\n\
+             [container]\nname = \"env\"\nhome = \"~/env\"\n\
+             [lifecycle]\nquadlet = {quadlet}\n"
+        ))
+        .expect("test config parses")
+    }
+
+    /// SM2 table: every (config × installed × available) combination the
+    /// three legacy constructors could distinguish, pinned against the
+    /// rules they had before delegating to `resolve_runtime_kind`.
+    #[test]
+    fn resolve_runtime_kind_table_covers_all_three_constructors() {
+        let quadlet_on = config_with_quadlet(true);
+        let quadlet_off = config_with_quadlet(false);
+        let cases: Vec<(Option<&Config>, bool, bool, RuntimeKind)> = vec![
+            // for_config rung: quadlet && available; installed ignored.
+            (Some(&quadlet_on), false, true, RuntimeKind::Systemd),
+            (Some(&quadlet_on), false, false, RuntimeKind::PlainPodman),
+            (Some(&quadlet_on), true, false, RuntimeKind::PlainPodman),
+            (Some(&quadlet_off), true, true, RuntimeKind::PlainPodman),
+            (Some(&quadlet_off), false, false, RuntimeKind::PlainPodman),
+            // No-config rung: available (`for_system`) or installed
+            // (`for_installed`) each alone select systemd.
+            (None, false, true, RuntimeKind::Systemd),
+            (None, true, false, RuntimeKind::Systemd),
+            (None, true, true, RuntimeKind::Systemd),
+            (None, false, false, RuntimeKind::PlainPodman),
+        ];
+        for (cfg, installed, available, want) in cases {
+            assert_eq!(
+                resolve_runtime_kind(cfg, installed, available),
+                want,
+                "cfg={:?} installed={installed} available={available}",
+                cfg.map(|c| c.lifecycle.quadlet)
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_kind_maps_onto_legacy_variants() {
+        assert!(matches!(
+            RuntimeKind::Systemd.into_runtime(),
+            Runtime::Systemd
+        ));
+        assert!(matches!(
+            RuntimeKind::PlainPodman.into_runtime(),
+            Runtime::Podman
+        ));
     }
 }

@@ -5,20 +5,107 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  SchemaField,
   StudioInput,
   StudioSelect,
-  StudioTagInput,
   STUDIO_FIELD,
+  type SchemaFieldProps,
 } from '../../../components/StudioControls';
 import { StudioTooltip } from '../../../components/StudioTooltip';
-import { IMAGE_PRESET_OPTIONS, packageManagerOptions } from '../schema';
+import { FIELDS, IMAGE_PRESET_OPTIONS, packageManagerOptions, type FieldDef } from '../schema';
 import type { StudioState } from '../useStudioState';
 
 type ImagePanelProps = Pick<StudioState, 'customImageBase' | 'imageType' | 'packageManager' | 'packagesInstallList' | 'packagesRemoveList' | 'pullRetry' | 'runCommands' | 'selectedPresetDistro' | 'setCustomImageBase' | 'setImageType' | 'setPackageManager' | 'setPackagesInstallList' | 'setPackagesRemoveList' | 'setPullRetry' | 'setRunCommands' | 'setSelectedPresetDistro'>;
 
+/** Resolve a FIELDS entry by TOML path; a miss is schema drift, so throw. */
+function fieldByPath(tomlPath: string): FieldDef {
+  const found = FIELDS.find((f) => f.tomlPath === tomlPath);
+  if (!found) throw new Error(`FIELDS is missing ${tomlPath}`);
+  return found;
+}
+
 export function ImagePanel({ st, errorMap }: { st: ImagePanelProps; errorMap?: Record<string, string> }) {
   const { customImageBase, imageType, packageManager, packagesInstallList, packagesRemoveList, pullRetry, runCommands, selectedPresetDistro, setCustomImageBase, setImageType, setPackageManager, setPackagesInstallList, setPackagesRemoveList, setPullRetry, setRunCommands, setSelectedPresetDistro } = st;
   const err = (field: string) => errorMap?.[field];
+  // The preset/custom base toggle, the preset select and the custom base
+  // input stay bespoke: preset and custom share one image.base emission
+  // (configShape.ts picks by imageType), customImageBase has no FIELDS
+  // entry (image.base is a required key the engine serves no default for
+  // in schema_defs.rs; the image.image FIELDS entry is imagePrebuiltRef,
+  // a different state key), and the RUN editor below is an ordered list.
+  // Only plain FIELDS scalars migrate here.
+  const installFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('image.packages.install'),
+      value: packagesInstallList,
+      onChange: (v) => setPackagesInstallList(v as string[]),
+      label: (
+        <div className="flex items-center">
+          <span>Packages to Install</span>
+          <StudioTooltip
+            section="[image]"
+            title="packages = [&quot;pkg1&quot;, &quot;pkg2&quot;]"
+            description="Baked into the image at build time."
+          />
+        </div>
+      ),
+      placeholder: 'Type package and press Enter...',
+      helperText: 'Baked during podbox build into the immutable rootfs layer.',
+    },
+  ];
+  const removeFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('image.packages.remove'),
+      value: packagesRemoveList,
+      onChange: (v) => setPackagesRemoveList(v as string[]),
+      label: (
+        <div className="flex items-center">
+          <span>Packages to Remove (Optional)</span>
+          <StudioTooltip
+            section="[image]"
+            title="remove_packages = [...]"
+            description="Stock packages to strip out."
+          />
+        </div>
+      ),
+      placeholder: 'e.g. vim-minimal, nano...',
+    },
+  ];
+  const advancedFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('image.packages.manager'),
+      value: packageManager,
+      onChange: (v) => setPackageManager(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>Package Manager</span>
+          <StudioTooltip
+            section="[image]"
+            title="package_manager = &quot;auto&quot;"
+            description="Or let podbox detect it from the base image."
+          />
+        </div>
+      ),
+      options: packageManagerOptions(),
+    },
+    {
+      field: fieldByPath('image.pull_retry'),
+      value: pullRetry,
+      onChange: (v) => setPullRetry(v as number),
+      label: (
+        <div className="flex items-center">
+          <span>Pull Retries</span>
+          <StudioTooltip
+            section="[image]"
+            title="pull_retry = 3"
+            description="Pull retries on flaky networks."
+          />
+        </div>
+      ),
+      min: 0,
+      max: 10,
+    },
+  ];
   return (
 <div className="space-y-5 animate-fadeIn">
   <div className="pb-3 border-b border-[var(--border)]">
@@ -48,7 +135,7 @@ export function ImagePanel({ st, errorMap }: { st: ImagePanelProps; errorMap?: R
       <button
         type="button"
         onClick={() => setImageType('preset')}
-        className={`px-3 py-2 text-xs font-mono rounded-[2px] border transition-all text-center cursor-pointer ${
+        className={`px-3 py-2 text-xs font-mono rounded-field border transition-all text-center cursor-pointer ${
           imageType === 'preset'
             ? 'bg-[var(--accent-mauve)]/10 border-[var(--accent-mauve)] text-[var(--accent-mauve)] font-semibold'
             : 'bg-[var(--bg-mantle)] border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--border-focus)]'
@@ -59,7 +146,7 @@ export function ImagePanel({ st, errorMap }: { st: ImagePanelProps; errorMap?: R
       <button
         type="button"
         onClick={() => setImageType('custom')}
-        className={`px-3 py-2 text-xs font-mono rounded-[2px] border transition-all text-center cursor-pointer ${
+        className={`px-3 py-2 text-xs font-mono rounded-field border transition-all text-center cursor-pointer ${
           imageType === 'custom'
             ? 'bg-[var(--accent-mauve)]/10 border-[var(--accent-mauve)] text-[var(--accent-mauve)] font-semibold'
             : 'bg-[var(--bg-mantle)] border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--border-focus)]'
@@ -107,75 +194,20 @@ export function ImagePanel({ st, errorMap }: { st: ImagePanelProps; errorMap?: R
   )}
 
   {/* Packages to install with Chip Tag Input */}
-  <StudioTagInput
-    label={
-      <div className="flex items-center">
-        <span>Packages to Install</span>
-        <StudioTooltip
-          section="[image]"
-          title="packages = [&quot;pkg1&quot;, &quot;pkg2&quot;]"
-          description="Baked into the image at build time."
-        />
-      </div>
-    }
-    tags={packagesInstallList}
-    onChange={setPackagesInstallList}
-    placeholder="Type package and press Enter..."
-    helperText="Baked during podbox build into the immutable rootfs layer."
-  />
+  {installFields.map((entry) => (
+    <SchemaField key={entry.field.stateKey} {...entry} />
+  ))}
 
   {/* Packages to remove */}
-  <StudioTagInput
-    label={
-      <div className="flex items-center">
-        <span>Packages to Remove (Optional)</span>
-        <StudioTooltip
-          section="[image]"
-          title="remove_packages = [...]"
-          description="Stock packages to strip out."
-        />
-      </div>
-    }
-    tags={packagesRemoveList}
-    onChange={setPackagesRemoveList}
-    placeholder="e.g. vim-minimal, nano..."
-  />
+  {removeFields.map((entry) => (
+    <SchemaField key={entry.field.stateKey} {...entry} />
+  ))}
 
   {/* Advanced Image tuning */}
   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-    <StudioSelect
-      label={
-        <div className="flex items-center">
-          <span>Package Manager</span>
-          <StudioTooltip
-            section="[image]"
-            title="package_manager = &quot;auto&quot;"
-            description="Or let podbox detect it from the base image."
-          />
-        </div>
-      }
-      value={packageManager}
-      onChange={setPackageManager}
-      options={packageManagerOptions()}
-    />
-
-    <StudioInput
-      label={
-        <div className="flex items-center">
-          <span>Pull Retries</span>
-          <StudioTooltip
-            section="[image]"
-            title="pull_retry = 3"
-            description="Pull retries on flaky networks."
-          />
-        </div>
-      }
-      type="number"
-      value={pullRetry}
-      onChange={(e) => setPullRetry(parseInt(e.target.value) || 0)}
-      min={0}
-      max={10}
-    />
+    {advancedFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
   </div>
 
   {/* Extra RUN commands — an ordered list, since order decides layer order */}
@@ -245,7 +277,7 @@ export function ImagePanel({ st, errorMap }: { st: ImagePanelProps; errorMap?: R
               <button
                 type="button"
                 onClick={() => setRunCommands(runCommands.filter((_, i) => i !== idx))}
-                className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-[2px] cursor-pointer shrink-0"
+                className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-field cursor-pointer shrink-0"
                 title={`Remove RUN command ${idx + 1}`}
               >
                 <Trash2 className="w-3.5 h-3.5" />

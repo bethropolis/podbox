@@ -45,7 +45,7 @@ export const minimalPreset: PresetDef = {
     intDbus: false,
     intNotify: false,
     intXdgOpen: false,
-    intClipboard: false,
+    intClipboard: 'off',
     intSshAgent: false,
     intGpgAgent: false,
     intGitIdentity: false,

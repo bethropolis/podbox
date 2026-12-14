@@ -27,6 +27,7 @@ pub struct Recorder {
 
 impl Recorder {
     // Some independent test binaries only verify protocol frames, not recorded calls.
+    // `allow`, not `expect`: the lint fires only in binaries that never call this.
     #[allow(dead_code)]
     pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
@@ -77,7 +78,7 @@ pub fn enabled_config() -> Config {
     let mut cfg = Config::embedded();
     cfg.integration.notify = true;
     cfg.integration.xdg_open.enabled = true;
-    cfg.integration.clipboard = true;
+    cfg.integration.clipboard = podbox::config::ClipboardAccess::Full;
     cfg.integration.host_exec.enabled = true;
     cfg.integration.host_exec.allowlist = Some(BTreeMap::from([
         (
@@ -92,6 +93,7 @@ pub fn enabled_config() -> Config {
 /// Run the real loop on one end of a socket pair. Returns the guest end and
 /// the server thread, whose result shows how the connection ended.
 // The cwd test binary uses its local `start_cwd` helper to pin a fixture map.
+// `allow`, not `expect`: the lint fires only in binaries that never call this.
 #[allow(dead_code)]
 pub fn start(cfg: Config, rec: Arc<Recorder>) -> (UnixStream, JoinHandle<anyhow::Result<()>>) {
     let (client, mut server) = UnixStream::pair().unwrap();

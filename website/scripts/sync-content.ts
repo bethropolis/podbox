@@ -5,6 +5,9 @@
 // 4. Regenerates src/design/searchIndex.ts (headings + full-text entries),
 //    using the SAME slug algorithm as MarkdownRenderer so palette anchors
 //    always match rendered heading ids.
+// 5. Generates public/llms.txt + public/llms-full.txt (LLM index + full docs).
+// 6. Generates public/podbox.schema.json from the Studio field table in
+//    src/design/islands/studio/schema.ts (parsed, not imported — see below).
 import { readdirSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { marked } from 'marked';
@@ -68,6 +71,10 @@ interface SearchEntry {
 }
 const SECTION_TEXT_CAP = 900;
 
+// Docs collected for llms.txt / llms-full.txt below, in the same sorted
+// filename order the loop already uses.
+interface LlmsDoc { id: string; title: string; path: string; description: string; body: string }
+
 function plainInline(md: string): string {
   return md
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -99,8 +106,27 @@ function tokenText(t: any): string {
   }
 }
 
+// First paragraph before any table/code/list block: the natural one-line
+// summary of a doc that has no frontmatter description. Docs whose first
+// block after the H1 is a table (index, cli) fall back to their title.
+function firstEarlyParagraph(tokens: any[]): string {
+  for (const t of tokens) {
+    if (t.type === 'paragraph') return tokenText(t);
+    if (t.type === 'table' || t.type === 'code' || t.type === 'list') break;
+  }
+  return '';
+}
+
+function oneLine(text: string, cap = 220): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= cap) return flat;
+  const cut = flat.slice(0, cap).lastIndexOf(' ');
+  return `${flat.slice(0, cut > 0 ? cut : cap)}…`;
+}
+
 const search: SearchEntry[] = [];
 const entries: DocEntry[] = [];
+const llmsDocs: LlmsDoc[] = [];
 const syncedDocs = new Set<string>();
 for (const file of readdirSync(DOCS_SRC).filter((f) => f.endsWith('.md')).sort()) {
   const id = file.replace(/\.md$/, '');
@@ -156,6 +182,13 @@ for (const file of readdirSync(DOCS_SRC).filter((f) => f.endsWith('.md')).sort()
     }
   }
   const title = fm.title || h1 || id;
+  llmsDocs.push({
+    id,
+    title,
+    path,
+    description: oneLine(fm.description || firstEarlyParagraph(tokens as any[]) || title),
+    body: body.trim(),
+  });
   entries.push({
     id,
     title,
@@ -209,6 +242,150 @@ for (const f of readdirSync(ASSETS_DST)) {
 }
 copyFileSync(join(ROOT, '..', 'scripts', 'install-online.sh'), join(ROOT, 'public', 'install.sh'));
 
+// llms.txt / llms-full.txt: generated from docs/*.md (single source of
+// truth above), in the loop's sorted filename order. llms.txt opens with
+// the `# podbox` H1 as the convention requires; llms-full.txt concatenates
+// every doc body (frontmatter stripped, headings preserved verbatim).
+const SITE_URL = 'https://bethropolis.github.io/podbox';
+const docUrl = (p: string) => `${SITE_URL}${p}/`;
+mkdirSync(join(ROOT, 'public'), { recursive: true });
+writeFileSync(
+  join(ROOT, 'public', 'llms.txt'),
+  [
+    '# podbox',
+    '',
+    '> Declarative, Podman-native container environment manager for Linux: one TOML file per environment generates the Containerfile and systemd Quadlet units, and systemd owns the lifecycle. This index is generated from the documentation in docs/*.md; llms-full.txt in this directory concatenates every page.',
+    '',
+    '## Documentation',
+    '',
+    ...llmsDocs.map((d) => `- [${d.title}](${docUrl(d.path)}): ${d.description}`),
+    '',
+    '## Machine-readable schema',
+    '',
+    `- [podbox.schema.json](${SITE_URL}/podbox.schema.json): JSON Schema (draft 2020-12) for podbox configuration files, generated from the Studio field table.`,
+    '',
+  ].join('\n'),
+);
+writeFileSync(
+  join(ROOT, 'public', 'llms-full.txt'),
+  [
+    '# podbox',
+    '',
+    '> Generated from docs/*.md by website/scripts/sync-content.ts: every documentation page concatenated in filename order, headings preserved.',
+    '',
+    ...llmsDocs.map((d) => `---\n\nSource: docs/${d.id}.md (${docUrl(d.path)})\n\n${d.body}`),
+    '',
+  ].join('\n'),
+);
+
+// podbox.schema.json: JSON Schema derived from the Studio field table
+// (FIELDS + ENUM_LABELS) in design/islands/studio/schema.ts, read at sync
+// time so a field added there appears here with no second table to keep in
+// sync. The file is parsed rather than imported: importing schema.ts would
+// pull in engine.ts and the wasm-bindgen glue, which a prebuild script
+// should not have to load. Limitations, by construction: FIELDS carries
+// only the scalar one-field-each entries, so array-of-table and custom
+// shapes (provision steps, mounts, env vars, services, secrets,
+// host_exec allowlist, [integration.gpu], wayland.firewall, …) are absent
+// and every object therefore allows additional properties. The Rust
+// engine's validator remains authoritative; this schema describes the
+// scalar TOML surface the Studio edits.
+interface StudioFieldRow { tomlPath: string; kind: string }
+
+function parseStudioFields(schemaText: string): StudioFieldRow[] {
+  const fields: StudioFieldRow[] = [];
+  const re = /\{\s*stateKey:\s*['"][^'"]+['"]\s*,\s*tomlPath:\s*['"]([^'"]+)['"]\s*,\s*kind:\s*['"]([^'"]+)['"]\s*\}/g;
+  for (const m of schemaText.matchAll(re)) fields.push({ tomlPath: m[1], kind: m[2] });
+  return fields;
+}
+
+function parseEnumLabels(schemaText: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const start = schemaText.indexOf('export const ENUM_LABELS');
+  if (start === -1) return out;
+  const end = schemaText.indexOf('\n};', start);
+  const block = end === -1 ? schemaText.slice(start) : schemaText.slice(start, end);
+  const matches = [...block.matchAll(/^ {2}'([^']+)':\s*\{/gm)];
+  matches.forEach((m, i) => {
+    const segStart = (m.index ?? 0) + m[0].length;
+    const segEnd = i + 1 < matches.length ? (matches[i + 1].index ?? block.length) : block.length;
+    const seg = block.slice(segStart, segEnd);
+    out[m[1]] = [...seg.matchAll(/^\s+(?:'([^']+)'|([\w-]+)):\s*\{/gm)]
+      .map((v) => v[1] ?? v[2])
+      .filter((v): v is string => Boolean(v));
+  });
+  return out;
+}
+
+function leafSchema(kind: string, tomlPath: string, enums: Record<string, string[]>): Record<string, unknown> {
+  switch (kind) {
+    case 'boolean':
+      return { type: 'boolean' };
+    case 'number':
+      return { type: 'number' };
+    case 'string-list':
+      return { type: 'array', items: { type: 'string' } };
+    case 'xdg-dir':
+      // Three-state in the Studio (off/ro/rw); the engine also accepts a
+      // bare boolean or the detailed {enabled, read_write} table form.
+      return {
+        anyOf: [
+          { type: 'string', enum: ['off', 'ro', 'rw'] },
+          { type: 'boolean' },
+          {
+            type: 'object',
+            properties: { enabled: { type: 'boolean' }, read_write: { type: 'boolean' } },
+            additionalProperties: false,
+          },
+        ],
+      };
+    case 'select': {
+      const variants = enums[tomlPath];
+      return variants?.length ? { type: 'string', enum: variants } : { type: 'string' };
+    }
+    default:
+      return { type: 'string' };
+  }
+}
+
+const studioSchemaText = readFileSync(
+  join(ROOT, 'src', 'design', 'islands', 'studio', 'schema.ts'),
+  'utf8',
+);
+const studioFields = parseStudioFields(studioSchemaText);
+if (studioFields.length === 0) {
+  throw new Error('podbox.schema.json: no FIELDS entries parsed from schema.ts — parser is out of date');
+}
+const studioEnums = parseEnumLabels(studioSchemaText);
+const schemaRoot: any = { type: 'object', properties: {}, additionalProperties: true };
+for (const field of studioFields) {
+  const parts = field.tomlPath.split('.');
+  let node: any = schemaRoot;
+  for (const part of parts.slice(0, -1)) {
+    node.properties[part] ??= { type: 'object', properties: {}, additionalProperties: true };
+    node.properties[part].properties ??= {};
+    node = node.properties[part];
+  }
+  node.properties[parts[parts.length - 1]] = leafSchema(field.kind, field.tomlPath, studioEnums);
+}
+writeFileSync(
+  join(ROOT, 'public', 'podbox.schema.json'),
+  JSON.stringify(
+    {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      $id: `${SITE_URL}/podbox.schema.json`,
+      title: 'podbox configuration',
+      description:
+        'JSON Schema for a podbox TOML configuration, generated from the Studio scalar field table by website/scripts/sync-content.ts. Array-of-table and custom shapes are not represented (objects allow additional properties); the podbox engine validator is authoritative.',
+      type: 'object',
+      properties: schemaRoot.properties,
+      additionalProperties: true,
+    },
+    null,
+    2,
+  ) + '\n',
+);
+
 // Social cards: X/Discord scrapers reject SVG og:image, so render a
 // 1200x630 PNG from the cover SVG (requires rsvg-convert, present in CI).
 try {
@@ -232,4 +409,4 @@ const out =
   `export const SEARCH_DOCS: SearchDoc[] = ${JSON.stringify(entries, null, 2)};\n` +
   `export const SEARCH_ENTRIES: SearchEntry[] = ${JSON.stringify(search)};\n`;
 writeFileSync(join(ROOT, 'src', 'design', 'searchIndex.ts'), out);
-console.log(`synced ${entries.length} docs + assets + install.sh + search index (${search.length} entries)`);
+console.log(`synced ${entries.length} docs + assets + install.sh + llms.txt/llms-full.txt + podbox.schema.json (${studioFields.length} fields) + search index (${search.length} entries)`);

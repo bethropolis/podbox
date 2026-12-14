@@ -17,6 +17,42 @@ impl ImageCacheState {
     }
 }
 
+/// The one image-build decision (spec 13/SM11), shared by the local
+/// build (`build.rs`) and the prebuilt pull (`prebuilt.rs`): both used
+/// to open-code the same "`--rebuild` or cache miss decides" shape.
+/// `prebuilt_overlay` in [`BuildPlan::decide`] is `None` for a local
+/// build and `Some(needed)` for the prebuilt path, where `needed` is
+/// `codegen::containerfile::prebuilt_overlay_needed` — the exact
+/// predicate `generate_prebuilt_overlay` returns `None` on, so the
+/// plan cannot disagree with the overlay/tag branch that executes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildPlan {
+    /// Cache hit and not `--rebuild`: reuse the local image, done.
+    Cached,
+    /// Build the image locally from the rendered Containerfile.
+    BuildLocal,
+    /// Pull the prebuilt image and layer the overlay build on top.
+    PullAndOverlay,
+    /// Pull the prebuilt image and tag it as the local image.
+    PullAndTag,
+}
+
+impl BuildPlan {
+    /// Decide from the rebuild flag, a precomputed cache hit (callers
+    /// only classify when not rebuilding, preserving the lazy lock
+    /// read/digest probes), and the build mode (see enum docs).
+    pub fn decide(rebuild: bool, cache_hit: bool, prebuilt_overlay: Option<bool>) -> Self {
+        if !rebuild && cache_hit {
+            return Self::Cached;
+        }
+        match prebuilt_overlay {
+            None => Self::BuildLocal,
+            Some(true) => Self::PullAndOverlay,
+            Some(false) => Self::PullAndTag,
+        }
+    }
+}
+
 /// Classify a cache candidate from the lock, current recipe key, and the
 /// digest podman currently reports for the local image tag.
 pub fn classify_image_cache(
@@ -73,5 +109,33 @@ mod tests {
             classify_image_cache(Some(&lock("key", "digest")), "key", Some("digest")),
             ImageCacheState::Hit
         );
+    }
+
+    /// SM11 decision table: cache hit wins unless rebuilding; the mode
+    /// (local vs prebuilt±overlay) decides what a miss means.
+    #[test]
+    fn build_plan_decide_table() {
+        let cases: Vec<(bool, bool, Option<bool>, BuildPlan)> = vec![
+            // Hit + no rebuild ⇒ cached, in every mode.
+            (false, true, None, BuildPlan::Cached),
+            (false, true, Some(true), BuildPlan::Cached),
+            (false, true, Some(false), BuildPlan::Cached),
+            // Rebuild beats a hit.
+            (true, true, None, BuildPlan::BuildLocal),
+            (true, true, Some(true), BuildPlan::PullAndOverlay),
+            (true, true, Some(false), BuildPlan::PullAndTag),
+            // Miss ⇒ mode decides.
+            (false, false, None, BuildPlan::BuildLocal),
+            (false, false, Some(true), BuildPlan::PullAndOverlay),
+            (false, false, Some(false), BuildPlan::PullAndTag),
+            (true, false, None, BuildPlan::BuildLocal),
+        ];
+        for (rebuild, hit, overlay, want) in cases {
+            assert_eq!(
+                BuildPlan::decide(rebuild, hit, overlay),
+                want,
+                "rebuild={rebuild} hit={hit} overlay={overlay:?}"
+            );
+        }
     }
 }

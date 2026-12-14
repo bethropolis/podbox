@@ -13,7 +13,7 @@ fn run_isolated(args: &[&str]) -> (std::process::Output, std::path::PathBuf) {
         std::process::id(),
         args.join("_").replace(['/', '.'], "")
     ));
-    let _ = std::fs::remove_dir_all(&root);
+    drop(std::fs::remove_dir_all(&root));
     let quadlet = root.join("config/containers/systemd");
     std::fs::create_dir_all(&quadlet).unwrap();
     let sentinel = quadlet.join("keep-me.container");

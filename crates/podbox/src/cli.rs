@@ -60,6 +60,10 @@ pub struct GlobalArgs {
     /// Increase log verbosity (repeatable: -v debug, -vv trace).
     #[usage(long, short = 'v', count, global, help_heading = "Global options")]
     pub verbose: u8,
+
+    /// Show raw error detail (alias of -v for error reporting).
+    #[usage(long, global, help_heading = "Global options")]
+    pub debug: bool,
 }
 
 fn complete_global_container(
@@ -74,7 +78,7 @@ pub mod completion;
 
 pub use command::{
     CacheCommand, Command, ConfigCommand, DotfilesCommand, ExportCommand, ExportTarget,
-    ProfileCommand, ProvisionCommand, PublishEngine, SnapshotCommand,
+    ProfileCommand, ProvisionCommand, PublishEngine, SnapshotCommand, TrustArgs,
 };
 
 /// Catppuccin Macchiato-inspired semantic help colours. Usage still decides

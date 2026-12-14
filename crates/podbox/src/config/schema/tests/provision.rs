@@ -195,7 +195,8 @@ fn too_many_steps_is_rejected() {
     let mut steps = String::new();
     for i in 0..65 {
         use std::fmt::Write as _;
-        let _ = write!(
+        let _written = write!(
+            // best effort: writing to an in-memory String cannot fail
             steps,
             "[[provision]]\nname = \"s{i}\"\nrun = \"echo {i}\"\n\n"
         );

@@ -134,3 +134,20 @@ host child (`TERM`, `COLORTERM`, `TERM_PROGRAM` and version fields, VTE/Konsole
 versions, terminal window/pane identifiers and `LANG`). Host control sockets
 such as `KITTY_LISTEN_ON`, `WEZTERM_UNIX_SOCKET`, `TMUX` and `STY` are not
 forwarded.
+
+## Logging
+
+The guest accepts a single log level, not a full filter expression.
+`PODBOX_GUEST_LOG` wins when set, then `RUST_LOG` (kept for
+back-compatibility), then the default `info`. The value is a level
+name, case-insensitive: `off`, `error`, `warn`, `info`, `debug` or
+`trace`. Empty or unrecognised values fall through to the next source
+(and finally to `info`) rather than failing startup.
+
+For compatibility with `RUST_LOG`-style target filters, when the value
+contains `=`, the substring after the last `=` is taken as the level:
+`podbox_guest=debug` enables debug logging. The target filters
+themselves are not supported in the guest — the guest binary
+deliberately ships without `tracing-subscriber`'s `env-filter` and its
+regex dependencies, since it is embedded into every image. The host CLI
+keeps full filter expressions via `PODBOX_LOG`/`RUST_LOG`.

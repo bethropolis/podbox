@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::config::defaults::{is_default_gpu, is_default_host_exec, is_false};
@@ -5,6 +7,193 @@ use crate::config::enums::{GpuMode, XdgDirValue};
 
 use super::host_exec::HostExecConfig;
 use super::xdg_open::{XdgOpenConfig, is_default_xdg_open};
+
+/// How far clipboard sharing reaches. Splits the old boolean into the two
+/// directions the host actually grants, so a container can be allowed to
+/// copy *to* the host clipboard without being allowed to read it.
+///
+/// TOML spellings: `true`/`"full"` is [`Full`](Self::Full), `false`/`"off"`
+/// is [`Off`](Self::Off), and `"write-only"` is [`WriteOnly`](Self::WriteOnly).
+/// Serializing writes the canonical form — `Full` as `true`, `WriteOnly` as
+/// `"write-only"`, `Off` as `false` (and the field's
+/// `skip_serializing_if` keeps `Off` out of written TOML entirely).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, strum::VariantNames)]
+#[strum(serialize_all = "kebab-case")]
+pub enum ClipboardAccess {
+    /// No clipboard sharing in either direction (the default).
+    #[default]
+    Off,
+    /// The container may set the host clipboard (`wl-copy` /
+    /// `ClipboardSet`) but may not read it back.
+    WriteOnly,
+    /// Two-way sharing: the container may both set and read the host
+    /// clipboard. This is what the old `clipboard = true` meant.
+    Full,
+}
+
+impl ClipboardAccess {
+    /// Whether the container may copy text *to* the host clipboard.
+    pub const fn allows_set(&self) -> bool {
+        matches!(self, Self::WriteOnly | Self::Full)
+    }
+
+    /// Whether the container may read the host clipboard.
+    pub const fn allows_read(&self) -> bool {
+        matches!(self, Self::Full)
+    }
+
+    /// The string token naming this access level (`"off"`, `"write-only"`,
+    /// or `"full"`), as served to the Studio's select.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::WriteOnly => "write-only",
+            Self::Full => "full",
+        }
+    }
+}
+
+impl fmt::Display for ClipboardAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ClipboardAccess {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de;
+
+        struct ClipboardAccessVisitor;
+
+        impl<'de> de::Visitor<'de> for ClipboardAccessVisitor {
+            type Value = ClipboardAccess;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("true, false, \"write-only\", \"full\", or \"off\"")
+            }
+
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<ClipboardAccess, E> {
+                Ok(if v {
+                    ClipboardAccess::Full
+                } else {
+                    ClipboardAccess::Off
+                })
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<ClipboardAccess, E> {
+                match v {
+                    "write-only" => Ok(ClipboardAccess::WriteOnly),
+                    "full" => Ok(ClipboardAccess::Full),
+                    "off" => Ok(ClipboardAccess::Off),
+                    _ => Err(de::Error::unknown_variant(
+                        v,
+                        &["write-only", "full", "off"],
+                    )),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(ClipboardAccessVisitor)
+    }
+}
+
+impl Serialize for ClipboardAccess {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            ClipboardAccess::Off => serializer.serialize_bool(false),
+            ClipboardAccess::WriteOnly => serializer.serialize_str("write-only"),
+            ClipboardAccess::Full => serializer.serialize_bool(true),
+        }
+    }
+}
+
+/// `Off` is the default, so written TOML omits the key entirely.
+fn is_default_clipboard(access: &ClipboardAccess) -> bool {
+    *access == ClipboardAccess::Off
+}
+
+/// OSC features a guest shell may emit when `integration.terminal.osc`
+/// names them (spec 09). Free-form numbers would let a typo silently
+/// disable a feature the user asked for, so validation checks membership
+/// in this list. `"8"` is reserved for hyperlink path translation: the
+/// guest snippet does not rewrite other programs' output (that would need
+/// command wrapping), so the token is accepted but currently a no-op.
+pub const TERMINAL_OSC_TOKENS: &[&str] = &[
+    "7",
+    "133",
+    "633",
+    "8",
+    "title",
+    "container",
+    "notify-fallback",
+    "1337",
+];
+
+/// Whether the host sends the container→host path map (`PODBOX_PATH_MAP`)
+/// that guest OSC 7/8 reporting translates through.
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, strum::VariantNames,
+)]
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
+pub enum TerminalPathMap {
+    /// Build the map from the box's bind mounts (the default).
+    #[default]
+    Auto,
+    /// Send no path map; the guest reports container paths verbatim.
+    Off,
+}
+
+impl TerminalPathMap {
+    /// The TOML token for this value (`"auto"` or `"off"`).
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Off => "off",
+        }
+    }
+}
+
+impl fmt::Display for TerminalPathMap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// `Auto` is the default, so a default `path_map` stays out of written TOML.
+fn is_default_terminal_path_map(path_map: &TerminalPathMap) -> bool {
+    *path_map == TerminalPathMap::Auto
+}
+
+/// The `[integration.terminal]` table: terminal escape-sequence (OSC)
+/// features the guest shell emits inside interactive sessions (spec 09).
+/// Empty `osc` (the default) means no sequences this wave; the host then
+/// sends no `PODBOX_TERMINAL_OSC` and the guest snippet is a no-op.
+#[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq, Eq)]
+pub struct TerminalConfig {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub osc: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_default_terminal_path_map")]
+    pub path_map: TerminalPathMap,
+}
+
+impl TerminalConfig {
+    /// True when the section is exactly what an absent table means; written
+    /// TOML then omits the `[integration.terminal]` header entirely.
+    pub fn is_default(&self) -> bool {
+        self.osc.is_empty() && is_default_terminal_path_map(&self.path_map)
+    }
+}
+
+fn is_default_terminal(terminal: &TerminalConfig) -> bool {
+    terminal.is_default()
+}
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct IntegrationConfig {
@@ -24,8 +213,8 @@ pub struct IntegrationConfig {
     pub notify: bool,
     #[serde(default, skip_serializing_if = "is_default_xdg_open")]
     pub xdg_open: XdgOpenConfig,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub clipboard: bool,
+    #[serde(default, skip_serializing_if = "is_default_clipboard")]
+    pub clipboard: ClipboardAccess,
     #[serde(default, skip_serializing_if = "is_default_host_exec")]
     pub host_exec: HostExecConfig,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -44,6 +233,8 @@ pub struct IntegrationConfig {
     pub xdg_dirs: XdgDirConfig,
     #[serde(default, skip_serializing_if = "is_default_export")]
     pub export: ExportConfig,
+    #[serde(default, skip_serializing_if = "is_default_terminal")]
+    pub terminal: TerminalConfig,
 }
 
 impl Default for IntegrationConfig {
@@ -57,7 +248,7 @@ impl Default for IntegrationConfig {
             dbus: false,
             notify: false,
             xdg_open: XdgOpenConfig::default(),
-            clipboard: false,
+            clipboard: ClipboardAccess::Off,
             host_exec: HostExecConfig::default(),
             ssh_agent: false,
             gpg_agent: false,
@@ -67,6 +258,7 @@ impl Default for IntegrationConfig {
             hardware: HardwareConfig::default(),
             xdg_dirs: XdgDirConfig::default(),
             export: ExportConfig::default(),
+            terminal: TerminalConfig::default(),
         }
     }
 }
@@ -83,7 +275,7 @@ impl IntegrationConfig {
             && !self.dbus
             && !self.notify
             && is_default_xdg_open(&self.xdg_open)
-            && !self.clipboard
+            && is_default_clipboard(&self.clipboard)
             && is_default_host_exec(&self.host_exec)
             && !self.ssh_agent
             && !self.gpg_agent
@@ -93,6 +285,7 @@ impl IntegrationConfig {
             && is_default_hardware(&self.hardware)
             && is_default_xdg_dirs(&self.xdg_dirs)
             && is_default_export(&self.export)
+            && is_default_terminal(&self.terminal)
     }
 }
 
@@ -174,4 +367,154 @@ fn is_default_xdg_dirs(xdg_dirs: &XdgDirConfig) -> bool {
 
 fn is_default_export(export: &ExportConfig) -> bool {
     export.apps.is_empty() && export.bins.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use strum::VariantNames;
+
+    use super::*;
+    use crate::config::Config;
+
+    fn config_with_clipboard(value: &str) -> Config {
+        let toml = format!(
+            "[image]\nbase = \"fedora:41\"\nname = \"env\"\n\
+             [container]\nname = \"env\"\nhome = \"~/env\"\n\
+             [integration]\nclipboard = {value}\n"
+        );
+        Config::parse(&toml).unwrap_or_else(|e| panic!("clipboard = {value} must parse: {e}"))
+    }
+
+    #[test]
+    fn clipboard_bool_spellings_keep_their_old_meaning() {
+        assert_eq!(
+            config_with_clipboard("true").integration.clipboard,
+            ClipboardAccess::Full
+        );
+        assert_eq!(
+            config_with_clipboard("false").integration.clipboard,
+            ClipboardAccess::Off
+        );
+    }
+
+    #[test]
+    fn clipboard_string_spellings_parse() {
+        for (value, expected) in [
+            ("\"write-only\"", ClipboardAccess::WriteOnly),
+            ("\"full\"", ClipboardAccess::Full),
+            ("\"off\"", ClipboardAccess::Off),
+        ] {
+            assert_eq!(config_with_clipboard(value).integration.clipboard, expected);
+        }
+    }
+
+    #[test]
+    fn clipboard_unknown_spelling_lists_the_valid_values() {
+        let err = Config::parse(
+            "[image]\nbase = \"fedora:41\"\nname = \"env\"\n\
+             [container]\nname = \"env\"\nhome = \"~/env\"\n\
+             [integration]\nclipboard = \"read-only\"\n",
+        )
+        .expect_err("an unknown clipboard spelling must fail");
+        // Parse errors wrap serde's detail in the "failed to parse
+        // definition file" context; the valid values live in the chain.
+        let msg = format!("{err:#}");
+        for valid in ["write-only", "full", "off"] {
+            assert!(msg.contains(valid), "error should list {valid}: {msg}");
+        }
+    }
+
+    #[test]
+    fn clipboard_access_gates_match_the_split() {
+        assert!(!ClipboardAccess::Off.allows_set());
+        assert!(!ClipboardAccess::Off.allows_read());
+        assert!(ClipboardAccess::WriteOnly.allows_set());
+        assert!(!ClipboardAccess::WriteOnly.allows_read());
+        assert!(ClipboardAccess::Full.allows_set());
+        assert!(ClipboardAccess::Full.allows_read());
+        assert_eq!(ClipboardAccess::default(), ClipboardAccess::Off);
+        assert_eq!(
+            ClipboardAccess::VARIANTS,
+            &["off", "write-only", "full"],
+            "the Studio select is served these variant tokens"
+        );
+    }
+
+    #[test]
+    fn clipboard_serializes_canonically_and_off_stays_out_of_toml() {
+        let toml_of = |access: ClipboardAccess| {
+            let config = IntegrationConfig {
+                clipboard: access,
+                ..IntegrationConfig::default()
+            };
+            toml::to_string(&config).unwrap()
+        };
+        assert!(
+            !toml_of(ClipboardAccess::Off).contains("clipboard"),
+            "the default writes no clipboard key at all"
+        );
+        assert!(toml_of(ClipboardAccess::Full).contains("clipboard = true"));
+        assert!(toml_of(ClipboardAccess::WriteOnly).contains("clipboard = \"write-only\""));
+        // The canonical spellings parse back to the same access level.
+        for (value, expected) in [
+            ("true", ClipboardAccess::Full),
+            ("\"write-only\"", ClipboardAccess::WriteOnly),
+        ] {
+            assert_eq!(config_with_clipboard(value).integration.clipboard, expected);
+        }
+    }
+
+    fn config_with_terminal(tail: &str) -> Config {
+        Config::parse(
+            &(String::from(
+                "[image]\nbase = \"fedora:41\"\nname = \"env\"\n\
+                 [container]\nname = \"env\"\nhome = \"~/env\"\n",
+            ) + tail),
+        )
+        .unwrap_or_else(|e| panic!("terminal config must parse: {e}"))
+    }
+
+    #[test]
+    fn terminal_osc_tokens_parse_and_default_path_map_is_auto() {
+        let cfg =
+            config_with_terminal("[integration.terminal]\nosc = [\"7\", \"133\", \"title\"]\n");
+        assert_eq!(
+            cfg.integration.terminal.osc,
+            vec!["7".to_string(), "133".to_string(), "title".to_string()]
+        );
+        assert_eq!(cfg.integration.terminal.path_map, TerminalPathMap::Auto);
+        assert!(!cfg.integration.terminal.is_default());
+    }
+
+    #[test]
+    fn terminal_path_map_off_parses_and_unknown_spelling_lists_valid_values() {
+        let cfg = config_with_terminal("[integration.terminal]\npath_map = \"off\"\n");
+        assert_eq!(cfg.integration.terminal.path_map, TerminalPathMap::Off);
+        assert_eq!(TerminalPathMap::VARIANTS, &["auto", "off"]);
+        let err = Config::parse(
+            "[image]\nbase = \"fedora:41\"\nname = \"env\"\n\
+             [container]\nname = \"env\"\nhome = \"~/env\"\n\
+             [integration.terminal]\npath_map = \"sometimes\"\n",
+        )
+        .expect_err("an unknown path_map spelling must fail");
+        let msg = format!("{err:#}");
+        for valid in ["auto", "off"] {
+            assert!(msg.contains(valid), "error should list {valid}: {msg}");
+        }
+    }
+
+    #[test]
+    fn terminal_defaults_stay_out_of_written_toml() {
+        let cfg = config_with_terminal("");
+        assert!(cfg.integration.terminal.is_default());
+        assert!(cfg.integration.is_default());
+        let toml = toml::to_string(&cfg).unwrap();
+        assert!(!toml.contains("terminal"), "{toml}");
+
+        let cfg =
+            config_with_terminal("[integration.terminal]\nosc = [\"7\"]\npath_map = \"off\"\n");
+        let toml = toml::to_string(&cfg).unwrap();
+        assert!(toml.contains("osc = [\"7\"]"), "{toml}");
+        assert!(toml.contains("path_map = \"off\""), "{toml}");
+    }
 }

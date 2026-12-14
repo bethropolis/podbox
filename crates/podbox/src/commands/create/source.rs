@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn new_config_refused_when_runtime_name_is_claimed_by_another_file() {
         let dir = std::env::temp_dir().join(format!("podbox-create-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
         std::fs::create_dir_all(&dir).unwrap();
         let work = write_config(&dir, "work.toml", "dev");
         let other = write_config(&dir, "other.toml", "other");
@@ -94,6 +94,6 @@ mod tests {
         assert!(err.to_string().contains("already defined by"), "{err}");
         assert!(err.to_string().contains(&work.display().to_string()));
         assert!(ensure_runtime_name_free(&existing, "fresh").is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 }

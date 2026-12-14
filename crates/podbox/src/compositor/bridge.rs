@@ -10,15 +10,16 @@
 //! message) or hands a client someone else's fd.
 
 use std::collections::VecDeque;
-use std::io::{IoSlice, IoSliceMut};
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::io::IoSlice;
+use std::mem::MaybeUninit;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::Result;
-use nix::sys::socket::{ControlMessage, ControlMessageOwned, MsgFlags, recvmsg, sendmsg};
+use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 
 use super::firewall::{
     FirewallState, fd_arity, forbidden_bind, is_blocked_global, rate_allow, track_client_request,
@@ -48,7 +49,6 @@ pub(super) fn bridge_loop(
     is_client_to_host: bool,
 ) -> Result<()> {
     let mut read_buf = [0u8; 16384];
-    let mut cmsg_buffer = vec![0u8; 4096];
     let mut bytes_cache = Vec::with_capacity(32768);
     // Fds grouped by the absolute stream offset of the read that delivered
     // them. Batches are consumed (FIFO) by messages as they complete.
@@ -67,37 +67,20 @@ pub(super) fn bridge_loop(
         }
 
         let msg_bytes = {
-            let mut iov = [IoSliceMut::new(&mut read_buf)];
-            let msg = match recvmsg::<()>(
-                in_socket.as_raw_fd(),
-                &mut iov,
-                Some(&mut cmsg_buffer),
-                MsgFlags::empty(),
-            ) {
-                Ok(m) => m,
-                Err(e) if e == nix::errno::Errno::EINTR => continue,
-                Err(e) => {
-                    done.store(true, Ordering::Relaxed);
-                    let _ = in_socket.shutdown(std::net::Shutdown::Both);
-                    let _ = out_socket.shutdown(std::net::Shutdown::Both);
-                    return Err(e.into());
-                }
-            };
+            // EINTR is retried inside recv_bytes_with_fds.
+            let (bytes, read_fds) =
+                match crate::process::recv_bytes_with_fds(&in_socket, &mut read_buf) {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        done.store(true, Ordering::Relaxed);
+                        drop(in_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
+                        drop(out_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
+                        return Err(e.into());
+                    }
+                };
 
-            let bytes = msg.bytes;
             if bytes == 0 {
                 break;
-            }
-
-            let mut read_fds: Vec<OwnedFd> = Vec::new();
-            if let Ok(cmsgs) = msg.cmsgs() {
-                for cmsg in cmsgs {
-                    if let ControlMessageOwned::ScmRights(fds) = cmsg {
-                        for fd in fds {
-                            read_fds.push(crate::process::adopt_scm_fd(fd));
-                        }
-                    }
-                }
             }
 
             // Key this read's fds to where the read ends in the stream:
@@ -126,8 +109,8 @@ pub(super) fn bridge_loop(
 
             if msg_size < 8 {
                 done.store(true, Ordering::Relaxed);
-                let _ = in_socket.shutdown(std::net::Shutdown::Both);
-                let _ = out_socket.shutdown(std::net::Shutdown::Both);
+                drop(in_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
+                drop(out_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
                 anyhow::bail!("Invalid Wayland message size: {msg_size}");
             }
 
@@ -161,8 +144,8 @@ pub(super) fn bridge_loop(
         // forwarded, so the client never reaches the global it was refused.
         if let Some(reason) = violation {
             done.store(true, Ordering::Relaxed);
-            let _ = in_socket.shutdown(std::net::Shutdown::Both);
-            let _ = out_socket.shutdown(std::net::Shutdown::Both);
+            drop(in_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
+            drop(out_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
             tracing::warn!("compositor: {reason}; closing connection");
             return Ok(());
         }
@@ -195,8 +178,8 @@ pub(super) fn bridge_loop(
             } else {
                 drop(fd_batches);
                 done.store(true, Ordering::Relaxed);
-                let _ = in_socket.shutdown(std::net::Shutdown::Both);
-                let _ = out_socket.shutdown(std::net::Shutdown::Both);
+                drop(in_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
+                drop(out_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
                 tracing::warn!("compositor: rate-limited, closing connection");
                 return Ok(());
             }
@@ -208,8 +191,8 @@ pub(super) fn bridge_loop(
 
     // Signal shutdown to the sibling thread
     done.store(true, Ordering::Relaxed);
-    let _ = in_socket.shutdown(std::net::Shutdown::Both);
-    let _ = out_socket.shutdown(std::net::Shutdown::Both);
+    drop(in_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
+    drop(out_socket.shutdown(std::net::Shutdown::Both)); // best effort: teardown shutdown to wake the sibling direction; the socket may already be closed
     Ok(())
 }
 
@@ -241,17 +224,24 @@ fn forward_message(
     let iov = [IoSlice::new(message_bytes)];
 
     if pending_fds.is_empty() {
-        sendmsg::<()>(out_socket.as_raw_fd(), &iov, &[], MsgFlags::empty(), None)?;
+        let mut control = SendAncillaryBuffer::default();
+        sendmsg(out_socket.as_fd(), &iov, &mut control, SendFlags::empty())
+            .map_err(std::io::Error::from)?;
     } else {
-        let raw_fds: Vec<RawFd> = pending_fds.iter().map(|f| f.as_raw_fd()).collect();
-        let cmsg = ControlMessage::ScmRights(&raw_fds);
-        sendmsg::<()>(
-            out_socket.as_raw_fd(),
-            &iov,
-            &[cmsg],
-            MsgFlags::empty(),
-            None,
-        )?;
+        let borrowed: Vec<BorrowedFd<'_>> = pending_fds.iter().map(|f| f.as_fd()).collect();
+        let mut space = vec![MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(borrowed.len()))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        // The buffer is sized for exactly these descriptors above, so the
+        // push cannot fail; bail out rather than forward the message
+        // without its fds.
+        if !control.push(SendAncillaryMessage::ScmRights(&borrowed)) {
+            anyhow::bail!(
+                "ancillary buffer too small for {} descriptors",
+                borrowed.len()
+            );
+        }
+        sendmsg(out_socket.as_fd(), &iov, &mut control, SendFlags::empty())
+            .map_err(std::io::Error::from)?;
         pending_fds.clear();
     }
 
@@ -313,10 +303,8 @@ mod tests {
     // message completed at the read boundary (the buffer), and the host
     // compositor killed the client with `invalid arguments for create_pool`.
 
-    use std::os::fd::{AsRawFd, OwnedFd};
+    use std::os::fd::OwnedFd;
     use std::os::unix::net::UnixStream;
-
-    use nix::sys::socket::{ControlMessageOwned, MsgFlags, recvmsg, sendmsg};
 
     fn wire_msg(obj: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
         let size = u32::try_from(8 + args.len()).expect("message size fits u32");
@@ -333,27 +321,14 @@ mod tests {
 
     /// Read exactly `len` bytes (looping short reads), collecting any
     /// descriptors delivered with those bytes.
-    fn recv_exact(fd: RawFd, len: usize) -> (Vec<u8>, Vec<OwnedFd>) {
-        use std::io::IoSliceMut;
+    fn recv_exact(stream: &UnixStream, len: usize) -> (Vec<u8>, Vec<OwnedFd>) {
         let mut out = Vec::new();
         let mut fds = Vec::new();
-        let mut cmsg_buf = vec![0u8; 4096];
         while out.len() < len {
             let mut chunk = vec![0u8; len - out.len()];
-            let n = {
-                let mut iov = [IoSliceMut::new(&mut chunk)];
-                let msg =
-                    recvmsg::<()>(fd, &mut iov, Some(&mut cmsg_buf), MsgFlags::empty()).unwrap();
-                assert!(msg.bytes > 0, "unexpected EOF");
-                if let Ok(cmsgs) = msg.cmsgs() {
-                    for cmsg in cmsgs {
-                        if let ControlMessageOwned::ScmRights(rcvd) = cmsg {
-                            fds.extend(rcvd.into_iter().map(crate::process::adopt_scm_fd));
-                        }
-                    }
-                }
-                msg.bytes
-            };
+            let (n, arrived) = crate::process::recv_bytes_with_fds(stream, &mut chunk).unwrap();
+            assert!(n > 0, "unexpected EOF");
+            fds.extend(arrived);
             out.extend_from_slice(&chunk[..n]);
         }
         (out, fds)
@@ -363,7 +338,6 @@ mod tests {
     fn create_pool_with_trailing_buffer_keeps_its_fd() {
         let (bridge_in, client) = UnixStream::pair().unwrap();
         let (bridge_out, host) = UnixStream::pair().unwrap();
-        let host_fd = host.as_raw_fd();
 
         let state = Arc::new(Mutex::new(FirewallState::new(vec![])));
         let done = Arc::new(AtomicBool::new(false));
@@ -373,12 +347,12 @@ mod tests {
 
         // Teach the tracker: registry id 2, wl_shm bound as id 9.
         let get_registry = wire_msg(1, 1, &u32s(&[2]));
-        sendmsg::<()>(
-            client.as_raw_fd(),
+        let mut control = SendAncillaryBuffer::default();
+        sendmsg(
+            client.as_fd(),
             &[IoSlice::new(&get_registry)],
-            &[],
-            MsgFlags::empty(),
-            None,
+            &mut control,
+            SendFlags::empty(),
         )
         .unwrap();
         let mut bind_args = u32s(&[5]);
@@ -386,12 +360,12 @@ mod tests {
         bind_args.extend_from_slice(b"wl_shm\0\0"); // padded to 8
         bind_args.extend_from_slice(&u32s(&[1, 9])); // version, new_id
         let bind = wire_msg(2, 0, &bind_args);
-        sendmsg::<()>(
-            client.as_raw_fd(),
+        let mut control = SendAncillaryBuffer::default();
+        sendmsg(
+            client.as_fd(),
             &[IoSlice::new(&bind)],
-            &[],
-            MsgFlags::empty(),
-            None,
+            &mut control,
+            SendFlags::empty(),
         )
         .unwrap();
 
@@ -402,28 +376,30 @@ mod tests {
         let mut blob = pool.clone();
         blob.extend_from_slice(&buffer);
         let (pread, _pwrite) = nix::unistd::pipe().unwrap();
-        let cmsg = ControlMessage::ScmRights(&[pread.as_raw_fd()]);
-        sendmsg::<()>(
-            client.as_raw_fd(),
+        let borrowed = [pread.as_fd()];
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        assert!(control.push(SendAncillaryMessage::ScmRights(&borrowed)));
+        sendmsg(
+            client.as_fd(),
             &[IoSlice::new(&blob)],
-            &[cmsg],
-            MsgFlags::empty(),
-            None,
+            &mut control,
+            SendFlags::empty(),
         )
         .unwrap();
         drop(pread);
 
         // Drain in exact message sizes: 12, 32, 16, 32.
-        let (m1, f1) = recv_exact(host_fd, 12);
+        let (m1, f1) = recv_exact(&host, 12);
         assert_eq!(m1, get_registry);
         assert!(f1.is_empty());
-        let (m2, f2) = recv_exact(host_fd, 32);
+        let (m2, f2) = recv_exact(&host, 32);
         assert_eq!(m2, bind);
         assert!(f2.is_empty());
-        let (m3, f3) = recv_exact(host_fd, 16);
+        let (m3, f3) = recv_exact(&host, 16);
         assert_eq!(m3, pool, "pool bytes must arrive intact");
         assert_eq!(f3.len(), 1, "pool must carry exactly one fd");
-        let (m4, f4) = recv_exact(host_fd, 32);
+        let (m4, f4) = recv_exact(&host, 32);
         assert_eq!(m4, buffer);
         assert!(f4.is_empty(), "buffer must carry no fd");
 
@@ -462,12 +438,12 @@ mod tests {
 
         // Client: registry 2, bind wl_seat as 4, get_keyboard as 28.
         let get_registry = wire_msg(1, 1, &u32s(&[2]));
-        sendmsg::<()>(
-            script_c.as_raw_fd(),
+        let mut control = SendAncillaryBuffer::default();
+        sendmsg(
+            script_c.as_fd(),
             &[IoSlice::new(&get_registry)],
-            &[],
-            MsgFlags::empty(),
-            None,
+            &mut control,
+            SendFlags::empty(),
         )
         .unwrap();
         let mut bind_args = u32s(&[1]);
@@ -476,34 +452,36 @@ mod tests {
         bind_args.extend_from_slice(&u32s(&[8, 4])); // version, new_id
         assert_eq!(bind_args.len(), 24);
         let bind = wire_msg(2, 0, &bind_args);
-        sendmsg::<()>(
-            script_c.as_raw_fd(),
+        let mut control = SendAncillaryBuffer::default();
+        sendmsg(
+            script_c.as_fd(),
             &[IoSlice::new(&bind)],
-            &[],
-            MsgFlags::empty(),
-            None,
+            &mut control,
+            SendFlags::empty(),
         )
         .unwrap();
         let get_keyboard = wire_msg(4, 1, &u32s(&[28]));
-        sendmsg::<()>(
-            script_c.as_raw_fd(),
+        let mut control = SendAncillaryBuffer::default();
+        sendmsg(
+            script_c.as_fd(),
             &[IoSlice::new(&get_keyboard)],
-            &[],
-            MsgFlags::empty(),
-            None,
+            &mut control,
+            SendFlags::empty(),
         )
         .unwrap();
 
         // Host: keymap event on 28 with one descriptor, single sendmsg.
         let keymap = wire_msg(28, 0, &u32s(&[1, 35522]));
         let (pread, _pwrite) = nix::unistd::pipe().unwrap();
-        let cmsg = ControlMessage::ScmRights(&[pread.as_raw_fd()]);
-        sendmsg::<()>(
-            script_h.as_raw_fd(),
+        let borrowed = [pread.as_fd()];
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        assert!(control.push(SendAncillaryMessage::ScmRights(&borrowed)));
+        sendmsg(
+            script_h.as_fd(),
             &[IoSlice::new(&keymap)],
-            &[cmsg],
-            MsgFlags::empty(),
-            None,
+            &mut control,
+            SendFlags::empty(),
         )
         .unwrap();
         drop(pread);
@@ -513,14 +491,14 @@ mod tests {
         // is not a loopback), so the first 16 bytes here are the keymap.
         // (Draining script_h first also synchronizes with the c2h thread:
         // without it the join below can race socket teardown.)
-        let (echoed, echo_fds) = recv_exact(script_h.as_raw_fd(), 12 + 32 + 12);
+        let (echoed, echo_fds) = recv_exact(&script_h, 12 + 32 + 12);
         assert_eq!(
             echoed,
             [get_registry, bind, get_keyboard].concat(),
             "client requests must forward intact"
         );
         assert!(echo_fds.is_empty());
-        let (got, fds) = recv_exact(script_c.as_raw_fd(), 16);
+        let (got, fds) = recv_exact(&script_c, 16);
         assert_eq!(got, keymap);
         assert_eq!(fds.len(), 1, "keymap must carry exactly one fd");
 

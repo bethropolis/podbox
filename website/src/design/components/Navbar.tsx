@@ -65,7 +65,7 @@ export function Navbar({ currentPath, isDocsPage = false, version }: NavbarProps
               <button
                 onClick={toggleSidebar}
                 type="button"
-                className="p-1.5 lg:hidden text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] rounded-[2px] cursor-pointer"
+                className="p-1.5 lg:hidden text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] rounded-field cursor-pointer"
                 aria-label="Open documentation sidebar"
               >
                 <BookOpen className="w-4 h-4 text-[var(--accent-mauve)]" />
@@ -76,7 +76,7 @@ export function Navbar({ currentPath, isDocsPage = false, version }: NavbarProps
             <button
               onClick={() => setMobileMenuOpen(true)}
               type="button"
-              className="p-1.5 lg:hidden text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] rounded-[2px] cursor-pointer"
+              className="p-1.5 lg:hidden text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] rounded-field cursor-pointer"
               aria-label="Open navigation menu"
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-nav-drawer"
@@ -87,7 +87,7 @@ export function Navbar({ currentPath, isDocsPage = false, version }: NavbarProps
             {/* Brand Title */}
             <a
               href={withBase('/')}
-              className="flex items-center gap-2.5 cursor-pointer group text-left focus:outline-none focus:ring-1 focus:ring-[var(--accent-mauve)]/50 rounded-[2px]"
+              className="flex items-center gap-2.5 cursor-pointer group text-left focus:outline-none focus:ring-1 focus:ring-[var(--accent-mauve)]/50 rounded-field"
               aria-label="podbox home"
             >
               <PodboxLogo className="w-7 h-7 shrink-0 opacity-80 transition-[transform,opacity] duration-200 group-hover:scale-105 group-hover:opacity-100" />
@@ -112,7 +112,7 @@ export function Navbar({ currentPath, isDocsPage = false, version }: NavbarProps
                 <a
                   key={link.path}
                   href={withBase(link.path)}
-                  className={`px-2.5 xl:px-3 py-1.5 rounded-[3px] whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-2.5 xl:px-3 py-1.5 rounded-panel whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
                     isActive
                       ? 'text-[var(--accent-mauve)] font-semibold bg-[var(--bg-surface0)]'
                       : 'text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)]/50'
@@ -152,7 +152,7 @@ export function Navbar({ currentPath, isDocsPage = false, version }: NavbarProps
               href="https://github.com/bethropolis/podbox"
               target="_blank"
               rel="noopener noreferrer"
-              className="p-2 text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] rounded-[2px] transition-colors"
+              className="p-2 text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] rounded-field transition-colors"
               title="GitHub repository"
               aria-label="GitHub repository"
             >
@@ -164,7 +164,7 @@ export function Navbar({ currentPath, isDocsPage = false, version }: NavbarProps
               href="https://crates.io/crates/podbox-cli"
               target="_blank"
               rel="noopener noreferrer"
-              className="p-2 text-[var(--text-subtext)] hover:text-[var(--accent-peach)] hover:bg-[var(--bg-surface0)] rounded-[2px] transition-colors hidden sm:inline-flex"
+              className="p-2 text-[var(--text-subtext)] hover:text-[var(--accent-peach)] hover:bg-[var(--bg-surface0)] rounded-field transition-colors hidden sm:inline-flex"
               title="crates.io: podbox-cli"
               aria-label="crates.io package"
             >
@@ -175,7 +175,7 @@ export function Navbar({ currentPath, isDocsPage = false, version }: NavbarProps
             <button
               onClick={toggleTheme}
               type="button"
-              className="p-2 text-[var(--text-subtext)] hover:text-[var(--accent-yellow)] hover:bg-[var(--bg-surface0)] rounded-[2px] transition-colors cursor-pointer"
+              className="p-2 text-[var(--text-subtext)] hover:text-[var(--accent-yellow)] hover:bg-[var(--bg-surface0)] rounded-field transition-colors cursor-pointer"
               title={isDark ? 'Switch to Catppuccin Latte' : 'Switch to Catppuccin Mocha'}
               aria-label="Toggle theme"
             >

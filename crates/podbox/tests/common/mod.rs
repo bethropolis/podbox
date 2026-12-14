@@ -4,91 +4,14 @@
 //! given binary does not call would otherwise trip `dead_code` under
 //! `-D warnings`.
 
-#![allow(dead_code)]
+#![allow(dead_code)] // each test binary uses a different subset; the lint fires in some binaries but not others, so `expect` cannot be used here
 
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
 
 use podbox::config::Config;
 use podbox::env::HostEnv;
 use podbox::xdg::ResolvedXdgDir;
 use podbox::xdg::ResolvedXdgDirs;
-
-/// Serializes tests that need to set `HOME` — `set_var` is process-global,
-/// so parallel modification would corrupt results. Poisoning is tolerated:
-/// a snapshot failure panics while holding the lock, and that must not
-/// cascade into unrelated tests.
-pub static HOME_LOCK: Mutex<()> = Mutex::new(());
-
-/// Pin `HOME` (and the XDG base dirs) to fixed values while `f` runs.
-///
-/// Snapshot tests need deterministic `dirs` output: the real `HOME` varies
-/// by machine and sibling tests swap it for a temp dir in parallel. Unlike
-/// [`with_sandbox_home`], no directory is created — codegen only builds
-/// paths, never touches the filesystem — so the fixed path need not exist.
-/// `XDG_DATA_HOME` is pinned as well because `dirs` prefers it over `HOME`.
-/// Restores environment variables on drop, even when `f` panics.
-struct EnvRestore(Vec<(String, Option<std::ffi::OsString>)>);
-
-impl EnvRestore {
-    fn capture(vars: &[&str]) -> Self {
-        Self(
-            vars.iter()
-                .map(|v| ((*v).to_string(), std::env::var_os(v)))
-                .collect(),
-        )
-    }
-}
-
-impl Drop for EnvRestore {
-    fn drop(&mut self) {
-        // SAFETY: callers hold `HOME_LOCK` for the whole scope, serializing
-        // every environment mutation in this test binary.
-        #[allow(unsafe_code)]
-        unsafe {
-            for (k, v) in self.0.drain(..) {
-                match v {
-                    Some(val) => std::env::set_var(k, val),
-                    None => std::env::remove_var(k),
-                }
-            }
-        }
-    }
-}
-
-pub fn with_fixed_home(home: &str, f: impl FnOnce()) {
-    let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _env = EnvRestore::capture(&["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]);
-    // SAFETY: serialized behind HOME_LOCK like `with_sandbox_home`.
-    #[allow(unsafe_code)]
-    unsafe {
-        std::env::set_var("HOME", home);
-        std::env::set_var("XDG_DATA_HOME", format!("{home}/.local/share"));
-        std::env::set_var("XDG_CACHE_HOME", format!("{home}/.cache"));
-        std::env::remove_var("XDG_CONFIG_HOME");
-    }
-    f();
-}
-
-/// Create a sandboxed home directory and run `f` with `HOME` pointing at it.
-/// The temp dir is cleaned up on drop after restoring `HOME`.
-pub fn with_sandbox_home(f: impl FnOnce(&std::path::Path)) {
-    let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _env = EnvRestore::capture(&["HOME", "XDG_CONFIG_HOME"]);
-    let tmp = tempfile::tempdir().expect("failed to create temp dir");
-    // SAFETY: `set_var` is edition-2024 unsafe against multi-threaded env
-    // mutation; this helper serializes all HOME mutations behind HOME_LOCK
-    // and `EnvRestore` restores the prior values on drop. No library
-    // alternative exists.
-    #[allow(unsafe_code)]
-    unsafe {
-        std::env::set_var("HOME", tmp.path());
-        // `dirs` prefers XDG_CONFIG_HOME over HOME, so a developer machine
-        // with it set would leak real configs into the sandbox.
-        std::env::remove_var("XDG_CONFIG_HOME");
-    }
-    f(tmp.path());
-}
 
 pub fn load_config(name: &str) -> Config {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -98,12 +21,26 @@ pub fn load_config(name: &str) -> Config {
     Config::parse(&content).unwrap()
 }
 
+/// [`load_config`] with the parse-time home injected, for snapshot tests:
+/// the fixture's `~/…` expands against `home` instead of the ambient
+/// `HOME`, so no environment mutation (and no lock) is needed. Pair with
+/// [`default_env`], whose `data_dir` is the matching
+/// `<home>/.local/share`, to pin every home-derived path in the output.
+pub fn load_config_with_home(name: &str, home: &Path) -> Config {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    let content = std::fs::read_to_string(path).unwrap();
+    Config::parse_with_home(&content, Some(home)).unwrap()
+}
+
 pub fn default_env() -> HostEnv {
     HostEnv {
         uid: 1000,
         gid: 1000,
         username: "testuser".into(),
         home_dir: PathBuf::from("/home/testuser"),
+        data_dir: Some(PathBuf::from("/home/testuser/.local/share")),
         xdg_runtime_dir: PathBuf::from("/run/user/1000"),
         wayland_display: Some("wayland-0".into()),
         wayland_socket: Some(PathBuf::from("/run/user/1000/wayland-0")),

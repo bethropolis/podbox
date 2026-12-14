@@ -126,6 +126,18 @@ export const ENUM_LABELS: Record<string, SelectLabelMeta> = {
     true: { label: 'true (Require /dev/dri passthrough)' },
     false: { label: 'false (Software rendering only)' },
   },
+  'integration.clipboard': {
+    off: { label: 'off', sublabel: 'no clipboard sharing' },
+    'write-only': {
+      label: 'write-only',
+      sublabel: 'container can copy to the host clipboard, cannot read it',
+    },
+    full: { label: 'full', sublabel: 'two-way copy and paste (clipboard = true)' },
+  },
+  'integration.terminal.path_map': {
+    auto: { label: 'auto', sublabel: 'translate cwd reports through the mount map (PODBOX_PATH_MAP)' },
+    off: { label: 'off', sublabel: 'report container paths verbatim' },
+  },
   'provision.on_failure': {
     warn: { label: 'warn', sublabel: 'warn and continue' },
     abort: { label: 'abort', sublabel: 'stop on first failure' },
@@ -137,6 +149,12 @@ export const ENUM_LABELS: Record<string, SelectLabelMeta> = {
       sublabel: 'translate through the container bind mappings',
     },
     refuse: { label: 'refuse', sublabel: 'error on an unusable cwd' },
+  },
+  'project.mount': {
+    unset: { label: 'unset', sublabel: 'auto (same-path for project files, none for profiles)' },
+    'same-path': { label: 'same-path', sublabel: 'mount the project root at its host path' },
+    workspace: { label: 'workspace', sublabel: 'mount the project root at /workspace/<name>' },
+    none: { label: 'none', sublabel: 'do not mount the project root' },
   },
 };
 
@@ -173,6 +191,7 @@ export const CUSTOM_SCHEMA_PATHS = {
     'container.services.restart',
     'storage.shared_caches',
     'storage.host_caches',
+    'project.mount',
   ],
 } as const;
 
@@ -311,8 +330,27 @@ export function gpuOptions(): SelectOption[] {
   return enumOptions('integration.gpu', ENUM_LABELS['integration.gpu']);
 }
 
+export function clipboardOptions(): SelectOption[] {
+  return enumOptions('integration.clipboard', ENUM_LABELS['integration.clipboard']);
+}
+
+export function terminalPathMapOptions(): SelectOption[] {
+  return enumOptions('integration.terminal.path_map', ENUM_LABELS['integration.terminal.path_map']);
+}
+
+/**
+ * `[integration.terminal].osc` feature tokens, in config-validation
+ * order. The Rust validator (`TERMINAL_OSC_TOKENS`) is the source of
+ * truth for what parses; this list only drives tag suggestions.
+ */
+export const TERMINAL_OSC_TOKENS = ['7', '133', '633', '8', 'title', 'container', 'notify-fallback', '1337'];
+
 export function provisionOnFailureOptions(): SelectOption[] {
   return enumOptions('provision.on_failure', ENUM_LABELS['provision.on_failure']);
+}
+
+export function projectMountOptions(): SelectOption[] {
+  return enumOptions('project.mount', ENUM_LABELS['project.mount']);
 }
 
 // ── categories (tab metadata; icons stay in CategoryTabs.tsx) ─────────────
@@ -336,6 +374,7 @@ export const CATEGORIES: CategoryDef[] = [
   { id: 'integration', label: '[integration]', name: 'Desktop', blurb: 'Display, audio & GPU' },
   { id: 'lifecycle', label: '[lifecycle]', name: 'Lifecycle', blurb: 'Quadlet & autostart' },
   { id: 'proxies', label: '[dbus] [wayland]', name: 'Filters', blurb: 'D-Bus & Wayland' },
+  { id: 'project', label: '[project]', name: 'Project', blurb: 'Mount & trust' },
 ];
 
 // ── state shape ───────────────────────────────────────────────────────────
@@ -351,7 +390,8 @@ export interface StudioDefaults {
     | 'lifecycle'
     | 'proxies'
     | 'dotfiles'
-    | 'storage';
+    | 'storage'
+    | 'project';
   activeView: 'toml' | 'quadlet' | 'containerfile' | 'host' | 'proxy' | 'compositor' | 'x11';
   copied: boolean;
   showExportMenu: boolean;
@@ -407,7 +447,12 @@ export interface StudioDefaults {
   intXdgOpen: boolean;
   /** Schemes beyond the engine default; empty = default (`http`, `https`, `mailto`). */
   intXdgOpenSchemes: string[];
-  intClipboard: boolean;
+  /** Clipboard access token (`off`/`write-only`/`full`), engine-served. */
+  intClipboard: string;
+  /** `[integration.terminal].osc` feature tokens; empty = off. */
+  intTerminalOsc: string[];
+  /** `[integration.terminal].path_map` token (`auto`/`off`), engine-served. */
+  intTerminalPathMap: string;
   intSyncFonts: boolean;
 
   intSyncIcons: boolean;
@@ -447,6 +492,8 @@ export interface StudioDefaults {
   sysRequires: string;
   sysAfter: string;
   dbusPreset: string;
+  /** `[project].mount` token (`unset`/`same-path`/`workspace`/`none`), engine-served. */
+  projectMount: string;
   dbusTalkList: string[];
   dbusOwnList: string[];
   waylandFirewall: boolean;
@@ -488,11 +535,15 @@ const FROM_ENGINE: Partial<Record<keyof StudioDefaults, string>> = {
   capPreset: 'security.cap_preset',
   netMode: 'network.mode',
   intGpu: 'integration.gpu',
+  intClipboard: 'integration.clipboard',
+  intTerminalOsc: 'integration.terminal.osc',
+  intTerminalPathMap: 'integration.terminal.path_map',
   hostExecCwd: 'integration.host_exec.cwd',
   lifeIdleTimeout: 'lifecycle.idle_timeout',
   lifeOnStop: 'lifecycle.on_stop',
   waylandFirewall: 'wayland.firewall',
   dbusPreset: 'dbus.preset',
+  projectMount: 'project.mount',
 };
 
 // Memoized once: the value set is consulted on every render for key sets,
@@ -588,7 +639,9 @@ export function initialStudioValues(): StudioDefaults {
     intNotify: false,
     intXdgOpen: false,
     intXdgOpenSchemes: [],
-    intClipboard: false,
+    intClipboard: 'off',
+    intTerminalOsc: [],
+    intTerminalPathMap: 'auto',
     intSyncFonts: false,
     intSyncIcons: false,
     intSyncThemes: false,
@@ -626,6 +679,9 @@ export function initialStudioValues(): StudioDefaults {
     // needs. The panel still offers keys and values for those who do.
     sysRequires: '',
     sysAfter: '',
+    // [project] — engine default via FROM_ENGINE ("unset": the key stays
+    // out of the TOML until a mount is chosen).
+    projectMount: 'unset',
     // [dbus]
     dbusPreset: 'portal',
     dbusTalkList: [],
@@ -701,7 +757,14 @@ export const FIELDS: FieldDef[] = [
   { stateKey: 'intDbus', tomlPath: 'integration.dbus', kind: 'boolean' },
   { stateKey: 'intNotify', tomlPath: 'integration.notify', kind: 'boolean' },
   { stateKey: 'intXdgOpen', tomlPath: 'integration.xdg_open', kind: 'boolean' },
-  { stateKey: 'intClipboard', tomlPath: 'integration.clipboard', kind: 'boolean' },
+  { stateKey: 'intClipboard', tomlPath: 'integration.clipboard', kind: 'select' },
+  // gpu's TOML spelling is bool-or-string (configShape.ts keeps that custom
+  // emission); the Studio state is the string token. The engine serves both
+  // its default ("auto") and its variants, so it belongs in FIELDS like
+  // wayland.firewall — CUSTOM_SCHEMA_PATHS keeps listing it as well.
+  { stateKey: 'intGpu', tomlPath: 'integration.gpu', kind: 'select' },
+  { stateKey: 'intTerminalOsc', tomlPath: 'integration.terminal.osc', kind: 'string-list' },
+  { stateKey: 'intTerminalPathMap', tomlPath: 'integration.terminal.path_map', kind: 'select' },
   { stateKey: 'hostExecCwd', tomlPath: 'integration.host_exec.cwd', kind: 'select' },
   { stateKey: 'intSyncFonts', tomlPath: 'integration.sync_fonts', kind: 'boolean' },
   { stateKey: 'intSyncIcons', tomlPath: 'integration.sync_icons', kind: 'boolean' },
@@ -735,9 +798,12 @@ export const FIELDS: FieldDef[] = [
   { stateKey: 'lifeIdleTimeout', tomlPath: 'lifecycle.idle_timeout', kind: 'string' },
   // [dbus]
   { stateKey: 'dbusPreset', tomlPath: 'dbus.preset', kind: 'select' },
+  // [project]
+  { stateKey: 'projectMount', tomlPath: 'project.mount', kind: 'select' },
   { stateKey: 'dbusTalkList', tomlPath: 'dbus.talk', kind: 'string-list' },
   { stateKey: 'dbusOwnList', tomlPath: 'dbus.own', kind: 'string-list' },
   // [wayland]
+  { stateKey: 'waylandFirewall', tomlPath: 'wayland.firewall', kind: 'boolean' },
   { stateKey: 'waylandBlockedList', tomlPath: 'wayland.blocked_interfaces', kind: 'string-list' },
 ];
 
@@ -771,7 +837,12 @@ const xdgMode = (v: unknown): XdgDirMode | undefined => {
 export function coerceScalar(kind: FieldKind, raw: unknown): unknown {
   switch (kind) {
     case 'string':
+      return str(raw);
     case 'select':
+      // Clipboard's TOML bool spellings mean full/off; gpu's bare bool is
+      // re-tokenized by parseImport's gpu override, which runs after this
+      // generic pass and still wins for gpu. No other select is bool-typed.
+      if (typeof raw === 'boolean') return raw ? 'full' : 'off';
       return str(raw);
     case 'number':
       return num(raw);

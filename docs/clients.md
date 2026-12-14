@@ -39,18 +39,20 @@ This page is the contract those clients can rely on. Each item is marked:
 
 Most commands resolve their target in the same order:
 
-1. positional `NAME`
-2. `-C NAME`
-3. `$PODBOX_CONTAINER`
-4. active context
-5. the single config in the config directory, or a local `.podbox.toml`
+1. an explicit `--config <PATH>`
+2. positional `NAME`
+3. `-C NAME`
+4. `$PODBOX_CONTAINER`
+5. active context
+6. a project `.podbox.toml` enclosing the current directory
+7. the single config in the config directory (an interactive choice when several exist, or a refusal for non-interactive runs)
 
 Exceptions: `publish` takes image keys and reads a manifest; `config
 get|set|validate` and the `export` subcommands take the target only via
 `-C`, `$PODBOX_CONTAINER`, or the active context, because their positionals
 are the key or item.
 
-Clients should use 1 or 2.
+Clients should use `--config` or a positional/`-C` name (rungs 1–3).
 
 Two namespaces: the config file stem is the *lookup key* (`-C`, `use`,
 completion); `container.name` is the *runtime name* shown by `list` and
@@ -79,6 +81,7 @@ All of these print only JSON on stdout when `--output json` is given.
 | `status` | yes | `running`, `stopped`, `failed` or `unbuilt`. |
 | `autostart` | no | Whether the unit starts on login. |
 | `active` | no | Whether this is the active context. |
+| `project` | no | Additive, project rows only: `{"root","file","orphaned"}` — where the `.podbox.toml` lives and whether it (or its root) has moved away. |
 
 ### `podbox status NAME --output json` **Today**
 
@@ -95,6 +98,7 @@ Each field is present when readable, absent otherwise:
 | Field | Meaning |
 |-------|---------|
 | `base_image` | The image the environment is built from, or the prebuilt reference. |
+| `project` | Additive, project rows only: `{"root","file","orphaned"}` (same object as `list`). |
 | `started_at` | Last-start timestamp as reported by `podman inspect`. |
 | `cpu_percent` | Current CPU use (running containers only). |
 | `memory_bytes` | Current memory use (running containers only). |
@@ -105,7 +109,10 @@ Each field is present when readable, absent otherwise:
 
 | Command | Output |
 |---------|--------|
-| `podbox stats NAME --no-stream --output json` | `{"schema":1,"stats":[...]}`; podman field names are informational. |
+| `podbox stats NAME --no-stream --output json` | `{"schema":1,"stats":[...],"samples":[...]}`; the legacy `stats` key keeps podman's raw rows, `samples` is the additive structured form (fields below). Podman field names inside `stats` are informational. |
+| `podbox stats NAME --output ndjson` | One compact enveloped sample object per line (`{"schema":1,"name":...,"cpu_percent":...}`); also the tick format of `stats --watch --output json`. |
+| `podbox list --stats --output json` | Additive `"stats"` object per running row (same structured sample shape as `stats` samples); absent otherwise. |
+| `podbox debug [NAME] --output json` | `{"schema":1,"name":...,"sections":{...},"redacted":[...]}`; sections are `versions`, `cgroup`, `subuid`, `config`, `units`, `state`, `inspect`, `socket`, `journal`, `exposure`, `env`, `last-error`. With `--bundle FILE`, plus `"bundle"` and `"written": true`. |
 | `podbox history [NAME] --output json` | `{"history": [{"timestamp","name","action","detail"}]}` |
 | `podbox snapshot list NAME --output json` | `{"snapshots": [{"tag","created","image"}]}` |
 | `podbox provision status NAME --output json` | `{"steps": [{"name","state","applied_at","updated_at"}]}`; timestamp fields are omitted when absent. |
@@ -126,7 +133,15 @@ Each field is present when readable, absent otherwise:
 | Run a command | `podbox exec NAME -- CMD` | **Today** |
 | Open the config | `podbox edit NAME` | **Today** |
 | Build | `podbox build NAME` | **Today** |
+| Up (build-if-stale + start + enter) | `podbox up [NAME] [--no-enter]` | **Today** |
+| Down (stop; `--rm` removes) | `podbox down [NAME] [--rm]` | **Today** |
+| Trust a project definition | `podbox trust [PATH]` / `--list` / `--revoke` | **Today** |
 | Remove | `podbox remove NAME` | **Today** |
+
+Project-origin definitions refuse acting commands with
+`project_untrusted` (exit 2) until `podbox trust` records their risk
+surface; clients should surface that code, not retry. Read-only
+commands and `--dry-run` are unaffected.
 
 Removal runs on definitions that fail validation (a validation error is
 demoted to a warning); only structural breaks — unknown keys, a newer
@@ -212,7 +227,7 @@ Exit codes are part of the contract. **Today**
 |------|---------|
 | 0 | Success |
 | 1 | Any other error, including a `publish` run where one or more images failed (`publish_failed`) |
-| 2 | Definition file missing or unreadable, including an explicit `--config` path that does not exist (`config_missing`), an invalid build-context file name (`containerfile_name_invalid`), or an out-of-range option value (`invalid_option_value`) |
+| 2 | Definition file missing or unreadable, including an explicit `--config` path that does not exist (`config_missing`), an untrusted project definition (`project_untrusted` — run `podbox trust`), an invalid build-context file name (`containerfile_name_invalid`), or an out-of-range option value (`invalid_option_value`) |
 | 3 | Container or config not found (`container_missing`) |
 | 4 | Build failure or inspect failure |
 | 5 | podman not installed (`podman_missing`), or no registry probe tool for `publish` (`registry_probe_unavailable`) |
@@ -235,7 +250,33 @@ on stderr with exit code 2):
 {"schema": 1, "error": {"code": "container_missing", "message": "No environment named 'dev'."}}
 ```
 
-Codes are stable lowercase identifiers. Messages are for people.
+Codes are stable lowercase identifiers. Messages are for people: `message`
+is the short one-line summary (not the whole error chain), and the envelope
+gains additive fields — `"hint"` when the failure carries an actionable
+next step, and `"detail"` (raw systemctl/podman stderr) only when the
+command ran in the debug tier (`-v`, `--debug`, or `PODBOX_DEBUG=1`).
+Clients must tolerate the extra fields and their absence.
+
+Beyond podbox's own errors, recognised systemd/podman failures are
+classified into these codes. Classification rides the existing exit codes
+above (mostly `1`); it never remaps them:
+
+| Code | Meaning |
+|------|---------|
+| `user_session_missing` | No systemd user session/bus available (e.g. SSH without a login session) |
+| `unit_missing` | The systemd unit is not installed; reinstall with `podbox enable` |
+| `unit_failed` | The unit's start job failed or hit its start limit; see `podbox logs` |
+| `access_denied` | systemd/podman refused the operation (polkit/permission) |
+| `image_unresolved` | A short image name did not resolve to a registry reference |
+| `subuid_missing` | No subordinate UID/GID ranges configured (`newuidmap`/`subuid`) |
+| `network_helper_missing` | `netavark`/`pasta` not found |
+| `port_allocated` | A mapped host port is already in use |
+| `disk_full` | No space left on device |
+| `cgroup_v1_unsupported` | cgroup v1 is unsupported by this podman/systemd combination |
+| `oci_runtime_failed` | The OCI runtime (e.g. `crun`) reported an error |
+
+`container_missing` is reused for podman's `no such object` (inspect/start
+of a missing container).
 
 Two readers print their full JSON report and then fail only for the exit
 status: `doctor` with failing checks (`checks_failed`) and `provision
@@ -292,9 +333,36 @@ Every podbox-owned JSON payload carries `"schema": 1`. Clients should
 refuse to run against a higher schema than they know.
 
 `stats --output json` is enveloped like the other readers:
-`{"schema": 1, "stats": [...]}`. With streaming, podman may emit one
-object per line; podbox collects those into the `stats` array. Field names
-inside the objects come from podman and are informational, not contractual.
+`{"schema": 1, "stats": [...], "samples": [...]}`. The `stats` key is
+the historical podman-cast payload and keeps working for podman-sourced
+data (podman field names inside it are informational, not contractual);
+`samples` is the additive structured form, one object per box, read
+from the box's cgroup with a podman fallback:
+
+| Field | Meaning |
+|-------|---------|
+| `name` | Runtime name. |
+| `cpu_percent` | CPU use over the command's own sampling window (percent of one core). |
+| `memory_bytes` / `memory_limit_bytes` / `memory_peak_bytes` | Current use, limit (`null` = unlimited/unreadable), peak. |
+| `pids` / `pids_max` | Process count and limit. |
+| `oom_kills` | `memory.events` `oom_kill` count. |
+| `nr_throttled` | `cpu.stat` throttled-period count. |
+| `restarts` | systemd unit `NRestarts` (best-effort). |
+| `uptime_s` | Seconds since the unit became active (best-effort). |
+| `io_read_bytes` / `io_write_bytes` | `io.stat` sums over devices. |
+| `cpu_pressure` / `memory_pressure` / `io_pressure` | PSI `some`/`full` averages, or `null`. |
+| `source` | `cgroup`, `podman` (fallback), or `none`. |
+
+Unreadable fields are `null`, never a failed read. `--output ndjson`
+emits the same sample objects one per line (each enveloped with
+`"schema": 1`); `--record FILE.ndjson` appends the bare sample objects
+while the command runs and keeps nothing after it exits.
+
+`debug --output json` is enveloped the same way (`{"schema": 1, ...}`);
+`sections` and `redacted` are additive and section contents follow the
+installed podman/systemd versions, so treat them as informational
+evidence, not a stable schema beyond the envelope and the section
+names listed above.
 
 ## Safety
 

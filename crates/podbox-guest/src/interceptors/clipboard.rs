@@ -1,7 +1,9 @@
 use std::io::{Read, Write};
 
 use crate::interceptors::{send_to_host, send_to_host_and_read_response};
-use crate::protocol::{CAP_CLIPBOARD, GuestMessage, HostMessage, MAX_CLIPBOARD_BYTES};
+use crate::protocol::{
+    CAP_CLIPBOARD, CAP_CLIPBOARD_READ, GuestMessage, HostMessage, MAX_CLIPBOARD_BYTES,
+};
 
 /// Run clipboard operations: `podbox-clipboard set` or `podbox-clipboard get`.
 pub fn run(args: &[String]) {
@@ -32,10 +34,16 @@ pub fn run(args: &[String]) {
             }
         }
         "get" => {
+            // Reading the host clipboard is the separately granted
+            // `clipboard_read` capability, not the write (`clipboard`) one:
+            // a write-only box negotiates `clipboard` for `set` above and
+            // must fail closed here when `clipboard_read` is not granted.
+            // The negotiation failure surfaces through the same
+            // `clipboard get: failed:` error path as any other refusal.
             let msg = GuestMessage::ClipboardGet;
-            match send_to_host_and_read_response(CAP_CLIPBOARD, &msg) {
+            match send_to_host_and_read_response(CAP_CLIPBOARD_READ, &msg) {
                 Ok(HostMessage::ClipboardData { text }) => {
-                    let _ = std::io::stdout().write_all(text.as_bytes());
+                    let _ = std::io::stdout().write_all(text.as_bytes()); // best effort: clipboard text to our stdout; a closed pipe ends the interceptor quietly
                 }
                 Ok(HostMessage::Error { reason, .. }) => {
                     eprintln!("clipboard get: {reason}");

@@ -199,13 +199,13 @@ export function StudioTooltip({
             onMouseLeave={() => handleClose(false)}
             onClick={(e) => e.stopPropagation()}
             role="tooltip"
-            className="p-3.5 rounded-[4px] bg-[var(--bg-mantle)]/95 border border-[var(--border-focus)] shadow-2xl text-left pointer-events-auto backdrop-blur-md animate-in fade-in zoom-in-95 duration-100 ring-1 ring-black/40"
+            className="p-3.5 rounded-overlay bg-[var(--bg-mantle)]/95 border border-[var(--border-focus)] shadow-2xl text-left pointer-events-auto backdrop-blur-md animate-in fade-in zoom-in-95 duration-100 ring-1 ring-black/40"
           >
             {/* Header */}
             <div className="flex items-start justify-between gap-2 pb-2 mb-2 border-b border-[var(--border)]">
               <div className="flex items-center gap-1.5 flex-wrap">
                 {section && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-[var(--bg-surface0)] text-[var(--accent-mauve)] font-medium">
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-field bg-[var(--bg-surface0)] text-[var(--accent-mauve)] font-medium">
                     {section}
                   </span>
                 )}
@@ -258,7 +258,7 @@ export function StudioTooltip({
                     )}
                   </button>
                 </div>
-                <pre className="p-1.5 rounded-[3px] bg-[var(--bg-crust)] border border-[var(--border)] text-[10.5px] font-mono text-[var(--accent-teal)] overflow-x-auto whitespace-pre-wrap break-all select-all">
+                <pre className="p-1.5 rounded-panel bg-[var(--bg-crust)] border border-[var(--border)] text-[10.5px] font-mono text-[var(--accent-teal)] overflow-x-auto whitespace-pre-wrap break-all select-all">
                   {quadlet}
                 </pre>
               </div>

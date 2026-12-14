@@ -1,9 +1,13 @@
 use std::io::{self, IoSlice, IoSliceMut};
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::mem::MaybeUninit;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
-use nix::sys::socket::{ControlMessage, ControlMessageOwned, MsgFlags, recvmsg, sendmsg};
+use rustix::net::{
+    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
+};
 
 /// Open a pidfd for a given PID (Linux 5.3+).
 ///
@@ -12,19 +16,30 @@ pub fn open_pidfd(pid: i32) -> io::Result<OwnedFd> {
     crate::protocol::sysutil::open_pidfd(pid)
 }
 
-/// Send a raw file descriptor over a connected Unix stream via `SCM_RIGHTS`.
+/// Send a file descriptor over a connected Unix stream via `SCM_RIGHTS`.
 ///
 /// Sends one dummy byte alongside the descriptor so the receiver can detect EOF.
+/// The descriptor stays owned by the caller: the kernel duplicates it into
+/// the receiver's descriptor table, so a borrow is all `SCM_RIGHTS` needs.
 /// Retries on `EINTR` to prevent spurious session drops.
-pub fn send_fd(stream: &UnixStream, fd: RawFd) -> io::Result<()> {
-    let raw_fd = stream.as_raw_fd();
-    let cmsg = ControlMessage::ScmRights(&[fd]);
+pub fn send_fd(stream: &UnixStream, fd: BorrowedFd<'_>) -> io::Result<()> {
     let iov = [IoSlice::new(&[0u8])];
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    // The buffer is sized for exactly one descriptor above, so the push
+    // cannot fail; error out rather than send the byte without its fd.
+    let fds = [fd];
+    if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "ancillary buffer too small for one descriptor",
+        ));
+    }
     loop {
-        match sendmsg::<()>(raw_fd, &iov, &[cmsg], MsgFlags::empty(), None) {
+        match sendmsg(stream.as_fd(), &iov, &mut control, SendFlags::empty()) {
             Ok(_) => return Ok(()),
-            Err(nix::errno::Errno::EINTR) => {}
-            Err(e) => return Err(io::Error::from(e)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
         }
     }
 }
@@ -41,23 +56,6 @@ pub fn set_cloexec(fd: BorrowedFd) -> io::Result<()> {
         .map_err(io::Error::from)
 }
 
-/// Adopt a raw descriptor received via `SCM_RIGHTS` into an owned handle.
-///
-/// The kernel duplicates ancillary-data descriptors into the receiving
-/// process on delivery, transferring their single reference — whoever
-/// calls this must adopt them (here) or close them (leak). This is the
-/// single audit point for that ownership transfer in this crate.
-pub fn adopt_scm_fd(raw: RawFd) -> OwnedFd {
-    // SAFETY: `raw` arrived via SCM_RIGHTS over a Unix socket; the kernel
-    // duplicated it into this process on delivery and we now hold exactly
-    // one reference to a valid open descriptor. No safe wrapper exists for
-    // adopting externally-sourced fds.
-    #[allow(unsafe_code)]
-    unsafe {
-        OwnedFd::from_raw_fd(raw)
-    }
-}
-
 /// Receive a file descriptor from a connected Unix stream via `SCM_RIGHTS`.
 ///
 /// Returns `None` when the sender has closed the connection (EOF), or when
@@ -68,20 +66,22 @@ pub fn adopt_scm_fd(raw: RawFd) -> OwnedFd {
 /// `MSG_CMSG_CLOEXEC`, so the adopted descriptors also stay out of spawned
 /// children. Retries on `EINTR` to prevent spurious session drops.
 pub fn recv_fd(stream: &UnixStream) -> io::Result<Option<OwnedFd>> {
-    let raw_fd = stream.as_raw_fd();
     let mut buf = [0u8; 1];
     let mut iov = [IoSliceMut::new(&mut buf)];
-    let mut cmsg_buf = vec![0u8; 256];
+    // Room for a handful of descriptors: extras the kernel cannot fit are
+    // closed on delivery, matching the drop-extras behaviour below.
+    let mut cmsg_space = vec![MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(4))];
+    let mut cmsg_buf = RecvAncillaryBuffer::new(&mut cmsg_space);
     let msg = loop {
-        match recvmsg::<()>(
-            raw_fd,
+        match recvmsg(
+            stream.as_fd(),
             &mut iov,
-            Some(&mut cmsg_buf),
-            MsgFlags::MSG_CMSG_CLOEXEC,
+            &mut cmsg_buf,
+            RecvFlags::CMSG_CLOEXEC,
         ) {
             Ok(m) => break m,
-            Err(nix::errno::Errno::EINTR) => {}
-            Err(e) => return Err(io::Error::from(e)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
         }
     };
 
@@ -90,11 +90,9 @@ pub fn recv_fd(stream: &UnixStream) -> io::Result<Option<OwnedFd>> {
     }
 
     let mut owned: Vec<OwnedFd> = Vec::new();
-    if let Ok(cmsgs) = msg.cmsgs() {
-        for cmsg in cmsgs {
-            if let ControlMessageOwned::ScmRights(fds) = cmsg {
-                owned.extend(fds.into_iter().map(adopt_scm_fd));
-            }
+    for cmsg in cmsg_buf.drain() {
+        if let RecvAncillaryMessage::ScmRights(fds) = cmsg {
+            owned.extend(fds);
         }
     }
     let mut owned = owned.into_iter();
@@ -123,35 +121,33 @@ pub fn recv_bytes_with_fds(
     buf: &mut [u8],
 ) -> io::Result<(usize, Vec<OwnedFd>)> {
     /// Buffer covering several delivered descriptors; a peer that sends
-    /// more in one message is refused (see the `MSG_CTRUNC` check) rather
-    /// than partially honoured with the rest silently closed.
-    const CMSG_BUF_LEN: usize = 1024;
+    /// more in one message is refused (see the `CTRUNC` check) rather than
+    /// partially honoured with the rest silently closed.
+    const CMSG_FDS: usize = 64;
 
-    let raw_fd = stream.as_raw_fd();
     let mut iov = [IoSliceMut::new(buf)];
-    let mut cmsg_buf = vec![0u8; CMSG_BUF_LEN];
+    let mut cmsg_space = vec![MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(CMSG_FDS))];
+    let mut cmsg_buf = RecvAncillaryBuffer::new(&mut cmsg_space);
     let msg = loop {
-        match recvmsg::<()>(
-            raw_fd,
+        match recvmsg(
+            stream.as_fd(),
             &mut iov,
-            Some(&mut cmsg_buf),
-            MsgFlags::MSG_CMSG_CLOEXEC,
+            &mut cmsg_buf,
+            RecvFlags::CMSG_CLOEXEC,
         ) {
             Ok(m) => break m,
-            Err(nix::errno::Errno::EINTR) => {}
-            Err(e) => return Err(io::Error::from(e)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
         }
     };
 
     let mut fds: Vec<OwnedFd> = Vec::new();
-    if let Ok(cmsgs) = msg.cmsgs() {
-        for cmsg in cmsgs {
-            if let ControlMessageOwned::ScmRights(arrived) = cmsg {
-                fds.extend(arrived.into_iter().map(adopt_scm_fd));
-            }
+    for cmsg in cmsg_buf.drain() {
+        if let RecvAncillaryMessage::ScmRights(arrived) = cmsg {
+            fds.extend(arrived);
         }
     }
-    if msg.flags.contains(MsgFlags::MSG_CTRUNC) {
+    if msg.flags.contains(rustix::net::ReturnFlags::CTRUNC) {
         // The kernel dropped descriptors we had no room for. Refuse the
         // whole message — every adopted descriptor is closed here — so a
         // truncated request can never be executed as if it were whole.
@@ -197,7 +193,7 @@ impl std::io::Read for FdCapturingReader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::fd::AsFd;
+    use std::os::fd::{AsFd, AsRawFd, RawFd};
 
     fn fd_targets() -> Vec<std::path::PathBuf> {
         std::fs::read_dir("/proc/self/fd")
@@ -227,19 +223,21 @@ mod tests {
         // point at it is unaffected by whatever other tests have open.
         let tmp = tempfile::NamedTempFile::new().unwrap();
         let spares: Vec<std::fs::File> = (0..3).map(|_| tmp.reopen().unwrap()).collect();
-        let raws: Vec<RawFd> = spares.iter().map(|f| f.as_raw_fd()).collect();
+        let borrowed: Vec<BorrowedFd<'_>> = spares.iter().map(|f| f.as_fd()).collect();
         let target = tmp.path().to_path_buf();
         let count_for = |p: &std::path::Path| fd_targets().iter().filter(|t| *t == p).count();
         // The temp handle plus its three reopens.
         assert_eq!(count_for(&target), 4);
 
         let (tx, rx) = UnixStream::pair().unwrap();
-        sendmsg::<()>(
-            tx.as_raw_fd(),
+        let mut space = vec![MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(borrowed.len()))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        assert!(control.push(SendAncillaryMessage::ScmRights(&borrowed)));
+        sendmsg(
+            tx.as_fd(),
             &[IoSlice::new(&[0u8])],
-            &[ControlMessage::ScmRights(&raws)],
-            MsgFlags::empty(),
-            None,
+            &mut control,
+            SendFlags::empty(),
         )
         .unwrap();
         let got = recv_fd(&rx).unwrap().expect("expected a descriptor");

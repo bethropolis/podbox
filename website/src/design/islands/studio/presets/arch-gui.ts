@@ -63,7 +63,7 @@ export const archGuiPreset: PresetDef = {
     intDbus: true,
     intNotify: true,
     intXdgOpen: true,
-    intClipboard: true,
+    intClipboard: 'full',
     // No font sync: the in-image set resolves monospace on its own, and
     // host fonts only shadow it (that was the Plex Sans warning).
     intSyncIcons: true,

@@ -28,7 +28,7 @@ where
 {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(wait());
+        let _ignored = tx.send(wait()); // best effort: the receiver may already be gone; there is nothing to recover
     });
     rx.recv_timeout(timeout).unwrap_or_default()
 }

@@ -80,7 +80,7 @@ export const fullstackPreset: PresetDef = {
     intGitIdentity: true,
     intNotify: true,
     intXdgOpen: true,
-    intClipboard: true,
+    intClipboard: 'full',
     intSshAgent: true,
     // Studio defaults share Downloads; this box shares Desktop and Projects.
     xdgDownloads: 'off',

@@ -1,8 +1,35 @@
+use std::path::{Path, PathBuf};
+
 use anyhow::{Context, Result};
 
 use podbox::config;
 
 use podbox::ui;
+
+/// Root-level `*.toml` configs in the config dir that have no counterpart
+/// in `profiles/` yet. This scan lives here (rather than in config
+/// discovery) because discovery no longer knows about the legacy root
+/// layout — `migrate` is the one-shot path off it.
+fn root_configs(root: &Path, profiles: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if path.extension().is_some_and(|ext| ext == "toml")
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            && !profiles.join(format!("{stem}.toml")).is_file()
+        {
+            out.push(path);
+        }
+    }
+    out.sort();
+    out
+}
 
 pub struct MigrateOpts {
     pub dry_run: bool,
@@ -13,7 +40,7 @@ pub fn run_migrate(opts: MigrateOpts) -> Result<()> {
     let root = config::config_dir();
     let target_dir = config::profiles_dir();
 
-    let legacy_files = config::find_legacy_root_configs();
+    let legacy_files = root_configs(&root, &target_dir);
 
     if legacy_files.is_empty() {
         ui::ok("No legacy configs found. All configs are in ~/.config/podbox/profiles/.");
@@ -59,7 +86,11 @@ pub fn run_migrate(opts: MigrateOpts) -> Result<()> {
                 file_name.to_string_lossy()
             ));
 
-            let _ = podbox::history::record(&name_str, "migrate", "moved to profiles/ directory");
+            drop(podbox::history::record(
+                &name_str,
+                "migrate",
+                "moved to profiles/ directory",
+            )); // best effort: history is telemetry; a failed write must not fail the operation it records
             migrated_count += 1;
         }
     }
@@ -73,4 +104,25 @@ pub fn run_migrate(opts: MigrateOpts) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_configs_finds_root_toml_not_yet_in_profiles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("podbox");
+        let profiles = root.join("profiles");
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(root.join("a.toml"), "").unwrap();
+        std::fs::write(root.join("b.toml"), "").unwrap();
+        std::fs::write(profiles.join("b.toml"), "").unwrap();
+        std::fs::write(profiles.join("c.toml"), "").unwrap();
+        std::fs::write(root.join("notes.txt"), "").unwrap();
+
+        let found = root_configs(&root, &profiles);
+        assert_eq!(found, vec![root.join("a.toml")]);
+    }
 }

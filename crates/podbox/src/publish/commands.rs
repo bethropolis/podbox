@@ -148,20 +148,22 @@ pub fn run(opts: PublishOpts) -> Result<()> {
         return print_list(&plan, output);
     }
 
-    // Every publish build copies the embedded guest binary into the context.
-    let guest = crate::guest::PODBOX_GUEST.ok_or(PodboxError::GuestBinaryUnavailable)?;
-
     // Select engine.
     let prefer_ci = opts.ci.as_deref() == Some("github");
     let engine: Box<dyn crate::publish::engine::Engine> =
         select_engine(prefer_ci, opts.engine.as_deref())?;
 
     let registry = SkopeoRegistry;
+    // The pipeline selects the guest per platform from the embedded
+    // table (`linux/amd64` -> `x86_64`, `linux/arm64` -> `aarch64`),
+    // falling back to the host guest only for the host arch or an
+    // unspecified platform; a missing arch guest fails there, typed.
     let summary = pipeline::execute(pipeline::PipelineInput {
         plan: &plan,
         definitions: &definitions,
         containerfile_names: &containerfile_names,
-        guest,
+        guest_table: crate::guest::PODBOX_GUEST_TABLE,
+        host_guest: crate::guest::PODBOX_GUEST,
         context: &context,
         opts: &opts,
         registry: &registry,

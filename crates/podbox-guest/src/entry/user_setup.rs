@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::io::Write;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// A parsed `/etc/passwd` line: the numeric ids plus the login shell.
@@ -60,7 +61,7 @@ fn create_user(user: &str, uid: u32, gid: u32, home_dir: &Path) {
         ])
         .status();
     if status.is_err() || !status.unwrap().success() {
-        let _ = std::process::Command::new("adduser")
+        let _ = std::process::Command::new("adduser") // best effort: fallback account tool; a real failure surfaces when privileges are dropped
             .args([
                 "-u",
                 &uid.to_string(),
@@ -204,6 +205,46 @@ fn repair_home_ownership(root: &Path, uid: u32, gid: u32) -> usize {
     repaired
 }
 
+/// Write the per-user sudoers file with its final `0440` mode from the
+/// start: `OpenOptions::mode` applies at creation, so there is no window
+/// where a world-readable privileged file exists before a later chmod.
+/// Any pre-existing file is removed first so a leftover looser mode from
+/// an older build cannot survive via truncate.
+fn write_sudoers_file(path: &Path, user: &str) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(path); // best effort: remove the old sudoers file so the creation mode applies; the open below surfaces real errors
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o440)
+        .open(path)?;
+    file.write_all(format!("{user} ALL=(ALL) NOPASSWD: ALL\n").as_bytes())
+}
+
+/// Replace `dest` with `content` by writing a temp file in the same
+/// directory and renaming over the destination, so readers never see a
+/// half-written file. The temp file is cleaned up best-effort on failure.
+fn write_file_via_temp_rename(dest: &Path, tmp: &Path, content: &str) -> std::io::Result<()> {
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o644)
+            .open(tmp)?;
+        file.write_all(content.as_bytes())
+    })();
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(tmp); // best effort: cleanup of a stale/temp file; the following operation surfaces real errors
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(tmp, dest) {
+        let _ = std::fs::remove_file(tmp); // best effort: cleanup of a stale/temp file; the following operation surfaces real errors
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// Create a system user matching the host UID/GID, set up passwordless sudo,
 /// and ensure runtime directories are owned by the user.
 ///
@@ -214,29 +255,35 @@ fn repair_home_ownership(root: &Path, uid: u32, gid: u32) -> usize {
 /// host ownership.
 ///
 /// All operations are idempotent — safe to call on every container start.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "user provisioning is one idempotent sequential flow; the ordering is the point"
+)]
 pub(super) fn setup_user(user: &str, uid: u32, gid: u32) {
     let home_dir = Path::new("/home").join(user);
 
     // /run is tmpfs, so this marker is recreated on every container
     // boot, not on every exec into a running container.  Skipping
     // setup_user on subsequent execs removes a noticeable amount of
-    // per-exec latency (useradd/groupadd/chmod on every shell entry).
+    // per-exec latency (useradd/groupadd on every shell entry).
     let marker = Path::new("/run/podbox/.setup_done");
     if marker.exists() {
         return;
     }
 
-    // Advisory file locking via fd-lock (flock) to prevent concurrent
+    // Advisory file locking (std flock) to prevent concurrent
     // setup_user calls from corrupting /etc/passwd and /etc/group.
-    // flock auto-releases if the process crashes — no stale locks.
+    // `lock_file` stays alive until the end of this function, so the
+    // exclusive lock is held for the whole setup and auto-releases if
+    // the process crashes — no stale locks.
     let lock_path = Path::new("/run/podbox/setup.lock");
-    let _ = std::fs::create_dir_all(lock_path.parent().unwrap());
+    let _ = std::fs::create_dir_all(lock_path.parent().unwrap()); // best effort: pre-create; the create/write that follows surfaces real errors with context
     let Ok(lock_file) = std::fs::File::create(lock_path) else {
         return;
     };
-    let mut lock = fd_lock::RwLock::new(lock_file);
-    let Ok(_guard) = lock.write() else { return };
+    if lock_file.lock().is_err() {
+        return;
+    }
     if marker.exists() {
         return;
     }
@@ -255,7 +302,7 @@ pub(super) fn setup_user(user: &str, uid: u32, gid: u32) {
         // Reuse the numeric id: drop the squatter so the useradd below can
         // claim the UID. Logged, since this deletes an image-shipped account.
         eprintln!("podbox-guest: removing a conflicting image account to reuse the runtime id");
-        let _ = std::process::Command::new("userdel")
+        let _ = std::process::Command::new("userdel") // best effort: conflicting account removal already logged above; the adduser fallback follows
             .arg("-r")
             .arg(existing)
             .status();
@@ -270,7 +317,7 @@ pub(super) fn setup_user(user: &str, uid: u32, gid: u32) {
             .args(["-g", &gid.to_string(), user])
             .status();
         if status.is_err() || !status.unwrap().success() {
-            let _ = std::process::Command::new("addgroup")
+            let _ = std::process::Command::new("addgroup") // best effort: fallback group tool; a real failure surfaces when privileges are dropped
                 .args(["-g", &gid.to_string(), user])
                 .status();
         }
@@ -309,11 +356,10 @@ pub(super) fn setup_user(user: &str, uid: u32, gid: u32) {
     // Make the home directory accessible (read+execute) to other users
     // and writable by the dynamic user.  755 (not 777) limits damage if
     // an untrusted process runs inside the container — it can read config
-    // but cannot clobber the home directory.  chmod is safe because it
-    // does NOT change ownership through the idmapped mount.
-    let _ = std::process::Command::new("chmod")
-        .args(["755", &home_dir.to_string_lossy()])
-        .status();
+    // but cannot clobber the home directory.  `set_permissions` is safe
+    // because it does NOT change ownership through the idmapped mount,
+    // and it avoids a chmod subprocess on every container start.
+    let _ = std::fs::set_permissions(&home_dir, PermissionsExt::from_mode(0o755)); // best effort: mode fix on the home dir; ownership, the security-relevant part, is set separately
 
     // 3. Supplementary groups — try common group names portably
     let supp_groups = ["wheel", "sudo", "video", "audio", "render", "input"];
@@ -365,7 +411,17 @@ pub(super) fn setup_user(user: &str, uid: u32, gid: u32) {
                 .collect::<Vec<_>>()
                 .join("\n");
             if modified {
-                let _ = std::fs::write("/etc/group", patched + "\n");
+                // Temp file + rename in the same directory: never leave a
+                // half-written /etc/group behind if setup is interrupted.
+                if let Err(e) = write_file_via_temp_rename(
+                    Path::new("/etc/group"),
+                    Path::new("/etc/.group.podbox.tmp"),
+                    &(patched + "\n"),
+                ) {
+                    eprintln!(
+                        "podbox-guest: failed to patch /etc/group for supplementary groups: {e}"
+                    );
+                }
             }
         }
     }
@@ -375,36 +431,49 @@ pub(super) fn setup_user(user: &str, uid: u32, gid: u32) {
     // `su` work on images without sudo.
     let sudoers_dir = Path::new("/etc/sudoers.d");
     if sudoers_dir.exists() {
-        let _ = std::fs::remove_file(sudoers_dir.join("podbox"));
+        let _ = std::fs::remove_file(sudoers_dir.join("podbox")); // best effort: clear the stale sudoers entry before writing the per-user file
         let sudo_file = sudoers_dir.join(format!("podbox-{user}"));
-        let _ = std::fs::write(&sudo_file, format!("{user} ALL=(ALL) NOPASSWD: ALL\n"));
-        let _ = std::fs::set_permissions(&sudo_file, PermissionsExt::from_mode(0o440));
-        let _ = std::process::Command::new("passwd")
+        if let Err(e) = write_sudoers_file(&sudo_file, user) {
+            eprintln!("podbox-guest: failed to write sudoers file for {user}: {e}");
+        }
+        match std::process::Command::new("passwd")
             .args(["-d", user])
-            .status();
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                eprintln!(
+                    "podbox-guest: cannot clear the password for {user} (passwd -d exited {status})"
+                );
+            }
+            Err(e) => {
+                eprintln!("podbox-guest: cannot clear the password for {user}: {e}");
+            }
+        }
     }
 
-    // 5. Make runtime directory writable by all
+    // 5. Make runtime directory writable by all (std equivalent of
+    //    `chmod 777`: no subprocess needed for a mode-bit change). The
+    //    permissive mode is deliberate: `$XDG_RUNTIME_DIR` is a per-boot
+    //    tmpfs that dies with the container, and nested helpers (the
+    //    guest daemon's socket, D-Bus activators) run as whichever uid
+    //    the image's processes use, so owner-only access breaks them.
     let runtime_dir = podbox_protocol::sysutil::xdg_runtime_dir();
-    let _ = std::process::Command::new("chmod")
-        .args(["777", &runtime_dir.to_string_lossy()])
-        .status();
+    let _ = std::fs::set_permissions(&runtime_dir, PermissionsExt::from_mode(0o777)); // best effort: runtime dir mode fix; XDG_RUNTIME_DIR consumers tolerate the existing mode
 
     // 6. Flatpak-info compatibility symlink (points to read-only host mount)
     let flatpak_info_symlink = Path::new(&runtime_dir).join("flatpak-info");
-    let _ = std::fs::remove_file(&flatpak_info_symlink);
-    let _ = std::os::unix::fs::symlink("//.flatpak-info", &flatpak_info_symlink);
+    let _ = std::fs::remove_file(&flatpak_info_symlink); // best effort: clear the compat symlink before recreating it
+    let _ = std::os::unix::fs::symlink("//.flatpak-info", &flatpak_info_symlink); // best effort: flatpak-info compat symlink; failure is cosmetic
 
-    // 7. dconf subdirectory
+    // 7. dconf subdirectory. `chown` (following the path, as the
+    //    subprocess did) rather than the `lchown` the ownership sweep
+    //    uses: this directory was just created under the runtime dir,
+    //    and symlink targets are not a concern here.
     let dconf_dir = Path::new(&runtime_dir).join("dconf");
-    let _ = std::fs::create_dir_all(&dconf_dir);
-    let owner = format!("{uid}:{gid}");
-    let _ = std::process::Command::new("chown")
-        .args([&owner, dconf_dir.to_str().unwrap_or_default()])
-        .status();
-    let _ = std::process::Command::new("chmod")
-        .args(["700", &dconf_dir.to_string_lossy()])
-        .status();
+    let _ = std::fs::create_dir_all(&dconf_dir); // best effort: pre-create; the chown/chmod below are best-effort fixes on it
+    let _ = std::os::unix::fs::chown(&dconf_dir, Some(uid), Some(gid)); // best effort: dconf dir ownership fix; a miss defers to the session's own dconf service
+    let _ = std::fs::set_permissions(&dconf_dir, PermissionsExt::from_mode(0o700)); // best effort: dconf dir mode fix; see the chown above
 
     // 8. XDG data dirs must exist (distro skeletons do not ship them), then
     //    the whole home is swept for foreign ownership.  Anything mis-owned
@@ -416,7 +485,7 @@ pub(super) fn setup_user(user: &str, uid: u32, gid: u32) {
     let local_dir = home_dir.join(".local");
     let share_dir = local_dir.join("share");
     for dir in [&local_dir, &share_dir, &share_dir.join("fish")] {
-        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::create_dir_all(dir); // best effort: pre-create shell dirs; a miss only loses the integration files
     }
     let repaired = repair_home_ownership(&home_dir, uid, gid);
     if repaired > 0 {
@@ -428,11 +497,11 @@ pub(super) fn setup_user(user: &str, uid: u32, gid: u32) {
     // 9. Mark setup complete so subsequent execs in the same container
     // skip this whole block.  /run is tmpfs — re-runs once per boot.
     if let Some(parent) = marker.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = std::fs::create_dir_all(parent); // best effort: pre-create the marker dir; a miss just re-runs setup
     }
-    let _ = std::fs::write(marker, b"");
+    let _ = std::fs::write(marker, b""); // best effort: per-boot setup marker on tmpfs; a miss just re-runs setup next boot
 
-    // fd-lock guard drops → flock released automatically
+    // `lock_file` drops here → flock released automatically
 }
 
 #[cfg(test)]
@@ -505,6 +574,62 @@ mod tests {
         for root in ["/@home/bet/Projects", "/@home/bet/.cache/mbx"] {
             assert!(!is_podman_volume(Path::new(root)), "{root}");
         }
+    }
+
+    /// A scratch dir under the system temp dir (this crate has no
+    /// tempfile dev-dependency), removed by the caller.
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("podbox-user-setup-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn sudoers_file_is_created_with_mode_0440_and_expected_content() {
+        let dir = scratch_dir("sudoers");
+        let path = dir.join("podbox-alice");
+        // A leftover file with a loose mode must not survive the rewrite.
+        std::fs::write(&path, "stale\n").unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).unwrap();
+
+        write_sudoers_file(&path, "alice").unwrap();
+
+        let meta = std::fs::metadata(&path).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o440);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "alice ALL=(ALL) NOPASSWD: ALL\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
+    }
+
+    #[test]
+    fn temp_rename_replaces_the_destination_and_cleans_up() {
+        let dir = scratch_dir("group");
+        let dest = dir.join("group");
+        let tmp = dir.join(".group.podbox.tmp");
+        std::fs::write(&dest, "old\n").unwrap();
+
+        write_file_via_temp_rename(&dest, &tmp, "root:x:0:\nalice:x:1000:\n").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "root:x:0:\nalice:x:1000:\n"
+        );
+        assert!(
+            !tmp.exists(),
+            "temp file must not survive a successful rename"
+        );
+
+        // A rename that cannot succeed (destination is a directory)
+        // removes the temp file instead of leaving it behind.
+        let dest_dir = dir.join("group-dir");
+        std::fs::create_dir_all(&dest_dir).unwrap();
+        assert!(write_file_via_temp_rename(&dest_dir, &tmp, "x\n").is_err());
+        assert!(!tmp.exists(), "temp file must be cleaned up on failure");
+        let _ = std::fs::remove_dir_all(&dir); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     #[test]

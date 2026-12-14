@@ -34,7 +34,14 @@ bins = ["rg", "gcc"]
 1. Reads `<name>.desktop` from the running container: the system
    application dirs first, then the container user's
    `~/.local/share/applications`, then `/opt/*/share/applications`.
-2. Rewrites `Exec=` to route through podbox (everything else preserved).
+2. Rewrites `Exec=` to route through podbox. The rest of the file is
+   **allowlist-copied**: only `Name`, `Comment`, `GenericName`, `Icon`,
+   `Categories`, `Keywords`, `StartupWMClass`, `StartupNotify`,
+   `NoDisplay`, `Type` and `Encoding` (each optionally with a `[locale]`
+   suffix) survive — the `.desktop` file is container-controlled, so keys
+   like `MimeType`, `DBusActivatable`, `Path`, `Terminal` and `X-*` are
+   dropped rather than written to the host verbatim. `[Desktop Action *]`
+   groups are dropped entirely (exported launchers carry no actions).
    `TryExec=` is dropped (it points inside the container and would hide
    the launcher) and `Icon=` is pointed at the copied host icon below:
 
@@ -62,9 +69,9 @@ bins = ["rg", "gcc"]
 
 ### MIME types
 
-`MimeType=` lines carry over unchanged — your desktop registers the
-container app as a handler, and opening such a file dispatches through the
-rewritten `Exec=`. No extra setup.
+`MimeType=` is **not** copied (see the allowlist above): a container app
+never becomes the host's default handler for a type on export. Exported
+launchers open via the app menu / `Exec=` rewrite only.
 
 ## Binary Export
 

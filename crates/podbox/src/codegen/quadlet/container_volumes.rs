@@ -138,12 +138,10 @@ pub(super) fn emit_volumes(
     // database because ncurses ignores TERMINFO_DIRS for root; the host's
     // database is authoritative for the terminal the user is actually on.
     if let Some(ref terminfo) = env.host_terminfo_dir
-        && !config
-            .container
-            .mounts
-            .extra
-            .iter()
-            .any(|mount| mount.split(':').nth(1) == Some("/usr/share/terminfo"))
+        && !config.container.mounts.extra.iter().any(|mount| {
+            crate::config::MountSpec::parse(mount)
+                .is_some_and(|spec| spec.container == "/usr/share/terminfo")
+        })
     {
         match value::raw(&terminfo.display().to_string()) {
             Ok(escaped) => {
@@ -241,7 +239,7 @@ pub(super) fn emit_volumes(
     }
 
     // Sandbox environment detection marker (read-only host-side kernel mount)
-    let flatpak_info_path = crate::env::build_context_dir(name).join(".flatpak-info");
+    let flatpak_info_path = crate::env::build_context_dir_for(env, name).join(".flatpak-info");
     match value::raw(&flatpak_info_path.display().to_string()) {
         Ok(escaped) => {
             value::push_composed(lines, format!("Volume={escaped}:/.flatpak-info:ro"));
@@ -280,6 +278,45 @@ pub(super) fn emit_volumes(
     }
     if !config.container.mounts.extra.is_empty() {
         lines.push(String::new());
+    }
+
+    // Project mount ([project].mount): the host-side resolution stamps
+    // the project root + origin onto the config, so this stays a pure
+    // function of the config — no filesystem probes here. Same-path puts
+    // the root at its identical host path (the container home is a
+    // separate volume, so nothing collides); workspace uses
+    // /workspace/<directory-name>. An explicit mounts.extra entry for
+    // the same destination wins and the project mount is skipped.
+    let effective_mount = config.project.effective_mount(config.project_origin);
+    if !matches!(
+        effective_mount,
+        crate::config::types::project::ProjectMount::Unset
+            | crate::config::types::project::ProjectMount::None
+    ) && let Some(root) = &config.project_root
+    {
+        let container_path = match effective_mount {
+            crate::config::types::project::ProjectMount::Workspace => {
+                let dir_name = root
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "project".to_string());
+                format!("/workspace/{dir_name}")
+            }
+            _ => root.to_string_lossy().into_owned(),
+        };
+        let already_mounted = config.container.mounts.extra.iter().any(|mount| {
+            crate::config::MountSpec::parse(mount)
+                .is_some_and(|spec| spec.container == container_path)
+        });
+        if !already_mounted {
+            match value::raw(&root.to_string_lossy()) {
+                Ok(escaped) => {
+                    value::push_composed(lines, format!("Volume={escaped}:{container_path}"))
+                }
+                Err(e) => warnings.push(format!("skipping project Volume= line: {e}")),
+            }
+            lines.push(String::new());
+        }
     }
 
     caches::emit_shared_caches(

@@ -74,7 +74,7 @@ export function SettingsPalette({ onPick, onCategory, onClose }: SettingsPalette
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4">
       <div className="fixed inset-0 bg-black/60" onClick={onClose} />
-      <div className="relative w-full max-w-lg rounded-[3px] bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-lg rounded-panel bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl overflow-hidden">
         <div className="flex items-center gap-2 px-3 py-2.5 border-b border-[var(--border)]">
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
           <input
@@ -101,7 +101,7 @@ export function SettingsPalette({ onPick, onCategory, onClose }: SettingsPalette
             autoComplete="off"
             className="w-full bg-transparent text-sm font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
-          <kbd className="text-[10px] font-mono text-[var(--text-muted)] px-1.5 py-0.5 rounded-[2px] border border-[var(--border)]">
+          <kbd className="text-[10px] font-mono text-[var(--text-muted)] px-1.5 py-0.5 rounded-field border border-[var(--border)]">
             esc
           </kbd>
         </div>

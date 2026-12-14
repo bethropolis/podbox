@@ -8,27 +8,27 @@ use podbox::cli::{
 use podbox::config;
 
 /// How a command reaches its definition.
-///
-/// The payload of [`ConfigNeed::Named`] is the command's own positional
-/// container name, if any; it seeds the global name chain the same way the
-/// positional name always did.
 #[derive(Debug)]
 pub(crate) enum ConfigNeed {
     /// Self-contained: no shared definition, either because the command
     /// needs none or because it resolves (and can repair) the file itself.
     None,
-    /// Needs exactly one container's definition. `Some(name)` when the
-    /// command takes a positional name, `None` when the name lives in a
-    /// subcommand or comes only from the global chain. The payload documents
-    /// the shape of each classified command (and is how `Named` with a name
-    /// is distinguished in the exhaustive match); `target_name` keeps
-    /// gathering the full global chain for every command, so the value
-    /// itself is not read again.
-    #[allow(dead_code)]
-    Named(Option<String>),
+    /// Needs exactly one container's definition. Which container is not
+    /// recorded here: dispatch re-derives the full name chain
+    /// ([`target_name`]: positional, then `-C`, `$PODBOX_CONTAINER`,
+    /// active context) for every command and passes it to the resolver
+    /// separately, so carrying the command's own name here would only
+    /// duplicate that chain.
+    Named,
     /// Needs a definition but has no name of its own: the global chain
     /// (with its machine-level auto-detection fallback) is the only source.
     All,
+    /// Needs a definition like [`Named`](Self::Named)/[`All`](Self::All),
+    /// and additionally may only act on a project-origin definition once
+    /// its risk surface is trusted. Read-only commands and `--dry-run`
+    /// never reach this variant for a project file — the gate in dispatch
+    /// checks the origin and the dry-run flag.
+    Trusted,
 }
 
 /// Classify how a command reaches a definition file.
@@ -57,6 +57,11 @@ pub(crate) fn needs_config(cmd: &Command) -> ConfigNeed {
         | Command::Compositor(_)
         | Command::FindDefinition(_)
         | Command::Doctor(_)
+        | Command::Trust(_)
+        | Command::Debug(_)
+        | Command::Events(_)
+        | Command::Top(_)
+        | Command::Stats(_)
         | Command::Publish(_) => ConfigNeed::None,
 
         // Arg-flagged modes that must not depend on shared resolution:
@@ -67,36 +72,59 @@ pub(crate) fn needs_config(cmd: &Command) -> ConfigNeed {
         Command::Stop(args) if args.all => ConfigNeed::None,
         Command::Config(args) => match &args.config_cmd {
             ConfigCommand::Set(_) | ConfigCommand::Validate(_) => ConfigNeed::None,
-            ConfigCommand::Get(_) => ConfigNeed::Named(None),
+            ConfigCommand::Get(_) => ConfigNeed::Named,
         },
 
-        // One definition, whose name comes from the command line
-        // (positional or subcommand) or the global chain.
-        Command::Build(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Enable(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Start(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Restart(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Status(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Logs(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Update(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Diff(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Restore(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Rollback(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Inspect(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Recover(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Stats(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Enter(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Disable(args) => ConfigNeed::Named(args.name.clone()),
-        Command::Stop(args) => ConfigNeed::Named(args.name.clone()),
+        // Commands that build/create/start/enter/exec/run/enable/install/
+        // export (or provision sync, which runs file-defined commands)
+        // must not act on an untrusted project file; `--apply` diff writes
+        // the definition, so it gates too. Everything else that loads a
+        // definition read-only (status, logs, inspect, plain diff, …)
+        // stays ungated below.
+        Command::Build(_)
+        | Command::Enable(_)
+        | Command::Start(_)
+        | Command::Restart(_)
+        | Command::Update(_)
+        | Command::Pull(_)
+        | Command::Restore(_)
+        | Command::Rollback(_)
+        | Command::Recover(_)
+        | Command::Enter(_)
+        | Command::Up(_) => ConfigNeed::Trusted,
 
-        Command::Snapshot(_)
+        Command::Export(args) if !matches!(args.export_cmd, ExportCommand::List(_)) => {
+            ConfigNeed::Trusted
+        }
+        Command::Dotfiles(args) if matches!(args.dotfiles_cmd, DotfilesCommand::Sync(_)) => {
+            ConfigNeed::Trusted
+        }
+        Command::Provision(args) if matches!(args.provision_cmd, ProvisionCommand::Sync(_)) => {
+            ConfigNeed::Trusted
+        }
+        Command::Diff(args) if args.apply => ConfigNeed::Trusted,
+
+        // One definition, whose name comes from the command line
+        // (positional or subcommand) or the global chain; dispatch
+        // re-derives that chain itself (see `ConfigNeed::Named`).
+        // `down` is stop (+ optional remove): cleanup must work untrusted.
+        Command::Status(_)
+        | Command::Logs(_)
+        | Command::Diff(_)
+        | Command::Inspect(_)
+        | Command::Disable(_)
+        | Command::Stop(_)
+        | Command::Down(_)
+        | Command::Snapshot(_)
         | Command::Export(_)
         | Command::Dotfiles(_)
-        | Command::Provision(_)
-        | Command::Pull(_) => ConfigNeed::Named(None),
+        | Command::Provision(_) => ConfigNeed::Named,
 
         // No name of any kind in the command: only the global chain.
-        Command::Exec(_) | Command::Run(_) | Command::TranslatePath(_) => ConfigNeed::All,
+        // `exec`/`run` execute inside the container, so they gate;
+        // `translate-path` only computes a path and does not.
+        Command::Exec(_) | Command::Run(_) => ConfigNeed::Trusted,
+        Command::TranslatePath(_) => ConfigNeed::All,
     }
 }
 
@@ -123,6 +151,9 @@ pub(crate) fn needs_podman(cmd: &Command) -> bool {
                 | Command::Cache(_)
                 | Command::InternalStdinWatchdog(_)
                 | Command::Migrate(_)
+                | Command::Trust(_)
+                | Command::Debug(_)
+                | Command::Events(_)
                 | Command::Publish(_)
         ),
     }
@@ -136,6 +167,7 @@ pub(crate) fn command_output_format(cmd: &Command) -> Option<OutputFormat> {
         |output: &OutputFormat| matches!(output, OutputFormat::Json | OutputFormat::Ndjson);
     let format = match cmd {
         Command::Status(args) => args.output.into(),
+        Command::Debug(args) => args.output.into(),
         Command::Stats(args) => args.output.into(),
         Command::Inspect(args) => args.output.into(),
         Command::List(args) => args.output.into(),
@@ -191,6 +223,11 @@ pub(crate) fn command_output_format(cmd: &Command) -> Option<OutputFormat> {
         | Command::Use(_)
         | Command::FindDefinition(_)
         | Command::Recover(_)
+        | Command::Trust(_)
+        | Command::Up(_)
+        | Command::Down(_)
+        | Command::Events(_)
+        | Command::Top(_)
         | Command::TranslatePath(_)
         | Command::Migrate(_) => return None,
     };

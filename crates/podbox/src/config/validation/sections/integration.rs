@@ -30,12 +30,10 @@ pub fn validate_host_exec_allowlist(config: &Config, errors: &mut Vec<String>) {
             }
             const RESERVED: &[&str] = &[
                 "podbox-guest",
-                "podmgr-guest",
                 "host-exec",
                 "notify-send",
                 "xdg-open",
                 "podbox-clipboard",
-                "podmgr-clipboard",
             ];
             if RESERVED.contains(&alias.as_str()) {
                 errors.push(format!(
@@ -93,6 +91,27 @@ pub fn validate_dbus_switch(config: &Config, errors: &mut Vec<String>) {
              to apply them."
                 .into(),
         );
+    }
+}
+
+pub fn validate_terminal(config: &Config, errors: &mut Vec<String>) {
+    // OSC tokens name guest-shell behaviours, not numbers a terminal could
+    // be tricked with: an unknown token would silently do nothing, so the
+    // definition file refuses it here while it is still open for editing.
+    let valid = crate::config::types::TERMINAL_OSC_TOKENS.join(", ");
+    let mut seen: Vec<&str> = Vec::new();
+    for (i, token) in config.integration.terminal.osc.iter().enumerate() {
+        if seen.contains(&token.as_str()) {
+            errors.push(format!(
+                "integration.terminal.osc[{i}]: '{token}' is listed twice (allowed: {valid})"
+            ));
+        }
+        seen.push(token);
+        if !crate::config::types::TERMINAL_OSC_TOKENS.contains(&token.as_str()) {
+            errors.push(format!(
+                "integration.terminal.osc[{i}]: '{token}' is not a known OSC feature (allowed: {valid})"
+            ));
+        }
     }
 }
 

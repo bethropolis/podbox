@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::config::Config;
 use crate::contract;
-use crate::publish::build_key::{compute_build_key, guest_hash};
+use crate::error::PodboxError;
+use crate::publish::build_key::{combined_guest_hash, compute_build_key, guest_hash};
 use crate::publish::context::PublishContext;
 use crate::publish::engine::Engine;
 use crate::publish::events::{ImageEvent, step_event};
@@ -21,7 +22,13 @@ pub(super) struct PipelineInput<'a> {
     pub(super) plan: &'a Plan,
     pub(super) definitions: &'a BTreeMap<String, Config>,
     pub(super) containerfile_names: &'a BTreeMap<String, String>,
-    pub(super) guest: &'static [u8],
+    /// Embedded guests keyed by Rust target arch (production:
+    /// `crate::guest::PODBOX_GUEST_TABLE`); the pipeline selects per
+    /// platform from it. Tests inject fakes.
+    pub(super) guest_table: &'a [(&'static str, &'static [u8])],
+    /// Host-arch guest, used only when the platform is unspecified or
+    /// names the host arch (production: `crate::guest::PODBOX_GUEST`).
+    pub(super) host_guest: Option<&'static [u8]>,
     pub(super) context: &'a PublishContext,
     pub(super) opts: &'a PublishOpts,
     pub(super) registry: &'a dyn Registry,
@@ -36,12 +43,61 @@ pub(super) struct PublishSummary {
     pub(super) skipped: usize,
 }
 
+/// Guest binary baked into `platform`'s context for image `image_key`.
+///
+/// Mirrors `crate::build::custom_build_guest` / `crate::guest::pick_guest`:
+/// the arch for an explicit platform comes from `guest_table`
+/// (`linux/amd64` -> `x86_64`, `linux/arm64` -> `aarch64`, via
+/// `crate::guest::arch_for_platform`); the host guest is only a fallback
+/// for an unspecified platform or one naming the host arch. An explicit
+/// platform with no embedded guest for its arch is a hard error —
+/// listing the embedded arches — never a silent wrong-arch bake.
+fn select_guest_for_platform<'a>(
+    image_key: &str,
+    platform: &str,
+    guest_table: &[(&str, &'a [u8])],
+    host_guest: Option<&'a [u8]>,
+) -> Result<&'a [u8], PodboxError> {
+    let Some(arch) = crate::guest::arch_for_platform(platform) else {
+        // Unspecified platform (empty arch segment): host guest.
+        return host_guest.ok_or(PodboxError::GuestBinaryUnavailable);
+    };
+    if let Some((_, bytes)) = guest_table.iter().find(|(a, _)| *a == arch) {
+        return Ok(*bytes);
+    }
+    if arch == std::env::consts::ARCH {
+        return host_guest.ok_or(PodboxError::GuestBinaryUnavailable);
+    }
+    if host_guest.is_none() && guest_table.is_empty() {
+        return Err(PodboxError::GuestBinaryUnavailable);
+    }
+    let embedded = if guest_table.is_empty() {
+        "<none>".to_string()
+    } else {
+        guest_table
+            .iter()
+            .map(|(a, _)| *a)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    Err(PodboxError::PublishBuildFailed {
+        key: image_key.to_string(),
+        details: format!(
+            "no podbox-guest embedded for platform '{platform}' (arch '{arch}'; \
+             embedded arches: {embedded}) — rebuild podbox with \
+             PODBOX_GUEST_ARCHES including {arch} (and its \
+             {arch}-unknown-linux-musl target installed) to embed it"
+        ),
+    })
+}
+
 pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
     let PipelineInput {
         plan,
         definitions,
         containerfile_names,
-        guest,
+        guest_table,
+        host_guest,
         context,
         opts,
         registry,
@@ -50,6 +106,15 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
     } = input;
     let dry_run = opts.dry_run;
     let push = opts.push && !opts.no_push;
+
+    // Fail before any probe or build if some planned platform has no
+    // embedded guest — a later image must not discover this only after
+    // earlier images were already built or pushed.
+    for image in &plan.images {
+        for platform in &image.platforms {
+            select_guest_for_platform(&image.key, platform, guest_table, host_guest)?;
+        }
+    }
 
     let mut events: Vec<ImageEvent> = Vec::new();
     let mut failed = 0usize;
@@ -73,9 +138,32 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
         // Resolve base digest.
         let base_digest = resolve_base_digest(registry, config)?;
 
-        // Compute build key.
+        // Select the guest for every platform up front, before the build
+        // key, probe or any build: an explicit platform whose arch was
+        // not embedded fails here rather than baking a wrong-arch guest.
+        let guests: Vec<(&str, &'static [u8])> = image
+            .platforms
+            .iter()
+            .map(|platform| {
+                select_guest_for_platform(&image.key, platform, guest_table, host_guest)
+                    .map(|bytes| (platform.as_str(), bytes))
+            })
+            .collect::<Result<Vec<_>, PodboxError>>()?;
+
+        // Compute build key. The guest component combines the
+        // per-platform guest hashes, so amd64/arm64 contexts never share
+        // a key; a single platform keeps the plain guest hash (and thus
+        // its pre-existing key) via `combined_guest_hash`.
         let containerfile = generate_containerfile(config)?;
-        let guest_hash_str = guest_hash(guest);
+        let platform_guest_hashes: Vec<(String, String)> = guests
+            .iter()
+            .map(|(platform, bytes)| (platform.to_string(), guest_hash(bytes)))
+            .collect();
+        let platform_guest_hash_refs: Vec<(&str, &str)> = platform_guest_hashes
+            .iter()
+            .map(|(platform, hash)| (platform.as_str(), hash.as_str()))
+            .collect();
+        let guest_hash_str = combined_guest_hash(&platform_guest_hash_refs);
         let integration_labels =
             integration_label_pairs(&config.integration, &config.explicit_keys);
         let build_key = compute_build_key(
@@ -124,31 +212,6 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
                 }
                 continue;
             }
-            Action::Retag { tags } => {
-                skipped += 1;
-                if push {
-                    for tag in &tags {
-                        let full_tag = format!("{}:{}", image.ref_str, tag);
-                        engine
-                            .push(image, &full_tag, Path::new(""))
-                            .with_context(|| format!("failed to retag '{full_tag}'"))?;
-                    }
-                }
-                events.push(ImageEvent {
-                    key: image.key.clone(),
-                    ref_str: image.ref_str.clone(),
-                    tags: image.tags.clone(),
-                    pushed: false,
-                    skipped: true,
-                    digest: None,
-                    build_key: Some(build_key.clone()),
-                    retagged: Some(tags),
-                    first_push: None,
-                    error: None,
-                    error_code: None,
-                });
-                continue;
-            }
             Action::Build => {}
         }
 
@@ -171,11 +234,11 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
             continue;
         }
 
-        // Emit context to temp dir. Keep the `TempDir` alive for the whole
-        // build/push loop: dropping it deletes the Containerfile.
-        let ctx = emit_context(&containerfile, &containerfile_names[&image.key])?;
-
-        // Build every platform once, with all planned tags.
+        // Build every platform once, with all planned tags. Each platform
+        // gets its own freshly emitted context carrying that platform's
+        // selected guest; every `TempDir` stays alive in `contexts` for
+        // the whole build/push loop (dropping one would delete its
+        // Containerfile before the engine reads it).
         let tags: Vec<String> = image
             .tags
             .iter()
@@ -188,9 +251,15 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
             &image.key,
             &build_key,
         );
+        let mut contexts = Vec::new();
         let mut image_failed = false;
-        for platform in &image.platforms {
-            if let Err(e) = engine.build(
+        for (platform, guest_bytes) in &guests {
+            let ctx = emit_context(
+                &containerfile,
+                &containerfile_names[&image.key],
+                guest_bytes,
+            )?;
+            let build_result = engine.build(
                 image,
                 &tags,
                 platform,
@@ -198,7 +267,9 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
                 &ctx.containerfile,
                 &labels.map,
                 push,
-            ) {
+            );
+            contexts.push(ctx);
+            if let Err(e) = build_result {
                 image_failed = true;
                 failed += 1;
                 events.push(ImageEvent {
@@ -223,11 +294,17 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
         }
 
         // Push, then report the digest the registry now answers with.
+        // Engines push by tag (podman) or not at all (buildx folded the
+        // push into the build), so any platform's context dir serves;
+        // `contexts` merely keeps them alive until the pushes are done.
+        let push_context_dir: PathBuf = contexts
+            .first()
+            .map_or_else(PathBuf::new, |ctx| ctx.dir.path().to_path_buf());
         let mut pushed_digest: Option<String> = None;
         if push {
             for tag in &image.tags {
                 let full_tag = format!("{}:{}", image.ref_str, tag);
-                if let Err(e) = engine.push(image, &full_tag, ctx.dir.path()) {
+                if let Err(e) = engine.push(image, &full_tag, &push_context_dir) {
                     failed += 1;
                     events.push(ImageEvent {
                         key: image.key.clone(),
@@ -286,7 +363,8 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -336,11 +414,16 @@ mod tests {
         }
     }
 
+    const FAKE_GUEST: &[u8] = b"fake-guest";
+    const FAKE_GUEST_TABLE: &[(&str, &[u8])] = &[("x86_64", FAKE_GUEST)];
+
     struct FakeEngine {
         builds: AtomicUsize,
         pushes: AtomicUsize,
         fail_build: bool,
         fail_push: bool,
+        /// `podbox-guest` bytes seen in each build context, in build order.
+        guest_bytes: Mutex<Vec<Vec<u8>>>,
     }
 
     impl FakeEngine {
@@ -350,6 +433,7 @@ mod tests {
                 pushes: AtomicUsize::new(0),
                 fail_build: false,
                 fail_push: false,
+                guest_bytes: Mutex::new(Vec::new()),
             }
         }
     }
@@ -364,12 +448,15 @@ mod tests {
             _image: &PlanImage,
             _tags: &[String],
             _platform: &str,
-            _context_dir: &Path,
+            context_dir: &Path,
             _containerfile: &Path,
             _labels: &BTreeMap<String, String>,
             _push: bool,
         ) -> Result<(), PodboxError> {
             self.builds.fetch_add(1, Ordering::SeqCst);
+            if let Ok(bytes) = std::fs::read(context_dir.join("podbox-guest")) {
+                self.guest_bytes.lock().unwrap().push(bytes);
+            }
             if self.fail_build {
                 Err(PodboxError::PublishBuildFailed {
                     key: "env".into(),
@@ -459,24 +546,42 @@ mod tests {
     }
 
     fn run(registry: &FakeRegistry, engine: &FakeEngine, opts: &PublishOpts) -> PublishSummary {
+        run_plan(
+            &plan(),
+            FAKE_GUEST_TABLE,
+            Some(FAKE_GUEST),
+            registry,
+            engine,
+            opts,
+        )
+        .unwrap()
+    }
+
+    fn run_plan(
+        plan: &Plan,
+        guest_table: &[(&'static str, &'static [u8])],
+        host_guest: Option<&'static [u8]>,
+        registry: &FakeRegistry,
+        engine: &FakeEngine,
+        opts: &PublishOpts,
+    ) -> Result<PublishSummary> {
         let config = config();
-        let plan = plan();
         let context = context();
         let definitions = BTreeMap::from([("env".to_string(), config)]);
         let containerfile_names =
             BTreeMap::from([("env".to_string(), "Containerfile".to_string())]);
         execute(PipelineInput {
-            plan: &plan,
+            plan,
             definitions: &definitions,
             containerfile_names: &containerfile_names,
-            guest: crate::guest::PODBOX_GUEST.unwrap(),
+            guest_table,
+            host_guest,
             context: &context,
             opts,
             registry,
             engine,
             output: opts.output,
         })
-        .unwrap()
     }
 
     fn matching_build_key() -> String {
@@ -485,7 +590,7 @@ mod tests {
         let labels = integration_label_pairs(&config.integration, &config.explicit_keys);
         compute_build_key(
             &containerfile,
-            &guest_hash(crate::guest::PODBOX_GUEST.unwrap()),
+            &guest_hash(FAKE_GUEST),
             crate::VERSION,
             "sha256:base",
             &["linux/amd64".to_string()],
@@ -566,5 +671,108 @@ mod tests {
         assert_eq!(summary.pushed, 1);
         assert_eq!(summary.events[0].digest.as_deref(), Some("sha256:pushed"));
         assert_eq!(engine.pushes.load(Ordering::SeqCst), 1);
+    }
+
+    fn multi_platform_plan() -> Plan {
+        let mut image = plan().images.remove(0);
+        image.platforms = vec!["linux/amd64".into(), "linux/arm64".into()];
+        Plan {
+            images: vec![image],
+        }
+    }
+
+    #[test]
+    fn multi_platform_build_bakes_each_platforms_guest() {
+        const TABLE: &[(&str, &[u8])] = &[("x86_64", b"amd64-guest"), ("aarch64", b"arm64-guest")];
+        let registry = FakeRegistry {
+            probe_key: None,
+            pushed: false,
+        };
+        let engine = FakeEngine::new();
+        let summary = run_plan(
+            &multi_platform_plan(),
+            TABLE,
+            Some(b"amd64-guest"),
+            &registry,
+            &engine,
+            &opts(false, true, false),
+        )
+        .unwrap();
+        assert_eq!(summary.failed, 0);
+        assert_eq!(engine.builds.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            *engine.guest_bytes.lock().unwrap(),
+            vec![b"amd64-guest".to_vec(), b"arm64-guest".to_vec()]
+        );
+        // The combined per-platform guest hash moves the key off the
+        // amd64-only one.
+        assert_ne!(
+            summary.events[0].build_key.as_deref(),
+            Some(matching_build_key().as_str())
+        );
+    }
+
+    #[test]
+    fn missing_platform_guest_fails_before_any_build() {
+        // No embedded guests at all: whichever of amd64/arm64 is not the
+        // host arch must be a hard error before the engine runs, not a
+        // wrong-arch bake. (Host-arch fallback alone cannot cover both.)
+        let registry = FakeRegistry {
+            probe_key: None,
+            pushed: false,
+        };
+        let engine = FakeEngine::new();
+        let err = run_plan(
+            &multi_platform_plan(),
+            &[],
+            Some(FAKE_GUEST),
+            &registry,
+            &engine,
+            &opts(false, true, false),
+        )
+        .err()
+        .unwrap();
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("no podbox-guest embedded for platform"),
+            "{message}"
+        );
+        assert!(message.contains("PODBOX_GUEST_ARCHES"), "{message}");
+        assert_eq!(engine.builds.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn select_guest_falls_back_to_host_only_for_host_or_unspecified() {
+        let (host_platform, foreign_platform, host_arch) = if std::env::consts::ARCH == "aarch64" {
+            ("linux/arm64", "linux/amd64", "aarch64")
+        } else {
+            ("linux/amd64", "linux/arm64", "x86_64")
+        };
+        let table: &[(&str, &[u8])] = &[(host_arch, b"table-guest")];
+        // Explicit platform present in the table wins over the host guest.
+        assert_eq!(
+            select_guest_for_platform("env", host_platform, table, Some(b"host")).unwrap(),
+            b"table-guest".as_slice()
+        );
+        // Unspecified platform falls back to the host guest.
+        assert_eq!(
+            select_guest_for_platform("env", "", table, Some(b"host")).unwrap(),
+            b"host".as_slice()
+        );
+        // Host-named platform also falls back when the table misses it.
+        assert_eq!(
+            select_guest_for_platform("env", host_platform, &[], Some(b"host")).unwrap(),
+            b"host".as_slice()
+        );
+        // Explicit foreign arch with no embedded guest: hard error
+        // naming the platform and the embedded arches.
+        let err =
+            select_guest_for_platform("env", foreign_platform, table, Some(b"host")).unwrap_err();
+        assert!(matches!(err, PodboxError::PublishBuildFailed { .. }));
+        assert!(err.to_string().contains(foreign_platform), "{err}");
+        assert!(err.to_string().contains(host_arch), "{err}");
+        // No guest anywhere keeps the typed unavailable error.
+        let err = select_guest_for_platform("env", host_platform, &[], None).unwrap_err();
+        assert!(matches!(err, PodboxError::GuestBinaryUnavailable));
     }
 }

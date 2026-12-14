@@ -6,10 +6,22 @@ description: Complete TOML configuration reference for podbox — all keys, defa
 
 `podbox` searches for a definition file in this order:
 
-1. `./.podbox.toml` (project-local)
-2. Active context from `~/.config/podbox/.active` (set via `podbox use <name>`)
-3. `~/.config/podbox/profiles/*.toml` (canonical), with legacy `~/.config/podbox/*.toml` still accepted (first file, sorted by name)
-4. Embedded default (`fedora:44`, name `podbox`)
+1. an explicit `--config <PATH>`
+2. a positional `NAME` or `-C <NAME>`
+3. `$PODBOX_CONTAINER`
+4. the active context (`~/.config/podbox/.active`, set via `podbox use <name>`)
+5. a project `.podbox.toml` enclosing the current directory — the walk
+   stops after `$HOME`, a filesystem root, or a directory containing `.git`
+6. the single config in `~/.config/podbox/profiles/*.toml`
+7. an interactive choice when several configs exist, or a refusal for
+   non-interactive runs
+
+A named target (rungs 2–4) is looked up by config file name; it never
+resolves to a project file that happens to declare the same
+`container.name`. With no file at any rung, definition-resolving commands
+refuse (offering the first-run wizard interactively); the embedded default
+(`fedora:44`, name `podbox`) is only the fallback for path-only queries
+such as `podbox find-definition`.
 
 ## Inheritance (`extends`)
 
@@ -27,6 +39,81 @@ scalars are overwritten by the child. Arrays merge by kind:
   matter for `RUN` steps, so nothing is deduplicated there.
 - `[[provision]]` steps merge **by name**: a child step with the same
   name replaces the parent's step in place; new names append.
+
+## Project-local definitions (`[project]`)
+
+A `.podbox.toml` in a repository is a *project definition*: it is chosen
+automatically for bare commands run inside the tree (precedence rung 5
+above), and `podbox up` brings its box up in one step. Because a cloned
+repository must not silently gain host access, project definitions are
+gated by a direnv-style trust step (see [Trust](#project-trust) below).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `mount` | string | `"same-path"` for project files, `"none"` for profiles | Where the project root is mounted inside the container: `"same-path"` bind-mounts it at the identical absolute path (compiler errors and `file://` links stay valid without translation; the container home is a separate volume, so nothing collides), `"workspace"` mounts it at `/workspace/<directory-name>`, `"none"` does not mount it. The Studio spells the default as `"unset"`, which omits the key. A same-path root that would shadow a system directory (`/usr`, `/etc`, `/proc`, `/sys`, `/dev`, `/run`, `/var`, `/boot`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/`, or `$HOME` itself) is rejected |
+
+If `container.name` is absent in a project file, the runtime name is
+derived as `<directory>-<6 hex of sha256(canonical root)>`, so two clones
+with the same directory name do not collide. `podbox init --local`
+writes an explicit name (and an explicit `mount = "same-path"`).
+
+```toml
+[project]
+mount = "same-path"   # default for project files; "workspace" | "none"
+```
+
+### Project trust
+
+Acting on a project file — `build`, `create` (via `--import`), `start`,
+`enter`, `exec`, `run`, `enable`, `install`, `export`, `up`, and the
+sync/provision commands that run file-defined commands — requires trust.
+Read-only commands (`config get`/`validate`, `inspect`, `diff`,
+`doctor`, `list`, `status`, …) and any `--dry-run` work untrusted.
+
+Trust pins the *risk surface*: the resolved values of
+`integration.host_exec.*`, socket-bearing integration switches
+(`dbus`, `ssh_agent`, `gpg_agent`, `wayland`, `x11`, `gpu`,
+`hardware.*`, …), `container.mounts.extra`, storage host paths
+(`[storage.host_caches]` and custom entries), `dotfiles.source` and
+friends, `provision[*].run`, `image.run.commands`, `image.base` /
+`image.image`, `network.*`, the `[project].mount` value, plus the
+content hash of every `extends` file and of `.podbox.local.toml`.
+Cosmetic edits (comments, memory limits) do not change the surface.
+
+```bash
+podbox trust              # approve the enclosing project's surface
+podbox trust --list       # show trusted paths + surface hashes
+podbox trust --revoke     # withdraw trust for the enclosing project
+podbox trust ~/work/repo  # approve another project by path
+```
+
+On a terminal, a gated command offers
+`[y]es once / [a]lways / [n]o / [d]iff`; non-interactively it refuses
+with error code `project_untrusted` (exit 2). Approvals live in
+`$XDG_STATE_HOME/podbox/trust.json` (mode `0600`). For CI,
+`PODBOX_TRUST=all` proceeds for that run only and records nothing;
+`PODBOX_TRUST=none` refuses without prompting. Files in
+`~/.config/podbox/**` and explicit `--config` paths are trusted by
+definition.
+
+### `.podbox.local.toml` and `init --local`
+
+A sibling `.podbox.local.toml` next to `.podbox.toml` is merged on top
+of it (per-machine mounts/devices) and is part of the trust surface.
+It is meant to stay uncommitted: `podbox init --local` writes
+`.podbox.toml` in the current directory (with a `#:schema` header and
+a base hint from repo markers such as `Cargo.toml` → Rust) and appends
+`.podbox.local.toml` to `.git/info/exclude` — never to `.gitignore`.
+
+### `up` / `down`
+
+`podbox up [NAME]` builds when the image fingerprint is stale, installs
+Quadlet when missing, starts, and enters (`--no-enter` stops before the
+shell). `podbox down [NAME]` stops; `--rm` also removes the container
+and its registry entry. Project boxes are recorded in
+`~/.local/state/podbox/projects/<runtime-name>.json` at create/up time,
+so `list`, `enter <name>` from anywhere, and `remove` all see them; a
+moved project shows as `orphaned` in `list`.
 
 ## `[image]`
 
@@ -346,7 +433,7 @@ stays off even when the image label says `true`.
 | `dbus` | bool | `false` | Enable D-Bus session bus access. Talk/own/preset rules without it are rejected; a rules set **without the switch stated** (a pre-0.9.0 file, where the bus defaulted on) revives it with a notice |
 | `notify` | bool | `false` | Desktop notification forwarding |
 | `xdg_open` | bool or table | `false` | URI opening via host (`xdg-open`). The bool form uses the default allowlist (`http`, `https`, `mailto`); the table form is `{ enabled = bool, allowed_schemes = [string, ...] }`, and naming schemes implies `enabled = true`. An empty stored list means the default list. Schemes must be RFC 3986 lowercase scheme tokens (letters, digits, `+`, `-`, `.`; e.g. `smb`, `mailto`, `steam`); invalid tokens are a parse error. **Widening this list lets container-supplied URIs reach host handlers for those schemes (file managers, editors, mail clients) — add only schemes you understand; see [guest.md](guest.md#xdg-open-scheme-allowlist)** |
-| `clipboard` | bool | `false` | Clipboard sharing |
+| `clipboard` | bool or string | `false` | Clipboard sharing: `false`/`"off"` disables it, `"write-only"` lets the container copy to the host clipboard but not read it back, and `true`/`"full"` enables two-way copy and paste |
 | `sync_fonts` | bool | `false` | Bind-mount `~/.fonts` and `~/.local/share/fonts` (read-only) when present on the host |
 | `sync_icons` | bool | `false` | Bind-mount `~/.icons` and `~/.local/share/icons` (read-only) when present on the host |
 | `sync_themes` | bool | `false` | Bind-mount `~/.themes` and `~/.local/share/themes` (read-only) when present on the host |
@@ -506,6 +593,27 @@ on an entry to reject arguments containing shell metacharacters, globs or
 parentheses. Either way, **an allowlisted binary keeps its full host
 powers** (`git -C /root …`, `find -exec …`, `python -c …`). Prefer wrapper
 scripts that pin the exact arguments over general-purpose tools.
+
+### `[integration.terminal]`
+
+Terminal escape-sequence (OSC) features the guest shell emits inside
+interactive sessions — cwd reporting, prompt marks, tab titles,
+container badges, a notification fallback. Opt-in: with no section,
+nothing is emitted. See [terminal-integration.md](terminal-integration.md).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `osc` | string[] | `[]` | Enabled features; each token must be one of `"7"`, `"133"`, `"633"`, `"8"`, `"title"`, `"container"`, `"notify-fallback"`, `"1337"` (unknown or duplicated tokens are a validation error). `"8"` is reserved (accepted, currently a no-op) |
+| `path_map` | string | `"auto"` | `"auto"` sends the container→host bind map (`PODBOX_PATH_MAP`, from the home volume, XDG dirs, `[container.mounts].extra` and the `[project]` root) so guest OSC 7 reports host-visible paths; `"off"` reports container paths verbatim |
+
+```toml
+[integration.terminal]
+osc = ["7", "133", "title", "container", "notify-fallback"]
+path_map = "auto"
+```
+
+Needs a rebuilt image (the guest snippet ships with the daemon); old
+guests ignore the env vars entirely.
 
 ### `[integration.xdg_dirs]`
 
@@ -762,7 +870,7 @@ gpu         = "auto"            # GPU: true, false, "auto", "nvidia"
 dbus        = true              # Enable D-Bus session bus
 notify      = true              # Forward desktop notifications
 xdg_open    = true              # Forward URI opening (xdg-open)
-clipboard   = true              # Clipboard sharing
+clipboard   = true              # Clipboard: true/"full" = two-way, "write-only" = copy-out only, false/"off" = off (default)
 ssh_agent   = false             # Forward SSH agent (needs Podman ≥ 5.6)
 gpg_agent   = false             # Forward GPG agent
 sync_fonts  = true              # Sync ~/.fonts / ~/.local/share/fonts (ro)
@@ -789,6 +897,10 @@ projects  = false
 [integration.export]
 apps = ["gedit", "nautilus"]    # Export .desktop files for these apps
 bins = ["rg", "gcc"]            # Create bin shims for these commands
+
+[integration.terminal]          # OSC features for the guest shell (default: off)
+osc = ["7", "133", "title"]     # "7" | "133" | "633" | "8" | "title" | "container" | "notify-fallback" | "1337"
+path_map = "auto"               # "auto" (default) translates cwd reports; "off" = verbatim container paths
 
 # ── Lifecycle ──────────────────────────────────────────
 [lifecycle]

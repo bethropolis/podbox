@@ -33,8 +33,8 @@ impl Sandbox {
         static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("podbox-golden-{n}",));
-        let _ = std::fs::remove_dir_all(&dir);
-        let cfg = dir.join("podbox");
+        drop(std::fs::remove_dir_all(&dir));
+        let cfg = dir.join("podbox").join("profiles");
         std::fs::create_dir_all(&cfg).unwrap();
         for name in configs {
             let fixture =
@@ -72,7 +72,7 @@ impl Sandbox {
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        drop(std::fs::remove_dir_all(&self.dir));
     }
 }
 
@@ -229,8 +229,9 @@ fn golden_snapshot_list() {
 #[test]
 fn golden_provision_status() {
     let sb = Sandbox::new(&["alpha"]);
-    let prov = sb.dir.join("podbox").join("prov.toml");
-    let mut text = std::fs::read_to_string(sb.dir.join("podbox").join("alpha.toml")).unwrap();
+    let prov = sb.dir.join("podbox").join("profiles").join("prov.toml");
+    let mut text =
+        std::fs::read_to_string(sb.dir.join("podbox").join("profiles").join("alpha.toml")).unwrap();
     text.push_str("\n[[provision]]\nname = \"toolchain\"\nrun = \"true\"\n");
     std::fs::write(&prov, &text).unwrap();
     assert_golden(

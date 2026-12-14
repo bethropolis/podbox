@@ -31,7 +31,7 @@ impl PrivateTempDir {
 
 impl Drop for PrivateTempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
+        drop(std::fs::remove_dir_all(&self.path)); // best effort: temp-dir cleanup on drop; a leftover dir is harmless
     }
 }
 
@@ -145,7 +145,7 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
         if result.is_ok() {
             return Ok(());
         }
-        let _ = std::fs::remove_file(&tmp);
+        drop(std::fs::remove_file(&tmp)); // best effort: remove the partial temp file on the write_atomic error path
         return result;
     }
     Err(anyhow::anyhow!(
@@ -164,7 +164,7 @@ mod tests {
             "podbox-fsutil-{pid}-{tag}",
             pid = std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -175,7 +175,7 @@ mod tests {
         let target = dir.join("out.toml");
         write_atomic(&target, b"tag = \"x\"\n").unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"tag = \"x\"\n");
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     #[test]
@@ -190,7 +190,7 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(leftovers, vec!["out.toml".to_string()]);
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     #[test]
@@ -213,7 +213,7 @@ mod tests {
                 0o755
             );
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     #[test]
@@ -245,6 +245,6 @@ mod tests {
         let saved = b.path().to_path_buf();
         drop(b);
         assert!(!saved.exists(), "temp dir must be removed on drop");
-        let _ = std::fs::remove_dir_all(a.path());
+        drop(std::fs::remove_dir_all(a.path())); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 }

@@ -81,7 +81,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
       {!isFullscreen && (
         <a
           href={withBase('/')}
-          className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] rounded-[2px] transition-colors cursor-pointer"
+          className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] rounded-field transition-colors cursor-pointer"
           title="Back to Overview"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -111,7 +111,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
       <button
         onClick={() => setShowResetConfirm(true)}
         type="button"
-        className="px-2.5 py-1.5 rounded-[2px] bg-[var(--bg-mantle)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-red)]/50 transition-colors cursor-pointer flex items-center gap-1.5"
+        className="px-2.5 py-1.5 rounded-field bg-[var(--bg-mantle)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-red)]/50 transition-colors cursor-pointer flex items-center gap-1.5"
         title="Reset all settings to default"
       >
         <RotateCcw className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -132,7 +132,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
         <button
           onClick={() => setShowPresetMenu(!showPresetMenu)}
           type="button"
-          className="px-2.5 py-1.5 rounded-[2px] bg-[var(--bg-mantle)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-mauve)]/50 transition-colors cursor-pointer flex items-center gap-1.5"
+          className="px-2.5 py-1.5 rounded-field bg-[var(--bg-mantle)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-mauve)]/50 transition-colors cursor-pointer flex items-center gap-1.5"
           title="Apply a curated preset"
         >
           <Sparkles className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -146,12 +146,12 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
               className="fixed inset-0 z-40"
               onClick={() => setShowPresetMenu(false)}
             />
-            <div className="absolute left-0 top-full mt-1.5 z-50 w-64 rounded-[3px] bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl p-1 text-xs font-sans animate-fadeIn">
+            <div className="absolute left-0 top-full mt-1.5 z-50 w-64 rounded-panel bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl p-1 text-xs font-sans animate-fadeIn">
               {PRESETS.map(({ id, label, blurb, icon: Icon, accent }) => (
                 <button
                   key={id}
                   onClick={() => onPreset(id)}
-                  className={`w-full text-left px-3 py-2 rounded-[2px] hover:bg-[var(--bg-surface0)] flex items-start gap-2.5 cursor-pointer ${
+                  className={`w-full text-left px-3 py-2 rounded-field hover:bg-[var(--bg-surface0)] flex items-start gap-2.5 cursor-pointer ${
                     activePreset === id
                       ? 'text-[var(--accent-mauve)]'
                       : 'text-[var(--text-subtext)] hover:text-[var(--text-primary)]'
@@ -182,7 +182,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
         onClick={onShare}
         type="button"
         title="Put this configuration in a shareable link"
-        className={`px-2.5 py-1.5 rounded-[2px] border text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
+        className={`px-2.5 py-1.5 rounded-field border text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
           shareNote
             ? 'bg-[var(--accent-green)]/10 border-[var(--accent-green)]/40 text-[var(--accent-green)]'
             : 'bg-[var(--bg-mantle)] border-[var(--border)] text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-mauve)]/50'
@@ -194,7 +194,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
       <button
         onClick={() => setShowImport(true)}
         type="button"
-        className="px-2.5 py-1.5 rounded-[2px] bg-[var(--bg-mantle)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-mauve)]/50 transition-colors cursor-pointer flex items-center gap-1.5"
+        className="px-2.5 py-1.5 rounded-field bg-[var(--bg-mantle)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-mauve)]/50 transition-colors cursor-pointer flex items-center gap-1.5"
         title="Import an existing podbox.toml"
       >
         <Upload className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -206,7 +206,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
         <button
           onClick={() => setShowExportMenu(!showExportMenu)}
           type="button"
-          className="px-3 py-1.5 rounded-[2px] bg-[var(--accent-mauve)] text-[var(--bg-crust)] font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm hover:opacity-95"
+          className="px-3 py-1.5 rounded-field bg-[var(--accent-mauve)] text-[var(--bg-crust)] font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm hover:opacity-95"
         >
           <Download className="w-3.5 h-3.5" />
           {!iconOnly && <span>Export</span>}
@@ -219,10 +219,10 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
               className="fixed inset-0 z-40"
               onClick={() => setShowExportMenu(false)}
             />
-            <div className="absolute right-0 top-full mt-1.5 z-50 w-64 rounded-[3px] bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl p-1 text-xs font-sans animate-fadeIn">
+            <div className="absolute right-0 top-full mt-1.5 z-50 w-64 rounded-panel bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl p-1 text-xs font-sans animate-fadeIn">
               <button
                 onClick={handleDownloadToml}
-                className="w-full text-left px-3 py-2 rounded-[2px] hover:bg-[var(--bg-surface0)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-2 rounded-field hover:bg-[var(--bg-surface0)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
               >
                 <FileCode2 className="w-4 h-4 text-[var(--accent-mauve)] shrink-0" />
                 <div className="min-w-0">
@@ -240,7 +240,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
               </div>
               <button
                 onClick={() => copyText(quickStartCommand(st.values, toml), 'quick start')}
-                className={`w-full text-left px-3 py-2 rounded-[2px] text-[var(--text-subtext)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer ${copied === 'quick start' ? 'bg-[var(--accent-green)]/10' : 'hover:bg-[var(--bg-surface0)]'}`}
+                className={`w-full text-left px-3 py-2 rounded-field text-[var(--text-subtext)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer ${copied === 'quick start' ? 'bg-[var(--accent-green)]/10' : 'hover:bg-[var(--bg-surface0)]'}`}
               >
                 {copied === 'quick start'
                   ? <Check className="w-4 h-4 text-[var(--accent-green)] shrink-0" />
@@ -259,7 +259,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
               {!imagePrebuiltRef?.trim() && (
               <button
                 onClick={() => copyText(quickStartCommand(st.values, toml, 'fish'), 'quick start fish')}
-                className={`w-full text-left px-3 py-2 rounded-[2px] text-[var(--text-subtext)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer ${copied === 'quick start fish' ? 'bg-[var(--accent-green)]/10' : 'hover:bg-[var(--bg-surface0)]'}`}
+                className={`w-full text-left px-3 py-2 rounded-field text-[var(--text-subtext)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer ${copied === 'quick start fish' ? 'bg-[var(--accent-green)]/10' : 'hover:bg-[var(--bg-surface0)]'}`}
               >
                 {copied === 'quick start fish'
                   ? <Check className="w-4 h-4 text-[var(--accent-green)] shrink-0" />
@@ -275,7 +275,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
 
               <button
                 onClick={() => copyText(cliCommand(st.values), 'command')}
-                className={`w-full text-left px-3 py-2 rounded-[2px] text-[var(--text-subtext)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer ${copied === 'command' ? 'bg-[var(--accent-green)]/10' : 'hover:bg-[var(--bg-surface0)]'}`}
+                className={`w-full text-left px-3 py-2 rounded-field text-[var(--text-subtext)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer ${copied === 'command' ? 'bg-[var(--accent-green)]/10' : 'hover:bg-[var(--bg-surface0)]'}`}
               >
                 {copied === 'command'
                   ? <Check className="w-4 h-4 text-[var(--accent-green)] shrink-0" />
@@ -295,7 +295,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
                   handleCopyConfig();
                   setShowExportMenu(false);
                 }}
-                className="w-full text-left px-3 py-2 rounded-[2px] hover:bg-[var(--bg-surface0)] text-[var(--text-subtext)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-2 rounded-field hover:bg-[var(--bg-surface0)] text-[var(--text-subtext)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
               >
                 <Copy className="w-4 h-4 text-[var(--accent-blue)]" />
                 <span>Copy Current Output</span>
@@ -308,7 +308,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
                   onClearSession();
                   setShowExportMenu(false);
                 }}
-                className="w-full text-left px-3 py-2 rounded-[2px] hover:bg-[var(--bg-surface0)] text-[var(--text-subtext)] hover:text-[var(--accent-red)] flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-2 rounded-field hover:bg-[var(--bg-surface0)] text-[var(--text-subtext)] hover:text-[var(--accent-red)] flex items-center gap-2 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>Forget Saved Session</span>
@@ -322,7 +322,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
       <button
         onClick={() => setIsFullscreen(!isFullscreen)}
         type="button"
-        className="px-2.5 py-1.5 rounded-[2px] bg-[var(--bg-mantle)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
+        className="px-2.5 py-1.5 rounded-field bg-[var(--bg-mantle)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
         title={isFullscreen ? 'Exit Fullscreen (Esc)' : 'Expand to Fullscreen'}
       >
         {isFullscreen ? (

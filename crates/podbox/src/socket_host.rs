@@ -1,9 +1,11 @@
-use std::os::fd::{AsFd, FromRawFd};
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
+
+use anyhow::Context as _;
 
 use crate::config::Config;
 use crate::config::validation::parse_idle_timeout_secs;
@@ -31,12 +33,11 @@ const MAX_NEGOTIATION_FAILURES: u32 = 5;
 /// Max number of concurrent host threads handling guest connections.
 const MAX_CONCURRENT: usize = 4;
 
-/// Extra slots beyond [`MAX_CONCURRENT`] reserved for host-side peers: the
-/// host CLI's `RegisterSession` and doctor probes, which all pass
-/// `peer_is_in_host_userns`. A pool full of guest connections (silent
-/// squatters are bounded by `HELLO_DEADLINE`, but a valid Hello holds a
-/// slot for as long as its handler runs) must not starve host control
-/// traffic.
+/// Extra slots beyond [`MAX_CONCURRENT`] reserved for host-side peers:
+/// doctor probes, which pass `peer_is_in_host_userns`. A pool full of
+/// guest connections (silent squatters are bounded by `HELLO_DEADLINE`,
+/// but a valid Hello holds a slot for as long as its handler runs) must
+/// not starve host control traffic.
 const HOST_OVERFLOW: usize = 2;
 
 /// How many connections may be in flight at once: [`MAX_CONCURRENT`] for
@@ -46,9 +47,6 @@ struct PeerLimits {
     max: usize,
     overflow: usize,
 }
-
-/// Max number of tracked terminal sessions (pidfd monitors).
-const MAX_SESSIONS: u32 = 64;
 
 /// How often the host sends a keepalive `Ping` to a connected guest.
 const PING_INTERVAL: Duration = Duration::from_mins(1);
@@ -60,10 +58,8 @@ pub(crate) const HELLO_DEADLINE: Duration = Duration::from_secs(5);
 /// Once a frame has started, the rest of it must arrive within this long.
 pub(crate) const FRAME_DEADLINE: Duration = Duration::from_secs(10);
 
-/// Shared mutable state between all connections and PID monitor threads.
+/// Shared mutable state between all connections.
 pub(crate) struct SharedState {
-    /// Number of active terminal sessions tracked via pidfd.
-    pub(crate) session_count: AtomicU32,
     /// Container name, for `systemctl stop` on idle timeout.
     pub(crate) container_name: String,
     /// Idle timeout in seconds (0 = disabled).
@@ -73,6 +69,68 @@ pub(crate) struct SharedState {
     /// self-terminate on idle timeout — systemd will re-spawn it via
     /// socket activation on the next connection.
     pub(crate) was_socket_activated: bool,
+    /// In-flight host-exec requests across all connections, bounded by
+    /// [`MAX_HOST_EXEC_CONCURRENT`]. See [`SharedState::try_acquire`].
+    pub(crate) host_exec_in_flight: AtomicUsize,
+}
+
+/// How many `host_exec` requests may run at once across all connections.
+///
+/// Streaming host-exec children can run for minutes. Without a budget a
+/// few such guests could occupy every connection slot (bounded by
+/// [`MAX_CONCURRENT`]) and starve the cheap request classes — notify,
+/// clipboard, doctor probes — behind the same pool. Two keeps headroom
+/// for the cheap classes while still allowing parallel host commands.
+pub(crate) const MAX_HOST_EXEC_CONCURRENT: usize = 2;
+
+/// Release token for a taken budget slot. Dropping it — on return,
+/// `continue`, or unwind out of the dispatch arm — returns the slot, so
+/// the holder only has to keep it alive for the request's duration.
+pub(crate) struct HostExecGuard {
+    state: Arc<SharedState>,
+}
+
+impl Drop for HostExecGuard {
+    fn drop(&mut self) {
+        self.state
+            .host_exec_in_flight
+            .fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl SharedState {
+    /// Try to take a host-exec budget slot.
+    ///
+    /// Refused (`None`) once [`MAX_HOST_EXEC_CONCURRENT`] requests are in
+    /// flight. The caller holds the returned guard until the request
+    /// finishes and answers `None` with the existing `busy` error
+    /// (`HostMessage::Error`, code `"busy"`), mirroring the accept-loop
+    /// pool refusal. Other message classes are not budgeted: the
+    /// accept-loop total cap already bounds them, and the host-exec cap
+    /// reserves the remaining slots for them.
+    pub(crate) fn try_acquire_host_exec(self: &Arc<Self>) -> Option<HostExecGuard> {
+        let counter = &self.host_exec_in_flight;
+        // CAS loop: two guests racing for the last slot must not both
+        // win it (a load/check/store could overshoot).
+        let mut current = counter.load(Ordering::Relaxed);
+        loop {
+            if current >= MAX_HOST_EXEC_CONCURRENT {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
+        }
+        Some(HostExecGuard {
+            state: Arc::clone(self),
+        })
+    }
 }
 
 /// Serve one guest connection with the real message loop and the given host
@@ -87,10 +145,10 @@ pub fn serve_connection(
     cwd_map: &CwdMap,
 ) -> anyhow::Result<()> {
     let state = Arc::new(SharedState {
-        session_count: AtomicU32::new(0),
         container_name: container_name.to_string(),
         idle_timeout_secs: parse_idle_timeout_secs(&config.lifecycle.idle_timeout),
         was_socket_activated: false,
+        host_exec_in_flight: AtomicUsize::new(0),
     });
     handle_connection(stream, config, &state, actions, cwd_map)
 }
@@ -102,25 +160,66 @@ fn connection_allowed(active: usize, max: usize, overflow: usize, peer_is_host: 
     active < max || (peer_is_host && active < max + overflow)
 }
 
+/// Empty the shutdown pipe (created non-blocking in [`run`]) so a later
+/// loop pass does not spin on a stale wakeup. The `shutdown` flag check is
+/// authoritative — the flag handler runs before the pipe write — so
+/// draining is hygiene only and read errors simply end the drain.
+fn drain_shutdown_pipe(fd: &OwnedFd) {
+    let mut buf = [0u8; 64];
+    loop {
+        match rustix::io::read(fd, &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+}
+
+/// Shutdown sequence shared by both wake paths: close the listener, then
+/// join every connection thread. A panicked thread is worth a warning —
+/// its connection died with it — but never blocks the drain.
+fn drain_connections(listener: UnixListener, handles: Vec<std::thread::JoinHandle<()>>) {
+    drop(listener);
+    for h in handles {
+        if h.join().is_err() {
+            tracing::warn!("podbox: a connection thread panicked during shutdown");
+        }
+    }
+}
+
 /// The accept loop behind [`run`]: accept, enforce the connection cap with
 /// reserved host slots, and hand each connection to a thread running the
 /// real message loop.
 ///
+/// Blocking `poll` over the listener and the shutdown pipe replaces the
+/// old non-blocking accept + 200 ms sleep: a connection arriving on an
+/// idle host is accepted at once instead of waiting out the tick, and an
+/// idle host takes no periodic wakeups. `shutdown_read` must be
+/// non-blocking (see [`run`]); it is written by the SIGTERM/SIGINT
+/// handlers, which also set `shutdown`, so both wake paths (pipe
+/// readable, or poll interrupted by the signal) end the loop the same
+/// way. The flag is still re-checked every pass, preserving the exact
+/// semantics of the previous tick-based loop.
+///
 /// `classify_host_peer` decides whether a fresh connection is host-side
 /// (production: [`peer_is_in_host_userns`]); it is a parameter so tests can
 /// script the peer mix without joining new user namespaces.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "accept-loop inputs are threaded individually from run()"
+)]
 fn accept_loop(
     listener: UnixListener,
     config: &Config,
     state: &Arc<SharedState>,
     shutdown: &AtomicBool,
+    shutdown_read: &OwnedFd,
     classify_host_peer: &dyn Fn(&UnixStream) -> bool,
     limits: PeerLimits,
     cwd_map: &Arc<CwdMap>,
 ) -> anyhow::Result<()> {
-    // Non-blocking + periodic tick so SIGTERM/SIGINT ends the accept loop
-    // promptly instead of blocking in accept(2) until systemd's
-    // TimeoutStopSec SIGKILL.
     listener.set_nonblocking(true)?;
 
     let mut handles: Vec<std::thread::JoinHandle<()>> = Vec::new();
@@ -128,11 +227,47 @@ fn accept_loop(
     loop {
         if shutdown.load(Ordering::Relaxed) {
             tracing::info!("podbox: shutdown requested, draining connections...");
-            drop(listener);
-            for h in handles {
-                let _ = h.join();
-            }
+            drain_connections(listener, handles);
             return Ok(());
+        }
+
+        let mut fds = [
+            rustix::event::PollFd::new(&listener, rustix::event::PollFlags::IN),
+            rustix::event::PollFd::new(shutdown_read, rustix::event::PollFlags::IN),
+        ];
+        match rustix::event::poll(&mut fds, None) {
+            Ok(_) => {}
+            // A caught signal interrupts poll on Linux even with
+            // SA_RESTART; the loop-top flag check turns it into shutdown.
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                tracing::error!("socket poll failed: {}", e);
+                break;
+            }
+        }
+
+        if fds[1].revents().intersects(
+            rustix::event::PollFlags::IN
+                | rustix::event::PollFlags::HUP
+                | rustix::event::PollFlags::ERR,
+        ) {
+            drain_shutdown_pipe(shutdown_read);
+            if shutdown.load(Ordering::Relaxed) {
+                continue;
+            }
+            // Pipe-only wake (no flag): today only the signal handlers
+            // write here, and they set the flag first, so this is a
+            // defensive path — treat a shutdown-pipe wake as shutdown
+            // rather than blocking in poll forever on a drained pipe.
+            tracing::info!("podbox: shutdown requested, draining connections...");
+            drain_connections(listener, handles);
+            return Ok(());
+        }
+
+        if !fds[0].revents().contains(rustix::event::PollFlags::IN) {
+            // Readiness was shutdown-only (handled above) or spurious;
+            // re-check the flag and re-poll.
+            continue;
         }
 
         match listener.accept() {
@@ -152,13 +287,14 @@ fn accept_loop(
                         "refusing connection: {} concurrent clients already in flight",
                         handles.len()
                     );
-                    let _ = write_frame(
+                    drop(write_frame(
+                        // best effort: the peer may already be gone; the refusal/failure was already logged
                         &mut stream,
                         &HostMessage::Error {
                             reason: "busy: too many concurrent connections".into(),
                             code: Some("busy".into()),
                         },
-                    );
+                    ));
                     continue;
                 }
 
@@ -174,9 +310,9 @@ fn accept_loop(
                 });
                 handles.push(handle);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(200));
-            }
+            // Level-triggered poll said readable but accept found nothing
+            // (spurious readiness): loop back to poll instead of sleeping.
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => {
                 tracing::error!("socket accept failed: {}", e);
@@ -190,8 +326,29 @@ fn accept_loop(
 
 /// Run the host socket server for a container.
 pub fn run(socket_path: &Path, config: &Config, container_name: &str) -> anyhow::Result<()> {
-    // SIGTERM/SIGINT set this flag; the accept loop polls it on its tick.
+    // SIGTERM/SIGINT set this flag; the accept loop checks it every pass.
     let shutdown = crate::protocol::sysutil::install_shutdown_signal_handler();
+
+    // Self-pipe waking the accept loop's blocking poll: the flag handler
+    // above sets `shutdown`, and these additional handlers write a byte
+    // so the poll returns at once on SIGTERM/SIGINT instead of waiting
+    // for the next connection. Registration failure is not fatal — poll
+    // still returns EINTR when the flag handler runs (Linux never
+    // restarts poll) and the loop-top flag check does the rest — so it
+    // is logged and the flag-only wake path carries on.
+    let (shutdown_read, shutdown_write) = rustix::pipe::pipe_with(
+        rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK,
+    )
+    .context("creating shutdown pipe for socket host")?;
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        let write_end = shutdown_write
+            .try_clone()
+            .context("cloning shutdown pipe write end")?;
+        if let Err(e) = signal_hook::low_level::pipe::register(sig, write_end) {
+            tracing::warn!("failed to register shutdown pipe for signal {sig}: {e}");
+        }
+    }
+    drop(shutdown_write);
 
     let config = config.clone();
     let path = socket_path.to_path_buf();
@@ -207,13 +364,13 @@ pub fn run(socket_path: &Path, config: &Config, container_name: &str) -> anyhow:
             // once. No safe wrapper exists for externally-sourced fds.
             // `set_cloexec` runs before any child is spawned, so host-exec
             // commands, `xdg-open` and `wl-copy` never inherit the listener.
-            #[allow(unsafe_code)]
+            #[expect(unsafe_code, reason = "adopting systemd listener fd; see SAFETY above")]
             let listener = unsafe { UnixListener::from_raw_fd(fd) };
             crate::process::set_cloexec(listener.as_fd())?;
             listener
         }
         None => {
-            let _ = std::fs::remove_file(&path);
+            drop(std::fs::remove_file(&path)); // best effort: stale socket cleanup before bind; a survivor fails loudly at bind
             UnixListener::bind(&path)?
         }
     };
@@ -222,10 +379,10 @@ pub fn run(socket_path: &Path, config: &Config, container_name: &str) -> anyhow:
     let cwd_map = Arc::new(CwdMap::for_daemon(&config));
 
     let state = Arc::new(SharedState {
-        session_count: AtomicU32::new(0),
         container_name: container_name.to_string(),
         idle_timeout_secs,
         was_socket_activated,
+        host_exec_in_flight: AtomicUsize::new(0),
     });
 
     accept_loop(
@@ -233,6 +390,7 @@ pub fn run(socket_path: &Path, config: &Config, container_name: &str) -> anyhow:
         &config,
         &state,
         &shutdown,
+        &shutdown_read,
         &peer_is_in_host_userns,
         PeerLimits {
             max: MAX_CONCURRENT,
@@ -249,7 +407,7 @@ mod tests {
     use crate::config::types::DEFAULT_ALLOWED_URI_SCHEMES;
     use std::collections::HashSet;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     // ── validate_uri tests ──
 
@@ -566,12 +724,18 @@ mod tests {
 
         let config = crate::config::Config::embedded();
         let state = Arc::new(super::SharedState {
-            session_count: AtomicU32::new(0),
             container_name: "dev".into(),
             idle_timeout_secs: 0,
             was_socket_activated: false,
+            host_exec_in_flight: AtomicUsize::new(0),
         });
         let shutdown = Arc::new(AtomicBool::new(false));
+        // Same non-blocking pipe `run` builds: the read end is polled by
+        // the loop, the test writes to the other end to stop it.
+        let (shutdown_read, shutdown_write) = rustix::pipe::pipe_with(
+            rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK,
+        )
+        .unwrap();
         let next = AtomicUsize::new(0);
         // Peer class per accepted connection, in order.
         let classes = [false, false, true, false];
@@ -588,6 +752,7 @@ mod tests {
                 &config,
                 &state,
                 &shutdown_loop,
+                &shutdown_read,
                 &classify,
                 super::PeerLimits {
                     max: 1,
@@ -606,7 +771,10 @@ mod tests {
         }
 
         fn hello(stream: &mut UnixStream) {
-            crate::protocol::write_frame(
+            // A refused connection is closed by the server as soon as it
+            // is accepted, possibly before this write lands (the busy
+            // reply is already buffered for `reply_kind` to read).
+            drop(crate::protocol::write_frame(
                 stream,
                 &crate::protocol::GuestMessage::Hello {
                     protocol_version: crate::protocol::PROTOCOL_VERSION,
@@ -614,8 +782,7 @@ mod tests {
                     container: "dev".into(),
                     capabilities: vec![],
                 },
-            )
-            .unwrap();
+            ));
         }
 
         fn reply_msg(stream: &mut UnixStream) -> crate::protocol::HostMessage {
@@ -686,7 +853,37 @@ mod tests {
         }
 
         shutdown.store(true, Ordering::Relaxed);
+        rustix::io::write(&shutdown_write, b"s").unwrap();
         worker.join().expect("accept loop panicked").unwrap();
+    }
+
+    // ── host-exec budget tests ──
+
+    #[test]
+    fn host_exec_budget_caps_at_two_and_releases_on_drop() {
+        let state = Arc::new(super::SharedState {
+            container_name: "dev".into(),
+            idle_timeout_secs: 0,
+            was_socket_activated: false,
+            host_exec_in_flight: AtomicUsize::new(0),
+        });
+        let first = state.try_acquire_host_exec().expect("first slot");
+        let second = state.try_acquire_host_exec().expect("second slot");
+        assert!(
+            state.try_acquire_host_exec().is_none(),
+            "third host-exec must be refused at the budget"
+        );
+        drop(first);
+        let third = state
+            .try_acquire_host_exec()
+            .expect("dropping a guard frees its slot");
+        assert_eq!(
+            state.host_exec_in_flight.load(Ordering::Relaxed),
+            super::MAX_HOST_EXEC_CONCURRENT
+        );
+        drop(second);
+        drop(third);
+        assert_eq!(state.host_exec_in_flight.load(Ordering::Relaxed), 0);
     }
 
     // ── handle_hello tests ──
@@ -722,7 +919,6 @@ mod tests {
         let (mut server, mut client) = socket_pair();
         let mut config = crate::config::Config::embedded();
         config.integration.notify = true;
-        config.integration.clipboard = true;
         config.integration.xdg_open.enabled = false;
         let outcome = handle_hello(
             &mut server,

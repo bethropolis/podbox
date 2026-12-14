@@ -24,6 +24,7 @@ const icons: Record<string, typeof Box> = {
   integration: Monitor,
   lifecycle: RefreshCw,
   proxies: Radio,
+  project: FolderGit2,
 };
 
 const categories = CATEGORIES.map((cat) => ({ ...cat, icon: icons[cat.id] ?? Box }));

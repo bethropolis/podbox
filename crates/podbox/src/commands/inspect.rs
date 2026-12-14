@@ -8,7 +8,10 @@ use podbox::env::HostEnv;
 use podbox::xdg::ResolvedXdgDirs;
 
 /// Inspect container config, Quadlet, or computed env.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument mirrors one inspect CLI option"
+)]
 pub fn run_inspect(
     config: &Config,
     _name: &str,

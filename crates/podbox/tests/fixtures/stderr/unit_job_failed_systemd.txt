@@ -1,0 +1,2 @@
+Job for podbox-e0-fail.service failed because the control process exited with error code.
+See "systemctl --user status podbox-e0-fail.service" and "journalctl --user -xeu podbox-e0-fail.service" for details.

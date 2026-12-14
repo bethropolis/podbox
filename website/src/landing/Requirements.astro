@@ -5,9 +5,9 @@ import SectionHeader from './SectionHeader.astro';
 const base = import.meta.env.BASE_URL;
 
 const needs = [
-  { text: 'Podman 5.5 or newer', note: '5.6+ for SSH agent passthrough' },
+  { text: 'Podman ≥ 5.5', note: '5.6+ for SSH agent passthrough' },
   { text: 'A systemd user session' },
-  { text: 'Linux with a Wayland compositor', note: 'X11 apps run through Xwayland' },
+  { text: 'Linux with a Wayland compositor', note: 'X11 apps via xwayland-satellite' },
 ];
 ---
 

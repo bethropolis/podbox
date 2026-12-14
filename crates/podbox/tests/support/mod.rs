@@ -25,12 +25,19 @@ impl Sandbox {
         let dir = std::env::temp_dir().join(format!("podbox-test-{}-{n}", std::process::id()));
         let cfg = dir.join("podbox");
         std::fs::create_dir_all(&cfg).unwrap();
-        for name in configs {
-            // Copy a valid fixture so commands that fully parse the config
-            // (not just stat it) succeed.
-            let fixture =
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/full.toml");
-            std::fs::copy(&fixture, cfg.join(format!("{name}.toml"))).unwrap();
+        if !configs.is_empty() {
+            // Configs live in profiles/ (the only location discovery
+            // reads). The directory is created lazily so tests with no
+            // configs can still assert a command did not create it.
+            let profiles = cfg.join("profiles");
+            std::fs::create_dir_all(&profiles).unwrap();
+            for name in configs {
+                // Copy a valid fixture so commands that fully parse the config
+                // (not just stat it) succeed.
+                let fixture =
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/full.toml");
+                std::fs::copy(&fixture, profiles.join(format!("{name}.toml"))).unwrap();
+            }
         }
 
         let bin = dir.join("bin");
@@ -69,6 +76,6 @@ impl Sandbox {
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        drop(std::fs::remove_dir_all(&self.dir));
     }
 }

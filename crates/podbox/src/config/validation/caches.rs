@@ -40,13 +40,11 @@ fn check_name(name: &str, label: &str, errors: &mut Vec<String>) {
 }
 
 /// The container path a `mounts.extra` entry claims, if it parses.
-fn mount_target(mount: &str) -> Option<&str> {
-    let mut parts = mount.split(':');
-    let _source = parts.next()?;
-    let target = parts.next()?;
-    // `host:container:opts` — options may themselves contain colons, so
-    // only the first separator delimits the target.
-    Some(target)
+fn mount_target(mount: &str) -> Option<String> {
+    // `host:container:opts` — MountSpec finds the container segment (the
+    // first absolute one after the host), so options after the target can
+    // never be mistaken for it.
+    crate::config::MountSpec::parse(mount).map(|spec| spec.container)
 }
 
 /// Canonical form of a container path for overlap comparison.
@@ -132,7 +130,7 @@ pub(super) fn validate_caches(config: &Config) -> Vec<String> {
         .extra
         .iter()
         .filter_map(|m| mount_target(m))
-        .map(container_key)
+        .map(|target| container_key(&target))
         .filter(|k| !k.is_empty())
         .collect();
     let mut host_targets: Vec<(String, String)> = host

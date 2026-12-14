@@ -48,13 +48,11 @@ pub(crate) fn preflight_check(config: &Config, ctx: &crate::ui::Ctx) -> Result<(
 
     // Parse extra mounts and check host paths
     for mount in &config.container.mounts.extra {
-        let host_path = match mount.split_once(':') {
-            Some((host, _)) => host,
-            None => mount,
-        };
+        let host_path =
+            crate::config::MountSpec::parse(mount).map_or_else(|| mount.clone(), |spec| spec.host);
         // Mount sources use the same `~/` and `%h/` spellings as the
         // generated Quadlet units; check the expanded host path.
-        let expanded = super::targets::expand_host_source(host_path);
+        let expanded = super::targets::expand_host_source(&host_path);
         let path = expanded.as_path();
         if !path.exists() {
             let prompt = format!(

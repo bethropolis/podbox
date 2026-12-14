@@ -35,16 +35,18 @@ pub(super) fn resolve_base_digest(
     })
 }
 
+/// Probe decision: skip / build. (Spec 13/X6: a `Retag` variant sat here
+/// reserved-but-never-constructed — `probe_decision` conservatively
+/// skips when the probe tag matches and builds otherwise — so it was
+/// deleted rather than wired; re-adding a retag-without-rebuild publish
+/// path should start from probing every planned tag, not revive the
+/// dead variant.)
 pub(super) enum Action {
     Build,
     Skip,
-    #[allow(dead_code)]
-    Retag {
-        tags: Vec<String>,
-    },
 }
 
-/// Probe decision: skip / retag / build.
+/// Probe decision: skip / build.
 pub(super) fn probe_decision(
     registry: &dyn Registry,
     ref_str: &str,

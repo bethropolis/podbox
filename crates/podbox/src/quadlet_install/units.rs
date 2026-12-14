@@ -54,8 +54,17 @@ fn write_custom_units(
     ] {
         if let Some(content) = content {
             crate::fsutil::write_atomic(&sdir.join(file), content.as_bytes())?;
-        } else {
-            let _ = std::fs::remove_file(sdir.join(file));
+        } else if let Err(e) = std::fs::remove_file(sdir.join(file))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            // Absent is the common case (feature never enabled). Any other
+            // failure leaves the stale unit in place to keep starting
+            // after the feature was turned off — warn, since the sibling
+            // writes above propagate their errors instead.
+            tracing::warn!(
+                "failed to remove stale unit file {}: {e}",
+                sdir.join(file).display()
+            );
         }
     }
     write_clean_stop_dropin(name, sdir)?;
@@ -83,7 +92,10 @@ fn write_clean_stop_dropin(name: &str, sdir: &Path) -> Result<()> {
 }
 
 /// Activate custom units after Quadlet files are in place.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "finalizing needs each install input threaded through"
+)]
 pub(crate) fn finalize_units(
     name: &str,
     sdir: &Path,
@@ -206,9 +218,9 @@ pub(crate) fn remove_flat_units(name: &str) {
             "rm".into(),
             format!("{name}.{ext}").into(),
         ];
-        let _ = crate::process::run_piped("podman", &args);
+        drop(crate::process::run_piped("podman", &args)); // best effort: removal is best-effort by design (see fn doc); the manual delete below is the fallback
         // Manual fallback in case podman rm failed.
-        let _ = std::fs::remove_file(&path);
+        drop(std::fs::remove_file(&path)); // best effort: manual fallback removal (see fn doc); a survivor fails visibly at install
     }
 }
 
@@ -228,7 +240,7 @@ pub(crate) fn remove_application_dir(name: &str) {
     let base = quadlet_dir();
     let app_dir = base.join(name);
     if app_dir.is_dir() && is_within(&app_dir, &base) {
-        let _ = std::fs::remove_dir_all(&app_dir);
+        drop(std::fs::remove_dir_all(&app_dir)); // best effort: removal of the old application dir is best-effort by design (see fn doc)
     }
 }
 
@@ -239,7 +251,7 @@ mod tests {
     #[test]
     fn is_within_refuses_symlink_escape() {
         let root = std::env::temp_dir().join(format!("podbox-within-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        drop(std::fs::remove_dir_all(&root)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
         let base = root.join("base");
         let outside = root.join("outside");
         std::fs::create_dir_all(&base).unwrap();
@@ -248,7 +260,7 @@ mod tests {
 
         assert!(!is_within(&base.join("link"), &base));
         assert!(is_within(&base, &base));
-        let _ = std::fs::remove_dir_all(&root);
+        drop(std::fs::remove_dir_all(&root)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     /// `podbox disable` used to build names like `<name>.host.service` while
@@ -272,7 +284,7 @@ mod tests {
     fn every_written_unit_is_in_the_removal_list() {
         let dir =
             std::env::temp_dir().join(format!("podbox-units-{}-{}", std::process::id(), "written"));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
         write_custom_units(
             "dev",
             &dir,

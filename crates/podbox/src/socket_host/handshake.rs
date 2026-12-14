@@ -49,7 +49,12 @@ pub(super) fn handle_hello(
         let enabled = match cap.as_str() {
             crate::protocol::CAP_NOTIFY => config.notify,
             crate::protocol::CAP_XDG_OPEN => config.xdg_open.enabled,
-            crate::protocol::CAP_CLIPBOARD => config.clipboard,
+            // Clipboard write (`ClipboardSet`) and read (`ClipboardGet`)
+            // are granted separately: a full-access config grants both,
+            // a write-only one grants only the set capability, so the
+            // guest cannot harvest what the host user copied.
+            crate::protocol::CAP_CLIPBOARD => config.clipboard.allows_set(),
+            crate::protocol::CAP_CLIPBOARD_READ => config.clipboard.allows_read(),
             crate::protocol::CAP_HOST_EXEC => config.host_exec.enabled,
             // Streaming output still runs allowlisted commands only, so it
             // rides on the same switch as plain host-exec.
@@ -87,13 +92,14 @@ pub(super) fn handle_hello(
 /// `MAX_NEGOTIATION_FAILURES` failures).
 pub(crate) fn note_failure(stream: &mut UnixStream, failures: &mut u32, reason: &str) -> bool {
     *failures = failures.saturating_add(1);
-    let _ = write_frame(
+    drop(write_frame(
+        // best effort: the peer may already be gone; the refusal/failure was already logged
         stream,
         &HostMessage::Error {
             reason: reason.to_string(),
             code: None,
         },
-    );
+    ));
     *failures >= MAX_NEGOTIATION_FAILURES
 }
 

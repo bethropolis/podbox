@@ -147,8 +147,8 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// Container named by a `podbox`/`podmgr` command line, if the program is
-/// ours and it carries `--container`/`-C`.
+/// Container named by a `podbox` command line, if the program is ours and
+/// it carries `--container`/`-C`.
 fn podbox_container_from_argv(line: &str) -> Option<String> {
     let args = shell_words::split(line).ok()?;
     let mut idx = 0;
@@ -157,7 +157,7 @@ fn podbox_container_from_argv(line: &str) -> Option<String> {
         idx += 1;
     }
     let program = Path::new(args.get(idx)?).file_name()?.to_str()?;
-    if program != "podbox" && program != "podmgr" {
+    if program != "podbox" {
         return None;
     }
     let pos = args.iter().position(|a| a == "--container" || a == "-C")?;
@@ -171,7 +171,7 @@ pub fn desktop_exec_container(content: &str) -> Option<String> {
     podbox_container_from_argv(exec)
 }
 
-/// Container referenced by a bin shim script, if it invokes podbox/podmgr.
+/// Container referenced by a bin shim script, if it invokes podbox.
 pub fn shim_exec_container(content: &str) -> Option<String> {
     content
         .lines()
@@ -206,10 +206,9 @@ pub fn export_bin(container_name: &str, bin: &str) -> Result<()> {
 
     let shim_path = bin_dir.join(bin);
     crate::fsutil::write_atomic(&shim_path, shim.as_bytes())?;
-    #[allow(clippy::print_literal)]
-    {
-        let _ = std::fs::set_permissions(&shim_path, std::fs::Permissions::from_mode(0o755));
-    }
+    // Propagate: an un-chmodded shim is not executable, so reporting
+    // success would export a broken launcher.
+    std::fs::set_permissions(&shim_path, std::fs::Permissions::from_mode(0o755))?;
 
     println!("Exported bin shim '{}' -> {}", bin, shim_path.display());
     Ok(())
@@ -295,7 +294,7 @@ pub fn unexport_all(container_name: &str) -> Result<()> {
                     .and_then(|content| desktop_exec_container(&content))
                     .is_some_and(|container| container == container_name)
             {
-                let _ = std::fs::remove_file(entry.path());
+                drop(std::fs::remove_file(entry.path())); // best effort: export cleanup; a survivor is retried on the next unexport
             }
         }
     }
@@ -307,18 +306,7 @@ pub fn unexport_all(container_name: &str) -> Result<()> {
                 .unwrap_or_else(|| PathBuf::from("/usr/local/share"))
         })
         .join(format!("icons/podbox/{container_name}"));
-    // Also remove legacy icons path
-    let old_icons_dir = dirs::data_dir()
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .map(|h| h.join(".local/share"))
-                .unwrap_or_else(|| PathBuf::from("/usr/local/share"))
-        })
-        .join(format!("icons/podmgr/{container_name}"));
-    let _ = std::fs::remove_dir_all(&icons_dir);
-    if old_icons_dir.exists() {
-        let _ = std::fs::remove_dir_all(&old_icons_dir);
-    }
+    drop(std::fs::remove_dir_all(&icons_dir)); // best effort: export cleanup; a survivor is retried on the next unexport
 
     let bin_dir = dirs::home_dir()
         .map(|h| h.join(".local/bin"))
@@ -331,7 +319,7 @@ pub fn unexport_all(container_name: &str) -> Result<()> {
                 .and_then(|content| shim_exec_container(&content))
                 .is_some_and(|name| name == container_name)
             {
-                let _ = std::fs::remove_file(entry.path());
+                drop(std::fs::remove_file(entry.path())); // best effort: export cleanup; a survivor is retried on the next unexport
             }
         }
     }

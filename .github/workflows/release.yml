@@ -49,6 +49,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AUR_KEY: ${{ secrets.AUR_KEY }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          # Embed guests for both arches (host entry plus the extra
+          # arch) so shipped binaries can publish linux/arm64 too.
+          # The musl targets are installed above; missing ones warn-skip.
+          PODBOX_GUEST_ARCHES: x86_64,aarch64
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}

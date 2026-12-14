@@ -6,10 +6,9 @@ use podbox::config::{self, Config};
 pub fn run_clone(src: &str, dst: &str, copy_home: bool, dry_run: bool) -> Result<()> {
     let src_path = config::find_config_path(src).ok_or_else(|| {
         anyhow::anyhow!(
-            "Source config '{}' not found at {}/{{profiles/,}}{}.toml",
+            "Source config '{}' not found at {}",
             src,
-            config::config_dir().display(),
-            src
+            config::profiles_dir().join(format!("{src}.toml")).display()
         )
     })?;
     let dst_path = config::profiles_dir().join(format!("{dst}.toml"));
@@ -74,7 +73,7 @@ pub fn run_clone(src: &str, dst: &str, copy_home: bool, dry_run: bool) -> Result
             }
             // A fresh box must re-provision dotfiles; the copied stamp
             // would claim the source's provisioning covers the clone.
-            let _ = std::fs::remove_file(new_home.join(".podbox-dotfiles.done"));
+            drop(std::fs::remove_file(new_home.join(".podbox-dotfiles.done"))); // best effort: the copied stamp may not exist; absence is the goal state (see above)
             println!("Home directory copied.");
         } else {
             eprintln!(

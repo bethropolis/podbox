@@ -102,7 +102,7 @@ export const androidPreset: PresetDef = {
     sharedCaches: ['gradle'],
     portMappingsList: ['8000:8000'],
     intXdgOpen: true,
-    intClipboard: true,
+    intClipboard: 'full',
     intSshAgent: true,
     intSyncFonts: true,
     intSyncIcons: true,

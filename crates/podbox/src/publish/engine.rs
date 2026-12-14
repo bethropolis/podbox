@@ -17,7 +17,10 @@ pub trait Engine: Send + Sync {
     /// Build a single image+tag for one platform from an emitted context dir.
     /// `push` asks the engine to publish at build time when it can (buildx);
     /// otherwise the caller pushes afterwards.
-    #[allow(clippy::too_many_arguments)] // one full build job, threaded through
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one full build job, threaded through"
+    )]
     fn build(
         &self,
         image: &PlanImage,
@@ -80,7 +83,6 @@ impl Engine for PodmanEngine {
         "podman"
     }
 
-    #[allow(clippy::too_many_arguments)] // mirrors the trait's build signature
     fn build(
         &self,
         _image: &PlanImage,
@@ -113,7 +115,6 @@ impl Engine for BuildxEngine {
         "buildx"
     }
 
-    #[allow(clippy::too_many_arguments)] // mirrors the trait's build signature
     fn build(
         &self,
         _image: &PlanImage,

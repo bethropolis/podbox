@@ -287,8 +287,8 @@ pub fn sync(config: &Config, env: &HostEnv, dry_run: bool) -> Result<()> {
         return provision(config, env, true);
     }
     crate::commands::ensure_running(
+        Some(config),
         &config.container.name,
-        false,
         crate::commands::DEFAULT_START_TIMEOUT_SECS,
     )?;
     provision(config, env, false)

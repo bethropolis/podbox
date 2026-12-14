@@ -43,6 +43,21 @@ step "Locating wasm-pack"
 WASM_PACK="$(find_wasm_pack)" || die "wasm-pack not found (cargo install wasm-pack, or: mise install github:wasm-bindgen/wasm-pack)"
 ok "using $WASM_PACK ($("$WASM_PACK" --version))"
 
+# wasm-opt (binaryen) is mandatory when CI=true: a CI run must never ship
+# an unoptimized wasm silently. Locally it stays warn-only so a dev box
+# without binaryen can still build Studio bindings. Checked before the
+# build so CI fails fast instead of after compiling.
+step "Locating wasm-opt"
+WASM_OPT=""
+if command -v wasm-opt &>/dev/null; then
+  WASM_OPT="$(command -v wasm-opt)"
+  ok "using $WASM_OPT"
+elif [[ "${CI:-}" == "true" ]]; then
+  die "wasm-opt not found but CI=true: binaryen is mandatory in CI (apt-get install binaryen, brew install binaryen, or mise install binaryen)"
+else
+  warn "wasm-opt not found, skipping size optimization (install binaryen to optimize; mandatory when CI=true)"
+fi
+
 step "Building podbox-wasm for wasm32-unknown-unknown"
 "$WASM_PACK" build "$REPO_ROOT/crates/podbox-wasm" \
   --target web \
@@ -52,12 +67,11 @@ step "Building podbox-wasm for wasm32-unknown-unknown"
 # Build artifacts the website doesn't need.
 rm -f "$OUT_DIR/.gitignore" "$OUT_DIR/package.json"
 
-# Optimize WASM size when binaryen is available (optional).
-if command -v wasm-opt &>/dev/null; then
+# Optimize WASM size when binaryen is available. Presence was already
+# enforced above under CI=true, so this is warn-only locally.
+if [[ -n "$WASM_OPT" ]]; then
   step "Optimizing with wasm-opt"
-  wasm-opt -O3 "$OUT_DIR/podbox_wasm_bg.wasm" -o "$OUT_DIR/podbox_wasm_bg.wasm"
-else
-  warn "wasm-opt not found, skipping size optimization"
+  "$WASM_OPT" -O3 "$OUT_DIR/podbox_wasm_bg.wasm" -o "$OUT_DIR/podbox_wasm_bg.wasm"
 fi
 
 ok "WASM build complete in website/src/wasm"

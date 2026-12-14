@@ -39,7 +39,7 @@ export function TerminalCodeBlock({
       type="button"
       data-copy-btn
       data-code={cleanCode}
-      className={`flex items-center gap-1.5 px-2 py-1 text-xs font-mono text-[var(--text-subtext)] hover:text-[var(--accent-mauve)] hover:bg-[var(--bg-surface0)] rounded-[2px] transition-colors cursor-pointer ${positionClass}`}
+      className={`flex items-center gap-1.5 px-2 py-1 text-xs font-mono text-[var(--text-subtext)] hover:text-[var(--accent-mauve)] hover:bg-[var(--bg-surface0)] rounded-field transition-colors cursor-pointer ${positionClass}`}
       title="Copy code to clipboard"
       aria-label="Copy code to clipboard"
     >

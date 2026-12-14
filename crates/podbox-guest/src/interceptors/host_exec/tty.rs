@@ -47,7 +47,10 @@ pub(super) fn relay_tty_session(stream: &mut UnixStream, master: &OwnedFd) -> i3
 //
 // One event loop is the whole point: stdin, the pty master and the
 // protocol socket must be serviced together, with signals between ticks.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one relay loop must service stdin, the pty and the protocol socket together"
+)]
 fn relay_tty(
     stream: &mut UnixStream,
     master: &OwnedFd,
@@ -146,7 +149,7 @@ fn relay_tty(
                 if sig == SIGWINCH
                     && let Ok(ws) = tcgetwinsize(output)
                 {
-                    let _ = tcsetwinsize(master, ws);
+                    let _ = tcsetwinsize(master, ws); // best effort: winsize hint to the child pty; the relay continues at the old size
                 }
                 if write_frame(stream, &GuestMessage::HostExecSignal { sig }).is_err() {
                     disconnected = true;
@@ -164,7 +167,7 @@ fn relay_tty(
                 Ok(0) => {
                     // A piped stdin has no VEOF byte to type; send the
                     // child pty's own EOF character so it sees end-of-file.
-                    let _ = write_all_fd(master, &[veof]);
+                    let _ = write_all_fd(master, &[veof]); // best effort: EOF hint to the child pty; input is marked closed either way
                     input_open = false;
                 }
                 Ok(n) => {
@@ -242,11 +245,11 @@ fn relay_tty(
     // output processing that puts a newline at column zero.
     drop(restore);
     if !host_stdout.is_empty() && output_open {
-        let _ = write_all_fd(output, &host_stdout);
+        let _ = write_all_fd(output, &host_stdout); // best effort: buffered host output to our stdio; a closed pipe must not crash the relay
     }
     if !host_stderr.is_empty() {
-        let _ = stderr.write_all(&host_stderr);
-        let _ = stderr.flush();
+        let _ = stderr.write_all(&host_stderr); // best effort: buffered host stderr to our stdio; a closed pipe must not crash the relay
+        let _ = stderr.flush(); // best effort: buffered host stderr to our stdio; a closed pipe must not crash the relay
     }
     if disconnected {
         return 1;
@@ -263,7 +266,7 @@ struct TerminalRestore<'a> {
 impl Drop for TerminalRestore<'_> {
     fn drop(&mut self) {
         if let Some(saved) = &self.saved {
-            let _ =
+            let _ =  // best effort: restore terminal state on drop; panicking here would mask the original failure
                 rustix::termios::tcsetattr(self.fd, rustix::termios::OptionalActions::Now, saved);
         }
     }
@@ -299,7 +302,7 @@ fn drain_master(master: &OwnedFd, output: &OwnedFd, output_open: bool) {
             Ok(0) => return,
             Ok(n) => {
                 if output_open {
-                    let _ = write_all_fd(output, &buf[..n]);
+                    let _ = write_all_fd(output, &buf[..n]); // best effort: buffered host output to our stdio; a closed pipe must not crash the relay
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -416,7 +419,7 @@ mod tests {
         std::thread::spawn(move || {
             let mut err = Vec::new();
             let code = relay_tty(&mut client, &child_master, &input, &output, &mut err);
-            let _ = done_tx.send((code, err));
+            let _ = done_tx.send((code, err)); // best effort: the receiver may already be gone; there is nothing to recover
         });
 
         // Caller → child, then child → caller.

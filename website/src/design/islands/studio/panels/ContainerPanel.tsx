@@ -5,21 +5,173 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  StudioInput,
-  StudioSelect,
+  SchemaField,
   StudioTagInput,
   STUDIO_FIELD,
+  type SchemaFieldProps,
 } from '../../../components/StudioControls';
 import { memoryFix, cpusFix } from '../quickFixes';
 import { StudioTooltip } from '../../../components/StudioTooltip';
-import { SHELL_OPTIONS, serviceRestartOptions } from '../schema';
+import { FIELDS, SHELL_OPTIONS, serviceRestartOptions, type FieldDef } from '../schema';
 import type { StudioState } from '../useStudioState';
 
 type ContainerPanelProps = Pick<StudioState, 'containerCpus' | 'containerCpuWeight' | 'containerHome' | 'containerMemory' | 'containerName' | 'containerShell' | 'containerSlice' | 'envForward' | 'envVars' | 'handleContainerNameChange' | 'services' | 'setContainerCpus' | 'setContainerCpuWeight' | 'setContainerHome' | 'setContainerMemory' | 'setContainerShell' | 'setContainerSlice' | 'setEnvForward' | 'setEnvVars' | 'setServices'>;
 
+/** Resolve a FIELDS entry by TOML path; a miss is schema drift, so throw. */
+function fieldByPath(tomlPath: string): FieldDef {
+  const found = FIELDS.find((f) => f.tomlPath === tomlPath);
+  if (!found) throw new Error(`FIELDS is missing ${tomlPath}`);
+  return found;
+}
+
 export function ContainerPanel({ st, errorMap }: { st: ContainerPanelProps; errorMap?: Record<string, string> }) {
   const { containerCpus, containerCpuWeight, containerHome, containerMemory, containerName, containerShell, containerSlice, envForward, envVars, handleContainerNameChange, services, setContainerCpus, setContainerCpuWeight, setContainerHome, setContainerMemory, setContainerShell, setContainerSlice, setEnvForward, setEnvVars, setServices } = st;
   const err = (field: string) => errorMap?.[field];
+  // The name entry passes handleContainerNameChange through as its onChange,
+  // so the image name/home sync it performs is unchanged. The shell entry is
+  // a 'string' FIELDS entry (parity counts it as such) rendered as a select
+  // via SchemaField's string+options override with SHELL_OPTIONS.
+  const nameFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('container.name'),
+      value: containerName,
+      onChange: (v) => handleContainerNameChange(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>Container Name</span>
+          <StudioTooltip
+            section="[container]"
+            title="name = &quot;dev-box&quot;"
+            description="Names the container, its home folder, and its systemd unit."
+            quadlet="ContainerName=podbox-<name>"
+          />
+        </div>
+      ),
+      placeholder: 'dev-box',
+      id: 'studio-input-container-name',
+      error: err('container.name'),
+    },
+  ];
+  const homeFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('container.home'),
+      value: containerHome,
+      onChange: (v) => setContainerHome(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>Isolated Home Directory</span>
+          <StudioTooltip
+            section="[container]"
+            title="home = &quot;~/containers/name&quot;"
+            description="Isolated home folder. Keeps your real ~ clean."
+            quadlet="Volume=%h/containers/<name>:/home/user:rslave,z"
+          />
+        </div>
+      ),
+      placeholder: '~/containers/dev-box',
+      id: 'studio-input-container-home',
+      error: err('container.home'),
+    },
+  ];
+  const shellFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('container.shell'),
+      value: containerShell,
+      onChange: (v) => setContainerShell(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>Default Shell</span>
+          <StudioTooltip
+            section="[container]"
+            title="shell = &quot;bash&quot;"
+            description="Shell opened by podbox enter."
+          />
+        </div>
+      ),
+      options: SHELL_OPTIONS,
+    },
+  ];
+  const resourceFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('container.memory'),
+      value: containerMemory,
+      onChange: (v) => setContainerMemory(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>Memory Limit</span>
+          <StudioTooltip
+            section="[container]"
+            title="memory = &quot;4G&quot;"
+            description="Memory cap, e.g. 4G."
+            quadlet="Memory=4G"
+          />
+        </div>
+      ),
+      placeholder: '4G',
+      id: 'studio-input-container-memory',
+      error: err('container.memory'),
+      quickFix: memoryFix(containerMemory, setContainerMemory),
+    },
+    {
+      field: fieldByPath('container.cpus'),
+      value: containerCpus,
+      onChange: (v) => setContainerCpus(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>CPU Quota</span>
+          <StudioTooltip
+            section="[container]"
+            title="cpus = &quot;2.0&quot;"
+            description="CPU cores, e.g. 2.0. Fractions allowed."
+            quadlet="CpuQuota=200%"
+          />
+        </div>
+      ),
+      placeholder: '2.0',
+      id: 'studio-input-container-cpus',
+      error: err('container.cpus'),
+      quickFix: cpusFix(containerCpus, setContainerCpus),
+    },
+  ];
+  const limitFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('container.slice'),
+      value: containerSlice,
+      onChange: (v) => setContainerSlice(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>Systemd Slice</span>
+          <StudioTooltip
+            section="[container]"
+            title="slice = &quot;podbox.slice&quot;"
+            description="Systemd slice — which cgroup the container lives in."
+          />
+        </div>
+      ),
+      placeholder: 'podbox.slice',
+      id: 'studio-input-container-slice',
+      error: err('container.slice'),
+    },
+    {
+      field: fieldByPath('container.cpu_weight'),
+      value: containerCpuWeight,
+      onChange: (v) => setContainerCpuWeight(v as number),
+      label: (
+        <div className="flex items-center">
+          <span>CPU Weight</span>
+          <StudioTooltip
+            section="[container]"
+            title="cpu_weight = 200"
+            description="CPU priority when contended, 1–10000."
+          />
+        </div>
+      ),
+      min: 1,
+      max: 10000,
+      id: 'studio-input-container-cpu-weight',
+      error: err('container.cpu_weight'),
+    },
+  ];
   return (
 <div className="space-y-5 animate-fadeIn">
   <div className="pb-3 border-b border-[var(--border)]">
@@ -35,142 +187,29 @@ export function ContainerPanel({ st, errorMap }: { st: ContainerPanelProps; erro
   </div>
 
   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-    <StudioInput
-      label={
-        <div className="flex items-center">
-          <span>Container Name</span>
-          <StudioTooltip
-            section="[container]"
-            title="name = &quot;dev-box&quot;"
-            description="Names the container, its home folder, and its systemd unit."
-            quadlet="ContainerName=podbox-<name>"
-          />
-        </div>
-      }
-      value={containerName}
-      onChange={(e) => handleContainerNameChange(e.target.value)}
-      placeholder="dev-box"
-      id="studio-input-container-name"
-      error={err('container.name')}
-    />
+    {nameFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
 
-    <StudioInput
-      label={
-        <div className="flex items-center">
-          <span>Isolated Home Directory</span>
-          <StudioTooltip
-            section="[container]"
-            title="home = &quot;~/containers/name&quot;"
-            description="Isolated home folder. Keeps your real ~ clean."
-            quadlet="Volume=%h/containers/<name>:/home/user:rslave,z"
-          />
-        </div>
-      }
-      value={containerHome}
-      onChange={(e) => setContainerHome(e.target.value)}
-      placeholder="~/containers/dev-box"
-      id="studio-input-container-home"
-      error={err('container.home')}
-    />
+    {homeFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
   </div>
 
   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-    <StudioSelect
-      label={
-        <div className="flex items-center">
-          <span>Default Shell</span>
-          <StudioTooltip
-            section="[container]"
-            title="shell = &quot;bash&quot;"
-            description="Shell opened by podbox enter."
-          />
-        </div>
-      }
-      value={containerShell}
-      onChange={setContainerShell}
-      options={SHELL_OPTIONS}
-    />
+    {shellFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
 
-    <StudioInput
-      label={
-        <div className="flex items-center">
-          <span>Memory Limit</span>
-          <StudioTooltip
-            section="[container]"
-            title="memory = &quot;4G&quot;"
-            description="Memory cap, e.g. 4G."
-            quadlet="Memory=4G"
-          />
-        </div>
-      }
-      value={containerMemory}
-      onChange={(e) => setContainerMemory(e.target.value)}
-      placeholder="4G"
-      id="studio-input-container-memory"
-      error={err('container.memory')}
-      quickFix={memoryFix(containerMemory, setContainerMemory)}
-    />
-
-    <StudioInput
-      label={
-        <div className="flex items-center">
-          <span>CPU Quota</span>
-          <StudioTooltip
-            section="[container]"
-            title="cpus = &quot;2.0&quot;"
-            description="CPU cores, e.g. 2.0. Fractions allowed."
-            quadlet="CpuQuota=200%"
-          />
-        </div>
-      }
-      value={containerCpus}
-      onChange={(e) => setContainerCpus(e.target.value)}
-      placeholder="2.0"
-      id="studio-input-container-cpus"
-      error={err('container.cpus')}
-      quickFix={cpusFix(containerCpus, setContainerCpus)}
-    />
+    {resourceFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
   </div>
 
   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-    <StudioInput
-      label={
-        <div className="flex items-center">
-          <span>Systemd Slice</span>
-          <StudioTooltip
-            section="[container]"
-            title="slice = &quot;podbox.slice&quot;"
-            description="Systemd slice — which cgroup the container lives in."
-          />
-        </div>
-      }
-      value={containerSlice}
-      onChange={(e) => setContainerSlice(e.target.value)}
-      placeholder="podbox.slice"
-      id="studio-input-container-slice"
-      error={err('container.slice')}
-    />
-
-    <StudioInput
-      label={
-        <div className="flex items-center">
-          <span>CPU Weight</span>
-          <StudioTooltip
-            section="[container]"
-            title="cpu_weight = 200"
-            description="CPU priority when contended, 1–10000."
-          />
-        </div>
-      }
-      type="number"
-      inputMode="numeric"
-      value={containerCpuWeight}
-      onChange={(e) => setContainerCpuWeight(parseInt(e.target.value) || 0)}
-      min={1}
-      max={10000}
-      id="studio-input-container-cpu-weight"
-      error={err('container.cpu_weight')}
-    />
+    {limitFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
   </div>
 
   {/* Environment variables */}
@@ -228,7 +267,7 @@ export function ContainerPanel({ st, errorMap }: { st: ContainerPanelProps; erro
           <button
             type="button"
             onClick={() => setEnvVars(envVars.filter((_, i) => i !== idx))}
-            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-[2px] cursor-pointer shrink-0"
+            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-field cursor-pointer shrink-0"
             title={`Remove ${v.key || 'variable'}`}
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -242,6 +281,8 @@ export function ContainerPanel({ st, errorMap }: { st: ContainerPanelProps; erro
       )}
     </div>
 
+    {/* container.env.forward has no FIELDS entry (the engine serves no
+        default for it in schema_defs.rs), so this tag input stays direct. */}
     <StudioTagInput
       label={
         <div className="flex items-center">
@@ -328,7 +369,7 @@ export function ContainerPanel({ st, errorMap }: { st: ContainerPanelProps; erro
           <button
             type="button"
             onClick={() => setServices(services.filter((_, i) => i !== idx))}
-            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-[2px] cursor-pointer"
+            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-red)] rounded-field cursor-pointer"
             title="Remove service"
           >
             <Trash2 className="w-3.5 h-3.5" />

@@ -25,7 +25,7 @@ fn expect_error(msg: HostMessage, needle: &str) {
 fn host_exec_runs_an_allowlisted_command_and_reports_its_exit() {
     let (mut c, h) = start(enabled_config(), Arc::default());
     send(&mut c, &hello(&[CAP_HOST_EXEC]));
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     send(
         &mut c,
         &GuestMessage::HostExec {
@@ -61,7 +61,7 @@ fn host_exec_runs_an_allowlisted_command_and_reports_its_exit() {
 fn host_exec_refuses_commands_outside_the_allowlist() {
     let (mut c, h) = start(enabled_config(), Arc::default());
     send(&mut c, &hello(&[CAP_HOST_EXEC]));
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     for cmd in ["rm", "/bin/rm", "echo/../rm"] {
         send(
             &mut c,
@@ -104,7 +104,7 @@ fn host_exec_refuses_argument_injection_patterns() {
         );
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello(&[CAP_HOST_EXEC]));
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     for args in [
         vec!["a;id".to_string()],
         vec!["$(id)".to_string()],
@@ -159,7 +159,7 @@ fn host_exec_is_refused_when_disabled_by_config() {
 fn old_host_exec_path_regression() {
     let (mut c, h) = start(enabled_config(), Arc::default());
     send(&mut c, &hello(&[CAP_HOST_EXEC]));
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     // A clean exit…
     send(
         &mut c,

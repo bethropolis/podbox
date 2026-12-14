@@ -31,7 +31,9 @@ pub fn enable_linger() -> Result<()> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         eprintln!("Warning: enable-linger failed: {stderr}");
     } else {
-        println!("Linger enabled for user.");
+        // Diagnostic, not data: stderr via ui (suppressed by --quiet),
+        // never stdout where a caller redirecting output would capture it.
+        crate::ui::ok("Linger enabled for user.");
     }
     Ok(())
 }
@@ -51,10 +53,69 @@ pub fn daemon_reload() -> Result<()> {
         .wait_with_output()
         .context("systemctl daemon-reload failed")?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("daemon-reload failed: {}", stderr.trim());
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        // Raw systemctl text belongs in `detail` (debug tier /
+        // last-error.log), not in the one-line summary the user reads by
+        // default. Classified shapes (e.g. a missing user session) keep
+        // their code/hint; anything else is the generic daemon-reload
+        // failure with the stderr attached. Exit code unchanged (1).
+        let problem = crate::diagnose::classify(crate::error::Source::Systemd, &stderr)
+            .map(|mut problem| {
+                problem.summary = "systemd daemon-reload failed".into();
+                problem
+            })
+            .unwrap_or_else(|| crate::error::Problem {
+                code: "error",
+                summary: "systemd daemon-reload failed".into(),
+                hint: None,
+                source: crate::error::Source::Systemd,
+                detail: Some(stderr),
+            });
+        return Err(problem.into());
     }
     Ok(())
+}
+
+/// Run a best-effort `systemctl` command with stderr captured, warning
+/// (never failing) when it exits non-zero for a reason other than units
+/// that simply are not loaded. The command's own output stays discarded:
+/// these are housekeeping calls whose failure must not fail the caller's
+/// operation, but a real refusal (bad unit name, no user session) was
+/// previously invisible and is now logged. "Not loaded" lines remain
+/// ignored exactly as before this captured stderr: most containers
+/// legitimately lack some optional units, so resetting or stopping those
+/// is expected noise, not a warning.
+fn best_effort_status(mut cmd: Command, units: &[String]) {
+    let units_label = units.join(", ");
+    let output = match cmd.spawn() {
+        Ok(child) => match child.wait_with_output() {
+            Ok(output) => output,
+            Err(e) => {
+                tracing::warn!("systemctl for {units_label} did not complete: {e}");
+                return;
+            }
+        },
+        Err(e) => {
+            tracing::warn!("failed to spawn systemctl for {units_label}: {e}");
+            return;
+        }
+    };
+    if output.status.success() {
+        return;
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let unexpected: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.contains("not loaded"))
+        .collect();
+    if !unexpected.is_empty() {
+        tracing::warn!(
+            "systemctl for {units_label} exited {}: {}",
+            output.status,
+            unexpected.join("; ")
+        );
+    }
 }
 
 /// Run `systemctl --user reset-failed` for a container's units.
@@ -70,13 +131,17 @@ pub fn reset_failed(name: &str) -> Result<()> {
         format!("{name}-compositor.service"),
         format!("{name}-x11.service"),
     ];
-    for unit in &unit_names {
-        let mut cmd = Command::new("systemctl");
-        cmd.args(["--user", "reset-failed", unit])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let _ = cmd.status();
-    }
+    // One invocation for all units: `systemctl reset-failed` accepts many
+    // units at once. The exit status is still not propagated (best
+    // effort, as the per-unit calls were), but stderr is captured so an
+    // unexpected failure is warned about instead of vanishing;
+    // per-unit "not loaded" lines stay ignored.
+    let mut cmd = Command::new("systemctl");
+    cmd.args(["--user", "reset-failed"])
+        .args(&unit_names)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    best_effort_status(cmd, &unit_names);
     Ok(())
 }
 
@@ -101,11 +166,16 @@ pub fn stop_socket_and_host(name: &str) -> Result<()> {
     if !is_available() {
         return Ok(());
     }
-    for unit in [format!("{name}.socket"), format!("{name}-host.service")] {
-        let mut cmd = Command::new("systemctl");
-        cmd.args(["--user", "stop", &unit]);
-        let _ = cmd.status();
-    }
+    // One invocation for both units, like `reset_failed`: the exit status
+    // stays unpropagated and stdout inherited, exactly as before, but
+    // stderr is captured so a real refusal is warned about instead of
+    // only surfacing later as a unit that refused to stop.
+    let unit_names = [format!("{name}.socket"), format!("{name}-host.service")];
+    let mut cmd = Command::new("systemctl");
+    cmd.args(["--user", "stop"])
+        .args(&unit_names)
+        .stderr(std::process::Stdio::piped());
+    best_effort_status(cmd, &unit_names);
     Ok(())
 }
 
@@ -116,7 +186,7 @@ pub fn stop_compositor(name: &str) -> Result<()> {
     }
     let mut cmd = Command::new("systemctl");
     cmd.args(["--user", "stop", &format!("{name}-compositor.service")]);
-    let _ = cmd.status();
+    drop(cmd.status()); // best effort: stopping an optional unit that may not be loaded
     Ok(())
 }
 
@@ -129,7 +199,7 @@ pub fn stop_x11(name: &str) -> Result<()> {
     cmd.args(["--user", "stop", &format!("{name}-x11.service")])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let _ = cmd.status();
+    drop(cmd.status()); // best effort: stopping an optional unit that may not be loaded
     Ok(())
 }
 

@@ -26,8 +26,9 @@ nix             = { workspace = true }
 rustix          = { workspace = true }
 signal-hook     = { workspace = true }
 thiserror       = { workspace = true }
-fd-lock         = { workspace = true }
 tracing         = { workspace = true }
+# No "env-filter" (see the workspace entry): the guest parses a bare
+# log level instead of a filter expression.
 tracing-subscriber = { workspace = true }
 tracing-journald   = { workspace = true }
 podbox-protocol   = { workspace = true }

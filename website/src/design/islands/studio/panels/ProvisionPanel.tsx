@@ -179,7 +179,7 @@ export function ProvisionSteps({
                 for (const s of provisionSteps) all[s.name] = false;
                 setOpenMap(all);
               }}
-              className="px-1.5 py-0.5 rounded-[2px] text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-base)] transition-colors cursor-pointer"
+              className="px-1.5 py-0.5 rounded-field text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-base)] transition-colors cursor-pointer"
             >
               collapse all
             </button>
@@ -191,7 +191,7 @@ export function ProvisionSteps({
                 for (const s of provisionSteps) all[s.name] = true;
                 setOpenMap(all);
               }}
-              className="px-1.5 py-0.5 rounded-[2px] text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-base)] transition-colors cursor-pointer"
+              className="px-1.5 py-0.5 rounded-field text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-base)] transition-colors cursor-pointer"
             >
               expand all
             </button>
@@ -208,7 +208,7 @@ export function ProvisionSteps({
         <button
           type="button"
           onClick={addStep}
-          className="w-full flex items-center justify-center gap-2 px-3 py-3 rounded-[2px] border border-dashed border-[var(--border)] text-xs font-mono text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-mauve)]/50 transition-colors cursor-pointer"
+          className="w-full flex items-center justify-center gap-2 px-3 py-3 rounded-field border border-dashed border-[var(--border)] text-xs font-mono text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-mauve)]/50 transition-colors cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
           Add first step
@@ -233,7 +233,7 @@ export function ProvisionSteps({
             return (
               <div
                 key={idx}
-                className="rounded-[3px] border border-[var(--border)] bg-[var(--bg-mantle)]/30 overflow-hidden"
+                className="rounded-panel border border-[var(--border)] bg-[var(--bg-mantle)]/30 overflow-hidden"
               >
                 {/* Collapsible header: number · name · run preview · badges */}
                 <div className="flex items-center gap-1.5 px-3 py-2">
@@ -263,7 +263,7 @@ export function ProvisionSteps({
                         {badges.map((b) => (
                           <span
                             key={b}
-                            className="px-1 py-px rounded-[2px] text-[10px] font-mono bg-[var(--bg-base)] border border-[var(--border)] text-[var(--text-subtext)]"
+                            className="px-1 py-px rounded-field text-[10px] font-mono bg-[var(--bg-base)] border border-[var(--border)] text-[var(--text-subtext)]"
                           >
                             {b}
                           </span>
@@ -275,7 +275,7 @@ export function ProvisionSteps({
                     type="button"
                     onClick={() => removeStep(idx)}
                     title="Remove this step"
-                    className="p-1.5 rounded-[2px] text-[var(--text-subtext)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors cursor-pointer shrink-0"
+                    className="p-1.5 rounded-field text-[var(--text-subtext)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -438,7 +438,7 @@ export function ProvisionSteps({
                             onClick={() => patch(idx, { root: !step.root })}
                             className={`w-9 h-5 rounded-full transition-colors duration-150 relative flex items-center p-0.5 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-mauve)]/60 ${
                               step.root
-                                ? 'bg-[var(--accent-mauve)] shadow-[0_0_8px_rgba(203,166,247,0.35)]'
+                                ? 'bg-[var(--accent-mauve)] shadow-[0_0_8px_color-mix(in_srgb,var(--accent-mauve)_35%,transparent)]'
                                 : 'bg-[var(--bg-surface1)]'
                             }`}
                           >
@@ -468,7 +468,7 @@ export function ProvisionSteps({
                         <button
                           type="button"
                           onClick={() => addEnv(idx)}
-                          className="flex items-center gap-1 px-2 py-1 rounded-[2px] text-xs font-mono text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-base)] transition-colors cursor-pointer"
+                          className="flex items-center gap-1 px-2 py-1 rounded-field text-xs font-mono text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-base)] transition-colors cursor-pointer"
                         >
                           <Plus className="w-3 h-3" />
                           add
@@ -480,20 +480,20 @@ export function ProvisionSteps({
                             value={e.key}
                             onChange={(ev) => patchEnv(idx, eidx, { key: ev.target.value })}
                             placeholder="KEY"
-                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[2px] border border-[var(--border)] bg-[var(--bg-base)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-subtext)]/50 focus:outline-none focus:border-[var(--accent-mauve)]/60 transition-colors"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-field border border-[var(--border)] bg-[var(--bg-base)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-subtext)]/50 focus:outline-none focus:border-[var(--accent-mauve)]/60 transition-colors"
                           />
                           <span className="text-xs font-mono text-[var(--text-subtext)]">=</span>
                           <input
                             value={e.value}
                             onChange={(ev) => patchEnv(idx, eidx, { value: ev.target.value })}
                             placeholder="value"
-                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[2px] border border-[var(--border)] bg-[var(--bg-base)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-subtext)]/50 focus:outline-none focus:border-[var(--accent-mauve)]/60 transition-colors"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-field border border-[var(--border)] bg-[var(--bg-base)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-subtext)]/50 focus:outline-none focus:border-[var(--accent-mauve)]/60 transition-colors"
                           />
                           <button
                             type="button"
                             onClick={() => removeEnv(idx, eidx)}
                             title="Remove this variable"
-                            className="p-1.5 rounded-[2px] text-[var(--text-subtext)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-field text-[var(--text-subtext)] hover:text-[var(--accent-red)] hover:bg-[var(--accent-red)]/10 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -515,7 +515,7 @@ export function ProvisionSteps({
           <button
             type="button"
             onClick={addStep}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-[2px] border border-dashed border-[var(--border)] text-xs font-mono text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-mauve)]/50 transition-colors cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-field border border-dashed border-[var(--border)] text-xs font-mono text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:border-[var(--accent-mauve)]/50 transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             Add step

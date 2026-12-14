@@ -29,6 +29,14 @@
 //! descriptors flush with the last message of the read). Objects are never
 //! un-tracked except via `wl_display.delete_id`; tracked objects are in
 //! practice never destroyed, so id-reuse aliasing is accepted (documented).
+//!
+//! State model: an object id is either unknown or bound to exactly one
+//! [`Role`]. Binding a tracked interface, a factory request/event whose
+//! `new_id` mints a child, or `get_registry` moves ids into that model;
+//! `wl_display.delete_id` moves them back to unknown. The factory edges
+//! are the pure tables `Role::client_factory_child` /
+//! `Role::server_factory_child` below; [`Tracker`] only applies them to
+//! the id maps as wire messages arrive.
 
 use std::collections::{HashMap, HashSet};
 
@@ -61,7 +69,6 @@ const FD_BEARERS: &[(&str, u16, bool, u8)] = &[
 /// tracked ids or bear descriptors need variants.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Role {
-    Registry,
     Shm,
     Seat,
     Keyboard,
@@ -115,7 +122,6 @@ impl Role {
     /// Canonical interface name, for bearer-table lookup.
     fn interface(self) -> &'static str {
         match self {
-            Role::Registry => "wl_registry",
             Role::Shm => "wl_shm",
             Role::Seat => "wl_seat",
             Role::Keyboard => "wl_keyboard",
@@ -147,6 +153,56 @@ impl Role {
             Role::SecurityManager => "wp_security_context_manager_v1",
         }
     }
+
+    /// Client→host factory edge: the role minted by `opcode` on a parent
+    /// of this role, if `opcode` is a `new_id`-minting factory request
+    /// (the new id is the first arg). Pure transition table; `None` for
+    /// non-factory opcodes.
+    fn client_factory_child(self, opcode: u16) -> Option<Role> {
+        match (self, opcode) {
+            (Role::DataDeviceManager, 0) => Some(Role::DataSource),
+            (Role::DataDeviceManager, 1) => Some(Role::DataDevice),
+            (Role::PrimaryManager, 0) => Some(Role::PrimarySource),
+            (Role::PrimaryManager, 1) => Some(Role::PrimaryDevice),
+            (Role::Seat, 1) => Some(Role::Keyboard),
+            (Role::Dmabuf, 1) => Some(Role::LinuxParams),
+            (Role::Dmabuf, 2) => Some(Role::DmabufFeedback),
+            (Role::Dmabuf, 3) => Some(Role::DmabufFeedback),
+            (Role::ExtManager, 0) => Some(Role::ExtSource),
+            (Role::ExtManager, 1) => Some(Role::ExtDevice),
+            (Role::ExplicitSync, 1) => Some(Role::SurfaceSync),
+            (Role::SurfaceSync, 2) => Some(Role::BufferRelease),
+            (Role::LeaseDevice, 0) => Some(Role::LeaseRequest),
+            (Role::LeaseRequest, 1) => Some(Role::Lease),
+            (Role::ColorManager, 4) => Some(Role::IccCreator),
+            (Role::IccCreator, 0) => Some(Role::Info),
+            _ => None,
+        }
+    }
+
+    /// Host→client factory edge: the role minted by `opcode` on a parent
+    /// of this role, if `opcode` is an offer event carrying the new id
+    /// as its sole arg. Pure transition table; `None` otherwise.
+    fn server_factory_child(self, opcode: u16) -> Option<Role> {
+        match (self, opcode) {
+            (Role::DataDevice, 0) => Some(Role::DataOffer),
+            (Role::PrimaryDevice, 0) => Some(Role::PrimaryOffer),
+            (Role::ExtDevice, 0) => Some(Role::ExtOffer),
+            _ => None,
+        }
+    }
+
+    /// Descriptors carried by `(opcode, direction)` on an object of this
+    /// role, from the bearer table; 0 when the message bears none.
+    fn fd_arity(self, opcode: u16, client_to_host: bool) -> u8 {
+        let iface = self.interface();
+        FD_BEARERS
+            .iter()
+            .find(|(name, op, dir, _count)| {
+                *name == iface && *op == opcode && *dir == client_to_host
+            })
+            .map_or(0, |bearer| bearer.3)
+    }
 }
 
 #[derive(Default)]
@@ -159,8 +215,8 @@ pub(crate) struct Tracker {
 }
 
 fn read_u32(msg: &[u8], off: usize) -> Option<u32> {
-    msg.get(off..off + 4)
-        .map(|b| u32::from_ne_bytes(b.try_into().unwrap()))
+    let bytes: [u8; 4] = msg.get(off..off + 4)?.try_into().ok()?;
+    Some(u32::from_ne_bytes(bytes))
 }
 
 /// Read a Wayland `string` arg at `off`: length word, bytes, NUL, 4-pad.
@@ -202,41 +258,22 @@ impl Tracker {
         }
         // wl_registry.bind — opcode 0: name, interface string, version, new_id.
         if opcode == 0 && self.registries.contains(&obj) {
-            let (iface, _) = match read_string(msg, 12) {
-                Some(v) => v,
-                None => return,
+            let Some(iface) = read_string(msg, 12).map(|pair| pair.0) else {
+                return;
             };
-            let new_id = match read_new_id_tail(msg) {
-                Some(v) => v,
-                None => return,
+            let Some(new_id) = read_new_id_tail(msg) else {
+                return;
             };
             if let Some(role) = Role::from_interface(&iface) {
                 self.objects.insert(new_id, role);
-                if role == Role::Registry {
-                    self.registries.insert(new_id);
-                }
             }
             return;
         }
-        let child = match (self.objects.get(&obj), opcode) {
-            (Some(Role::DataDeviceManager), 0) => Some(Role::DataSource),
-            (Some(Role::DataDeviceManager), 1) => Some(Role::DataDevice),
-            (Some(Role::PrimaryManager), 0) => Some(Role::PrimarySource),
-            (Some(Role::PrimaryManager), 1) => Some(Role::PrimaryDevice),
-            (Some(Role::Seat), 1) => Some(Role::Keyboard),
-            (Some(Role::Dmabuf), 1) => Some(Role::LinuxParams),
-            (Some(Role::Dmabuf), 2) => Some(Role::DmabufFeedback),
-            (Some(Role::Dmabuf), 3) => Some(Role::DmabufFeedback),
-            (Some(Role::ExtManager), 0) => Some(Role::ExtSource),
-            (Some(Role::ExtManager), 1) => Some(Role::ExtDevice),
-            (Some(Role::ExplicitSync), 1) => Some(Role::SurfaceSync),
-            (Some(Role::SurfaceSync), 2) => Some(Role::BufferRelease),
-            (Some(Role::LeaseDevice), 0) => Some(Role::LeaseRequest),
-            (Some(Role::LeaseRequest), 1) => Some(Role::Lease),
-            (Some(Role::ColorManager), 4) => Some(Role::IccCreator),
-            (Some(Role::IccCreator), 0) => Some(Role::Info),
-            _ => None,
-        };
+        let child = self
+            .objects
+            .get(&obj)
+            .copied()
+            .and_then(|parent| parent.client_factory_child(opcode));
         if let Some(role) = child {
             if let Some(id) = read_u32(msg, 8) {
                 self.objects.insert(id, role);
@@ -255,12 +292,11 @@ impl Tracker {
             }
             return;
         }
-        let child = match (self.objects.get(&obj), opcode) {
-            (Some(Role::DataDevice), 0) => Some(Role::DataOffer),
-            (Some(Role::PrimaryDevice), 0) => Some(Role::PrimaryOffer),
-            (Some(Role::ExtDevice), 0) => Some(Role::ExtOffer),
-            _ => None,
-        };
+        let child = self
+            .objects
+            .get(&obj)
+            .copied()
+            .and_then(|parent| parent.server_factory_child(opcode));
         if let Some(role) = child {
             if let Some(id) = read_u32(msg, 8) {
                 self.objects.insert(id, role);
@@ -271,15 +307,10 @@ impl Tracker {
     /// How many descriptors does this message carry? Zero for anything
     /// unrecognized (legacy fallback handles those).
     pub(crate) fn fd_arity(&self, obj: u32, opcode: u16, client_to_host: bool) -> u8 {
-        let Some(role) = self.objects.get(&obj) else {
-            return 0;
-        };
-        let iface = role.interface();
-        FD_BEARERS
-            .iter()
-            .find(|(name, op, dir, _)| *name == iface && *op == opcode && *dir == client_to_host)
-            .map(|(_, _, _, count)| *count)
-            .unwrap_or(0)
+        self.objects
+            .get(&obj)
+            .copied()
+            .map_or(0, |role| role.fd_arity(opcode, client_to_host))
     }
 }
 
@@ -481,5 +512,58 @@ mod tests {
         t.observe_client_request(2, 0, &message(2, 0, &[0u8; 4])); // bad string
         assert!(t.registries.is_empty());
         assert!(t.objects.is_empty());
+    }
+
+    #[test]
+    fn factory_transition_tables_cover_every_tracked_edge() {
+        // Client→host edges: (parent, opcode, minted child).
+        let client_edges = [
+            (Role::DataDeviceManager, 0, Role::DataSource),
+            (Role::DataDeviceManager, 1, Role::DataDevice),
+            (Role::PrimaryManager, 0, Role::PrimarySource),
+            (Role::PrimaryManager, 1, Role::PrimaryDevice),
+            (Role::Seat, 1, Role::Keyboard),
+            (Role::Dmabuf, 1, Role::LinuxParams),
+            (Role::Dmabuf, 2, Role::DmabufFeedback),
+            (Role::Dmabuf, 3, Role::DmabufFeedback),
+            (Role::ExtManager, 0, Role::ExtSource),
+            (Role::ExtManager, 1, Role::ExtDevice),
+            (Role::ExplicitSync, 1, Role::SurfaceSync),
+            (Role::SurfaceSync, 2, Role::BufferRelease),
+            (Role::LeaseDevice, 0, Role::LeaseRequest),
+            (Role::LeaseRequest, 1, Role::Lease),
+            (Role::ColorManager, 4, Role::IccCreator),
+            (Role::IccCreator, 0, Role::Info),
+        ];
+        for (parent, opcode, child) in client_edges {
+            assert_eq!(
+                parent.client_factory_child(opcode),
+                Some(child),
+                "{parent:?} opcode {opcode} must mint {child:?}"
+            );
+        }
+
+        // Host→client edges: offer events mint offer ids.
+        let server_edges = [
+            (Role::DataDevice, 0, Role::DataOffer),
+            (Role::PrimaryDevice, 0, Role::PrimaryOffer),
+            (Role::ExtDevice, 0, Role::ExtOffer),
+        ];
+        for (parent, opcode, child) in server_edges {
+            assert_eq!(
+                parent.server_factory_child(opcode),
+                Some(child),
+                "{parent:?} opcode {opcode} must mint {child:?}"
+            );
+        }
+
+        // Non-factory opcodes and non-factory parents mint nothing.
+        assert_eq!(Role::Shm.client_factory_child(0), None);
+        assert_eq!(Role::Seat.client_factory_child(0), None);
+        assert_eq!(Role::DataDeviceManager.client_factory_child(2), None);
+        assert_eq!(Role::DataDeviceManager.server_factory_child(0), None);
+        assert_eq!(Role::Dmabuf.server_factory_child(0), None);
+        assert_eq!(Role::ExtOffer.server_factory_child(0), None);
+        assert_eq!(Role::ExtOffer.client_factory_child(0), None);
     }
 }

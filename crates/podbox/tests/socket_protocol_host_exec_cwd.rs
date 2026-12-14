@@ -177,7 +177,7 @@ fn mapped_guest_cwd_starts_the_child_on_the_host_path() {
 
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     let (out_r, out_w) = pipe_pair();
     let (_, stderr_w) = pipe_pair();
@@ -214,7 +214,7 @@ fn unmapped_guest_cwd_falls_back_when_refuse_home_is_disabled() {
     let fix = CwdFixture::with_refuse_home(HostExecCwd::Map, false);
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     let (out_r, out_w) = pipe_pair();
     let (our_err, err_w) = pipe_pair();
@@ -262,7 +262,7 @@ fn refuse_home_rejects_an_unmapped_cwd_by_default() {
     let fix = CwdFixture::new(HostExecCwd::Map);
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     let guest = "/srv/unmapped-dir".to_string();
     send_v2_with_fds(
@@ -304,7 +304,7 @@ fn refuse_home_overrides_the_home_cwd_policy() {
     let fix = CwdFixture::new(HostExecCwd::Home);
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     send_v2_with_fds(
         &mut c,
@@ -332,7 +332,7 @@ fn refuse_home_rejects_a_missing_guest_cwd() {
     let fix = CwdFixture::new(HostExecCwd::Map);
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     send_v2_with_fds(
         &mut c,
@@ -366,7 +366,7 @@ fn refuse_home_rejects_a_mapping_to_the_host_home() {
         .unwrap_or("root");
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     send_v2_with_fds(
         &mut c,
@@ -413,7 +413,7 @@ fn refuse_home_rejects_a_symlinked_host_home_mapping() {
 
     let (mut c, h) = start_cwd(fix.cfg, cwd_map, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     send_v2_with_fds(
         &mut c,
         &v2_cwd("showpwd", vec![], Some("/home/home-alias/hosthome".into())),
@@ -440,7 +440,7 @@ fn refuse_policy_rejects_an_unmapped_cwd_without_executing() {
     let fix = CwdFixture::new(HostExecCwd::Refuse);
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     let guest = "/srv/nowhere".to_string();
     send_v2_with_fds(
@@ -480,7 +480,7 @@ fn home_cwd_policy_ignores_the_guest_path_when_refuse_home_is_disabled() {
     let fix = CwdFixture::with_refuse_home(HostExecCwd::Home, false);
     let (mut c, h) = start_cwd(fix.cfg, fix.cwd_map, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     let (out_r, out_w) = pipe_pair();
     let (our_err, err_w) = pipe_pair();

@@ -97,7 +97,10 @@ impl PublishContext {
 }
 
 /// Build a `PublishContext` from explicit flags.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument mirrors one publish CLI flag"
+)]
 pub fn context_from_flags(
     owner: Option<String>,
     repo: Option<String>,

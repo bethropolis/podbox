@@ -6,9 +6,15 @@ mod status;
 
 pub use state::{classify, plan};
 // Retain the original facade surface for command and doctor callers.
-#[allow(unused_imports)]
+#[expect(
+    unused_imports,
+    reason = "facade re-export for command and doctor callers; see comment above"
+)]
 pub use state::{provision_dir, step_hash};
-#[allow(unused_imports)]
+#[expect(
+    unused_imports,
+    reason = "facade re-export for command and doctor callers; see comment above"
+)]
 pub use status::StatusRow;
 pub use status::status;
 
@@ -68,8 +74,8 @@ pub fn sync(
         return Ok(());
     }
     crate::commands::ensure_running(
+        Some(config),
         &config.container.name,
-        false,
         crate::commands::DEFAULT_START_TIMEOUT_SECS,
     )?;
     let _runner_lock = runner_lock(config)?;

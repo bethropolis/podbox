@@ -12,7 +12,7 @@ check: lint test
 
 # Lint
 lint:
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets -- -D warnings
 
 # Run all tests
 test:

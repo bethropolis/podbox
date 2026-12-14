@@ -14,7 +14,6 @@ use podbox::error::PodboxError;
 
 use crate::commands;
 
-#[allow(clippy::unnested_or_patterns)]
 pub(crate) fn extract_positional_name(cmd: &Command) -> Option<String> {
     match cmd {
         Command::Build(args) => args.name.clone(),
@@ -40,9 +39,13 @@ pub(crate) fn extract_positional_name(cmd: &Command) -> Option<String> {
         Command::Inspect(args) => args.name.clone(),
         Command::FindDefinition(args) => args.name.clone(),
         Command::Recover(args) => args.name.clone(),
+        Command::Up(args) => args.name.clone(),
+        Command::Down(args) => args.name.clone(),
         Command::Edit(args) => args.name.clone(),
         Command::Doctor(args) => args.name.clone(),
         Command::Stats(args) => args.name.clone(),
+        Command::Debug(args) => args.name.clone(),
+        Command::Top(args) => Some(args.name.clone()),
         // Always named; dispatched before generic resolution (see `run`), but
         // listed here so `validate_cli_names` checks the name too.
         Command::Serve(args) => Some(args.name.clone()),

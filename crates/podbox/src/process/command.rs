@@ -2,10 +2,97 @@ use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitStatus, Output};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
+
+/// Number of child spawns observed while timing is enabled
+/// (`PODBOX_TIMING=1`, see [`set_timing_enabled`]). Zero-cost when timing
+/// is off: the counters only move behind the [`TIMING_ENABLED`] gate.
+static SPAWN_COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Sum of child wall times (milliseconds) while timing is enabled.
+static SPAWN_TOTAL_MS: AtomicU64 = AtomicU64::new(0);
+static TIMING_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Enable the spawn counters behind the `PODBOX_TIMING=1` phase table.
+/// Called once at startup from `main`; when unset (the default) the
+/// counters never move.
+pub fn set_timing_enabled(enabled: bool) {
+    TIMING_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether the spawn counters are collecting (see [`set_timing_enabled`]).
+pub fn timing_enabled() -> bool {
+    TIMING_ENABLED.load(Ordering::Relaxed)
+}
+
+/// How many children this process has spawned through these helpers while
+/// timing was enabled.
+pub fn spawn_count() -> usize {
+    SPAWN_COUNT.load(Ordering::Relaxed)
+}
+
+/// Total wall time (milliseconds) spent waiting for those children.
+pub fn spawn_total_ms() -> u64 {
+    SPAWN_TOTAL_MS.load(Ordering::Relaxed)
+}
+
+/// Record one finished spawn: bump the timing counters (only when timing
+/// is enabled) and emit the xtrace line at debug level (spec 14/G2):
+/// `+ <argv> (<ms> ms, exit N)`. The argv is rendered with secret values
+/// redacted — see [`describe_for_log`].
+fn note_spawn(bin: &str, args: &[OsString], started: Instant, status: ExitStatus) {
+    let ms = started.elapsed().as_millis();
+    if TIMING_ENABLED.load(Ordering::Relaxed) {
+        SPAWN_COUNT.fetch_add(1, Ordering::Relaxed);
+        SPAWN_TOTAL_MS.fetch_add(u64::try_from(ms).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+    tracing::debug!(
+        "+ {} ({} ms, exit {})",
+        describe_for_log(bin, args),
+        ms,
+        exit_code_of(status)
+    );
+}
+
+/// Whether an env/flag key names a secret (spec 14/G2 redaction rule):
+/// `secret`, `token`, `password`, `api[_-]?key` (case-insensitive).
+fn is_secret_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    [
+        "secret", "token", "password", "passwd", "api_key", "api-key", "apikey",
+    ]
+    .iter()
+    .any(|pattern| lower.contains(pattern))
+}
+
+/// `bin arg...` rendered for the xtrace log only: shell-quoted like
+/// [`describe`], but a `KEY=VALUE` argument whose key looks secret loses
+/// its value, and so does the argument following a bare secret flag
+/// (`--password hunter2`). Debug output goes to the user's own terminal /
+/// journal, but there is no reason to spray credentials into either.
+fn describe_for_log(bin: &str, args: &[OsString]) -> String {
+    let mut parts: Vec<String> = vec![bin.to_string()];
+    let mut prev_was_secret_flag = false;
+    for arg in args {
+        let text = arg.to_string_lossy();
+        if prev_was_secret_flag {
+            parts.push("<redacted>".to_string());
+        } else if let Some((key, _)) = text.split_once('=') {
+            if is_secret_key(key) {
+                parts.push(format!("{key}=<redacted>"));
+            } else {
+                parts.push(shell_quote(&text));
+            }
+        } else {
+            parts.push(shell_quote(&text));
+        }
+        prev_was_secret_flag = !text.contains('=') && is_secret_key(&text);
+    }
+    parts.join(" ")
+}
 
 /// Build a `Vec<OsString>` from a slice of `&str`/`&String` literals.
 pub fn args<S: AsRef<str>>(items: &[S]) -> Vec<OsString> {
@@ -25,12 +112,14 @@ pub fn exec_replace(bin: &str, args: &[OsString]) -> anyhow::Error {
 
 /// Run a command, capturing stdout and stderr.
 pub fn run_piped(bin: &str, args: &[OsString]) -> anyhow::Result<Output> {
+    let started = Instant::now();
     let output = Command::new(bin)
         .args(args)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()?
         .wait_with_output()?;
+    note_spawn(bin, args, started, output.status);
     Ok(output)
 }
 
@@ -40,7 +129,9 @@ pub fn run_piped(bin: &str, args: &[OsString]) -> anyhow::Result<Output> {
 /// [`spawn_interactive_checked`]; this stays for callers that pass the status
 /// on (for example `enter`, which forwards the shell's exit code).
 pub fn spawn_interactive(bin: &str, args: &[OsString]) -> anyhow::Result<ExitStatus> {
+    let started = Instant::now();
     let status = Command::new(bin).args(args).status()?;
+    note_spawn(bin, args, started, status);
     Ok(status)
 }
 
@@ -124,6 +215,7 @@ pub fn run_with_log(
     log: &mut std::fs::File,
     mirror: bool,
 ) -> anyhow::Result<ExitStatus> {
+    let started = Instant::now();
     let mut child = Command::new(bin)
         .args(args)
         .stdout(std::process::Stdio::piped())
@@ -140,9 +232,10 @@ pub fn run_with_log(
     let t_err = std::thread::spawn(move || tee_stream(&mut err, &mut log_err, true, mirror));
 
     let status = child.wait()?;
-    let _ = t_out.join();
-    let _ = t_err.join();
-    let _ = log.flush();
+    drop(t_out.join()); // best effort: the thread ends on its own (EOF/stop flag); there is nothing left to collect
+    drop(t_err.join()); // best effort: the thread ends on its own (EOF/stop flag); there is nothing left to collect
+    drop(log.flush()); // best effort: flush of the spawn log on teardown; the captured output is already complete
+    note_spawn(bin, args, started, status);
     Ok(status)
 }
 
@@ -159,11 +252,12 @@ fn tee_stream<R: io::Read, W: io::Write>(src: &mut R, dst: &mut W, to_stderr: bo
                     break;
                 }
                 if mirror {
-                    let _ = if to_stderr {
-                        io::stderr().write_all(line.as_bytes())
+                    // best effort: optional mirroring of child output to the terminal; the piped capture is authoritative
+                    if to_stderr {
+                        drop(io::stderr().write_all(line.as_bytes()));
                     } else {
-                        io::stdout().write_all(line.as_bytes())
-                    };
+                        drop(io::stdout().write_all(line.as_bytes()));
+                    }
                 }
             }
         }
@@ -178,12 +272,15 @@ pub fn run_piped_timeout(
     args: &[OsString],
     timeout: Duration,
 ) -> anyhow::Result<Output> {
+    let started = Instant::now();
     let child = Command::new(bin)
         .args(args)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()?;
-    wait_child_timeout(child, timeout)
+    let output = wait_child_timeout(child, timeout)?;
+    note_spawn(bin, args, started, output.status);
+    Ok(output)
 }
 
 /// Run an interactive command with a timeout (SIGTERM, then SIGKILL).
@@ -198,7 +295,7 @@ pub fn spawn_interactive_timeout(
 ) -> anyhow::Result<ExitStatus> {
     let mut cmd = Command::new(bin);
     cmd.args(args);
-    spawn_interactive_timeout_cmd(&mut cmd, timeout)
+    spawn_interactive_timeout_cmd(&mut cmd, timeout, Some((bin, args)))
 }
 
 /// Same as [`spawn_interactive_timeout`] but takes a pre-built command so
@@ -207,25 +304,35 @@ pub fn spawn_interactive_timeout_with_stdio(
     cmd: &mut Command,
     timeout: Duration,
 ) -> anyhow::Result<ExitStatus> {
-    spawn_interactive_timeout_cmd(cmd, timeout)
+    spawn_interactive_timeout_cmd(cmd, timeout, None)
 }
 
 fn spawn_interactive_timeout_cmd(
     cmd: &mut Command,
     timeout: Duration,
+    logged: Option<(&str, &[OsString])>,
 ) -> anyhow::Result<ExitStatus> {
+    // The xtrace line needs the argv: the by-name callers supply it, the
+    // pre-built-command caller only exposes its program, so those spawns
+    // log the program alone.
+    let (log_bin, log_args): (String, Vec<OsString>) = match logged {
+        Some((bin, args)) => (bin.to_string(), args.to_vec()),
+        None => (cmd.get_program().to_string_lossy().into_owned(), Vec::new()),
+    };
+    let started = Instant::now();
     let mut child = cmd.spawn()?;
     let pid = Pid::from_raw(child.id().cast_signed());
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         if rx.recv_timeout(timeout).is_err() {
-            let _ = kill(pid, Signal::SIGTERM);
+            let _ignored = kill(pid, Signal::SIGTERM); // best effort: escalating teardown; the child may already have exited
             std::thread::sleep(Duration::from_secs(5));
-            let _ = kill(pid, Signal::SIGKILL);
+            let _ignored = kill(pid, Signal::SIGKILL); // best effort: teardown kill; the child may already have exited and wait() reaps it
         }
     });
     let status = child.wait()?;
-    let _ = tx.send(());
+    let _ignored = tx.send(()); // best effort: the receiver may already be gone; there is nothing to recover
+    note_spawn(&log_bin, &log_args, started, status);
     Ok(status)
 }
 
@@ -290,6 +397,28 @@ mod tests {
         assert_eq!(shell_quote("dev-box_1"), "dev-box_1");
         assert_eq!(shell_quote("a b"), "'a b'");
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn xtrace_rendering_redacts_secret_values() {
+        let rendered = describe_for_log(
+            "podman",
+            &args(&[
+                "exec",
+                "-e",
+                "API_KEY=hunter2",
+                "--password",
+                "s3cret",
+                "plain",
+            ]),
+        );
+        assert!(rendered.contains("API_KEY=<redacted>"), "{rendered}");
+        assert!(rendered.contains("<redacted> plain"), "{rendered}");
+        assert!(!rendered.contains("hunter2"), "{rendered}");
+        assert!(!rendered.contains("s3cret"), "{rendered}");
+        // Non-secret assignments pass through quoted as before.
+        let rendered = describe_for_log("podman", &args(&["exec", "-e", "DEBUG=1"]));
+        assert!(rendered.contains("DEBUG=1"), "{rendered}");
     }
 
     #[test]

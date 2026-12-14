@@ -29,6 +29,7 @@ pub fn run_remove(
         if home {
             println!("rm -rf {}", config.container.home.display());
         }
+        podbox::ui::would(&format!("remove project registry entry for '{name}'"));
         return Ok(());
     }
 
@@ -78,7 +79,12 @@ pub fn run_remove(
     }
 
     println!("Container '{name}' removed.");
-    let _ = podbox::history::record(name, "remove", "container removed");
+    // Project boxes forget their registry entry with the container; a
+    // stale record would resurface as an orphaned list row forever.
+    if let Err(e) = podbox::config::project::remove_project(name) {
+        eprintln!("Warning: failed to remove project registry entry for '{name}': {e}");
+    }
+    drop(podbox::history::record(name, "remove", "container removed")); // best effort: history is telemetry; a failed write must not fail the operation it records
 
     // 4. Optionally remove the home directory
     if home {
@@ -118,7 +124,7 @@ pub fn run_remove(
 /// Find orphaned Quadlet files that have no matching TOML config.
 ///
 /// A container is stale only when its `.container` Quadlet file exists on
-/// disk but the corresponding `~/.config/podbox/{profiles/,}<name>.toml` has
+/// disk but the corresponding `~/.config/podbox/profiles/<name>.toml` has
 /// been deleted. Stopped or failed containers with a config are never stale.
 fn find_stale_containers() -> Vec<String> {
     let mut stale = Vec::new();
@@ -175,6 +181,11 @@ pub fn run_remove_stale(dry_run: bool, force: bool) -> Result<()> {
 
         if let Err(e) = systemd::reset_failed(name) {
             eprintln!("Warning: failed to reset failed state for '{name}': {e}");
+        }
+        // A stale registry entry would resurrect a ghost box in `list`;
+        // warn like the sibling cleanup steps above instead of hiding it.
+        if let Err(e) = podbox::config::project::remove_project(name) {
+            eprintln!("Warning: failed to remove project registry entry for '{name}': {e}");
         }
 
         println!("✓ Stale runtime files for '{name}' removed");

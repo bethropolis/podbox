@@ -9,6 +9,16 @@ use serde::{Deserialize, Serialize};
 /// Latest manifest schema. Bump only on breaking changes.
 const MANIFEST_SCHEMA_VERSION: u32 = 1;
 
+/// Publish v1 platforms. Both map to an embedded guest via
+/// `crate::guest::arch_for_platform` (`amd64` -> `x86_64`, `arm64` ->
+/// `aarch64`); anything else is rejected with
+/// [`ManifestError::UnsupportedPlatform`].
+const SUPPORTED_PLATFORMS: [&str; 2] = ["linux/amd64", "linux/arm64"];
+
+fn is_supported_platform(platform: &str) -> bool {
+    SUPPORTED_PLATFORMS.contains(&platform)
+}
+
 /// `images.toml` — one manifest describes a set of images to publish.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,7 +92,9 @@ pub enum ManifestError {
     EmptyImages,
     #[error("image '{key}' references config '{path}' which does not exist under --dir")]
     ConfigMissing { key: String, path: String },
-    #[error("platform '{platform}' is not supported by publish v1 (only linux/amd64)")]
+    #[error(
+        "platform '{platform}' is not supported by publish v1 (only linux/amd64 and linux/arm64)"
+    )]
     UnsupportedPlatform { platform: String },
     #[error("tags must be non-empty")]
     EmptyTags,
@@ -144,7 +156,7 @@ impl Manifest {
             return Err(ManifestError::EmptyImages);
         }
         for platform in &manifest.platforms {
-            if platform != "linux/amd64" {
+            if !is_supported_platform(platform) {
                 return Err(ManifestError::UnsupportedPlatform {
                     platform: platform.clone(),
                 });
@@ -152,7 +164,7 @@ impl Manifest {
         }
         for (key, entry) in &manifest.images {
             for platform in &entry.platforms {
-                if platform != "linux/amd64" {
+                if !is_supported_platform(platform) {
                     return Err(ManifestError::UnsupportedPlatform {
                         platform: format!("{key}: {platform}"),
                     });
@@ -190,7 +202,7 @@ impl Manifest {
             if effective_tags.is_empty() {
                 return Err(ManifestError::EmptyTags);
             }
-            let _ = key;
+            let _ = key; // best effort: the key itself is not needed past validation; silence the binding
         }
 
         Ok(ValidatedManifest {
@@ -317,13 +329,49 @@ schema_version = 1
     fn rejects_unsupported_platform() {
         let bad = r#"
 schema_version = 1
-platforms = ["linux/arm64"]
+platforms = ["linux/riscv64"]
 
 [images.dev]
 config = "envs/dev.toml"
 "#;
         let err = Manifest::parse(bad).unwrap_err();
         assert!(matches!(err, ManifestError::UnsupportedPlatform { .. }));
+    }
+
+    #[test]
+    fn accepts_linux_arm64_at_both_levels() {
+        let m = Manifest::parse(
+            r#"
+schema_version = 1
+platforms = ["linux/amd64", "linux/arm64"]
+
+[images.dev]
+config = "envs/dev.toml"
+platforms = ["linux/arm64"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            m.platforms,
+            vec!["linux/amd64".to_string(), "linux/arm64".to_string()]
+        );
+        assert_eq!(m.images["dev"].platforms, vec!["linux/arm64".to_string()]);
+    }
+
+    #[test]
+    fn rejects_unsupported_image_platform() {
+        let bad = r#"
+schema_version = 1
+
+[images.dev]
+config = "envs/dev.toml"
+platforms = ["windows/amd64"]
+"#;
+        let err = Manifest::parse(bad).unwrap_err();
+        assert!(matches!(
+            err,
+            ManifestError::UnsupportedPlatform { platform } if platform == "dev: windows/amd64"
+        ));
     }
 
     #[test]

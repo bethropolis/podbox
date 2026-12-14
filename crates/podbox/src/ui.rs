@@ -1,9 +1,16 @@
 //! Minimal terminal-output helpers for the podbox CLI.
 //!
-//! Contract (REVIEW.md "Output and error contract"):
+//! Contract (`docs/cli.md`, `docs/clients.md`):
 //! - Read commands print data on stdout; diagnostics always go to stderr.
 //! - [`step`]/[`ok`] are human progress lines: suppressed by `--quiet`.
-//! - [`warn`], [`hint`], and [`error`] are always shown.
+//! - [`warn`], [`hint`], [`error`], and [`error_problem`] are always shown:
+//!   `-q` never hides errors.
+//! - Errors render by verbosity tier (spec 12/E2): the default tier prints
+//!   `Error: <summary>`, an optional `Hint:`, and — only when raw detail was
+//!   captured — one `Details: re-run with --debug` line. The debug tier
+//!   (`-v`, `--debug`, `PODBOX_DEBUG=1`) additionally prints the detail
+//!   block (anyhow `Caused by:` chain, journal tail, raw stderr); trace
+//!   (`-vv`) renders identically in this wave.
 //! - Colors use `owo-colors` + `supports-color`, which honor `NO_COLOR`.
 //!
 //! This module is intentionally not a framework: plain functions, no macros,
@@ -39,7 +46,7 @@ pub fn is_verbose() -> bool {
 }
 
 fn write_stderr(line: &str) {
-    let _ = writeln!(std::io::stderr(), "{line}");
+    let _written = writeln!(std::io::stderr(), "{line}"); // best effort: diagnostic display to stderr; a broken pipe must not panic or mask the real error
 }
 
 /// Print a progress line ("→ msg") to stderr unless quiet.
@@ -69,28 +76,69 @@ pub fn warn(msg: &str) {
 }
 
 /// Print an actionable hint block to stderr (never suppressed).
-// No caller yet: wired up when BuildFailed grows its log-path hint (PR 3)
-// and by doctor/recover (PR 5). Part of the module's documented contract.
-#[allow(dead_code)]
 pub fn hint(lines: &[&str]) {
     if lines.is_empty() {
         return;
     }
     let head = "Hint:".if_supports_color(Stream::Stderr, |t| t.cyan().bold().to_string());
     let mut err = std::io::stderr();
-    let _ = writeln!(err, "\n{head} {}", lines[0]);
+    let _written = writeln!(err, "\n{head} {}", lines[0]); // best effort: diagnostic display to stderr; a broken pipe must not panic or mask the real error
     for l in &lines[1..] {
-        let _ = writeln!(err, "      {l}");
+        let _written = writeln!(err, "      {l}"); // best effort: diagnostic display to stderr; a broken pipe must not panic or mask the real error
     }
 }
 
 /// Print the top-level error line to stderr (never suppressed).
 ///
 /// Used once from `main`; command code should return errors instead of
-/// printing them so exit-code mapping stays centralized.
+/// printing them so exit-code mapping stays centralized. Prefer
+/// [`error_problem`] for new call sites: it hides raw detail behind the
+/// debug tier instead of printing the whole error chain.
 pub fn error(msg: &str) {
     let head = "Error:".if_supports_color(Stream::Stderr, |t| t.red().bold().to_string());
     write_stderr(&format!("\n{head} {msg}"));
+}
+
+/// Print the top-level failure for a [`crate::error::Problem`] (never
+/// suppressed, including under `--quiet`).
+///
+/// Default tier: `Error: <summary>`, then `Hint: <hint>` when present, then
+/// — only when the problem carries detail beyond the summary — one line
+/// `Details: re-run with --debug`. (The `podbox debug last` half of the
+/// spec line arrives with spec 14's `debug` command; do not print it before
+/// the command exists.) Debug tier (`-v`/`--debug`/`PODBOX_DEBUG=1`, i.e.
+/// any [`is_verbose`]): additionally prints the detail block verbatim — for
+/// chained anyhow errors that is the `Caused by:` chain, for start failures
+/// the full diagnostic card.
+pub fn error_problem(problem: &crate::error::Problem) {
+    let head = "Error:".if_supports_color(Stream::Stderr, |t| t.red().bold().to_string());
+    let mut err = std::io::stderr();
+    let _written = writeln!(err, "\n{head} {}", problem.summary); // best effort: diagnostic display to stderr; a broken pipe must not panic or mask the real error
+    if let Some(hint) = problem
+        .hint
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+    {
+        let _written = writeln!(err, "Hint: {hint}"); // best effort: diagnostic display to stderr; a broken pipe must not panic or mask the real error
+    }
+    // Detail that merely restates the summary hides nothing, so it earns
+    // neither the default-tier pointer nor a debug-tier block.
+    let detail = problem
+        .detail
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && *d != problem.summary.trim());
+    if is_verbose()
+        && let Some(detail) = detail
+    {
+        let _written = writeln!(err, "Details:"); // best effort: diagnostic display to stderr; a broken pipe must not panic or mask the real error
+        for line in detail.lines() {
+            let _written = writeln!(err, "{line}"); // best effort: diagnostic display to stderr; a broken pipe must not panic or mask the real error
+        }
+    } else if detail.is_some() {
+        let _written = writeln!(err, "Details: re-run with --debug"); // best effort: diagnostic display to stderr; a broken pipe must not panic or mask the real error
+    }
 }
 
 /// Print a dry-run plan line (`would: …`) to stderr, never suppressed.
@@ -99,6 +147,52 @@ pub fn error(msg: &str) {
 /// single JSON document, so they never go to stdout.
 pub fn would(msg: &str) {
     write_stderr(&format!("would: {msg}"));
+}
+
+/// Format an OSC 9;4 progress sequence (`ESC ]9;4;<state>[;<pct>] BEL`,
+/// spec 09/O6): state `0` removes the indicator, `1` sets it to `pct`
+/// percent, `2` is an error, `3` is indeterminate (no percent emitted).
+/// Unknown states degrade to `1`; percent is clamped to 100. Pure, so
+/// tests pin the bytes without a terminal.
+pub fn format_osc_progress(state: &str, percent: u8) -> String {
+    let state = match state {
+        "0" | "1" | "2" | "3" => state,
+        _ => "1",
+    };
+    if state == "3" {
+        format!("\x1b]9;4;{state}\x07")
+    } else {
+        format!("\x1b]9;4;{state};{}\x07", percent.min(100))
+    }
+}
+
+/// Whether OSC progress may be emitted: only on a tty stderr, never under
+/// `NO_COLOR` and never on a dumb terminal.
+fn osc_progress_allowed(stderr_is_tty: bool, no_color: bool, term_is_dumb: bool) -> bool {
+    stderr_is_tty && !no_color && !term_is_dumb
+}
+
+/// Emit taskbar/tab progress (OSC 9;4) for `percent` on stderr.
+///
+/// `label` names the operation for call sites/debugging; OSC 9;4 carries
+/// no label field, so nothing textual is printed. Emits only when stderr
+/// is a tty, `NO_COLOR` is unset and `TERM != dumb`.
+///
+/// Call sites (`build`, `pull`) emit coarse 0%/100% milestones only:
+/// those commands stream child output through their own paths, so no
+/// intermediate percentages are invented (spec 09/O6, wired spec 13).
+pub fn osc_progress(percent: u8, label: &str) {
+    use std::io::IsTerminal as _;
+
+    let _ = label; // best effort: label is reserved for the deferred call-site wiring (see fn doc)
+    let no_color = std::env::var_os("NO_COLOR").is_some();
+    let term_is_dumb = std::env::var("TERM").is_ok_and(|term| term == "dumb");
+    if !osc_progress_allowed(std::io::stderr().is_terminal(), no_color, term_is_dumb) {
+        return;
+    }
+    let mut err = std::io::stderr().lock();
+    let _written = write!(err, "{}", format_osc_progress("1", percent)); // best effort: diagnostic display to stderr; a broken pipe must not panic or mask the real error
+    drop(err.flush()); // best effort: flush of diagnostic stderr display; nothing actionable on error
 }
 
 /// Per-invocation context threaded through command handlers.
@@ -148,5 +242,30 @@ pub fn confirm(ctx: &Ctx, prompt: &str, default: bool) -> Result<(), crate::erro
         Ok(())
     } else {
         Err(PodboxError::Cancelled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_osc_progress, osc_progress_allowed};
+
+    #[test]
+    fn osc_progress_format_states_and_clamps() {
+        assert_eq!(format_osc_progress("1", 42), "\x1b]9;4;1;42\x07");
+        assert_eq!(format_osc_progress("1", 200), "\x1b]9;4;1;100\x07");
+        assert_eq!(format_osc_progress("0", 0), "\x1b]9;4;0;0\x07");
+        assert_eq!(format_osc_progress("2", 80), "\x1b]9;4;2;80\x07");
+        // Indeterminate carries no percent field.
+        assert_eq!(format_osc_progress("3", 0), "\x1b]9;4;3\x07");
+        // Unknown states degrade to a determinate set-point.
+        assert_eq!(format_osc_progress("bogus", 7), "\x1b]9;4;1;7\x07");
+    }
+
+    #[test]
+    fn osc_progress_needs_tty_no_color_free_and_not_dumb() {
+        assert!(osc_progress_allowed(true, false, false));
+        assert!(!osc_progress_allowed(false, false, false));
+        assert!(!osc_progress_allowed(true, true, false));
+        assert!(!osc_progress_allowed(true, false, true));
     }
 }

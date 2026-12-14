@@ -68,12 +68,25 @@ pub(crate) fn run_prebuilt(
 
     let base_digest = super::base_image_digest(config);
     let image_key = super::prebuilt_image_cache_key(config, base_digest.as_deref());
-    if !rebuild {
+    // SM11: the shared build decision (see `BuildPlan::decide`). The
+    // overlay predicate is the same one `generate_prebuilt_overlay`
+    // returns `None` on, so the planned pull shape and the overlay/tag
+    // branch below cannot disagree. Classification stays lazy under
+    // `--rebuild`, as before.
+    let cache_hit = !rebuild && {
         let lock = crate::lock::read(&lock_path)?;
         let current_digest = crate::podman::image_digest(&local_tag).ok();
-        let cache =
-            super::classify_image_cache(lock.as_ref(), &image_key, current_digest.as_deref());
-        if cache.is_hit() {
+        super::classify_image_cache(lock.as_ref(), &image_key, current_digest.as_deref()).is_hit()
+    };
+    let plan = super::BuildPlan::decide(
+        rebuild,
+        cache_hit,
+        Some(crate::codegen::containerfile::prebuilt_overlay_needed(
+            config,
+        )),
+    );
+    match plan {
+        super::BuildPlan::Cached => {
             if events {
                 crate::contract::emit_event(serde_json::json!({
                     "event": "done", "ok": true, "cached": true,
@@ -84,14 +97,17 @@ pub(crate) fn run_prebuilt(
             }
             return Ok(());
         }
+        // The pull + overlay/tag execution below re-derives its branch
+        // from `generate_prebuilt_overlay` (which yields the text);
+        // `BuildLocal` is unreachable in prebuilt mode by construction.
+        super::BuildPlan::BuildLocal
+        | super::BuildPlan::PullAndOverlay
+        | super::BuildPlan::PullAndTag => {}
     }
 
     // Warn on version mismatch from labels (best-effort, image may not exist yet)
     if let Ok(labels) = crate::podman::image_labels(&image_ref) {
-        if let Some(guest_ver) = labels
-            .get("podbox.guest_version")
-            .or_else(|| labels.get("podmgr.guest_version"))
-        {
+        if let Some(guest_ver) = labels.get("podbox.guest_version") {
             let guest_clean = guest_ver.trim_start_matches('v');
             let host_clean = crate::VERSION.trim_start_matches('v');
             if guest_clean != host_clean {

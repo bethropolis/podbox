@@ -7,9 +7,7 @@ use crate::protocol::{GuestMessage, HostMessage, read_frame, write_frame};
 
 /// Container name from the environment.
 pub fn container_name() -> Result<String, GuestError> {
-    env::var("PODBOX_CONTAINER")
-        .or_else(|_| env::var("PODMGR_CONTAINER"))
-        .map_err(|_| GuestError::ContainerNameMissing)
+    env::var("PODBOX_CONTAINER").map_err(|_| GuestError::ContainerNameMissing)
 }
 
 /// Host socket path inside the container.

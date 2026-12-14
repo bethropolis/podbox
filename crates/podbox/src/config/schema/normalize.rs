@@ -10,21 +10,50 @@ impl Config {
         Ok(config)
     }
 
+    /// Parse like [`parse`](Self::parse), but expand a `~` `container.home`
+    /// against `home` instead of `dirs::home_dir()`. Pure (no environment
+    /// reads beyond what `parse` already does for host-path warnings), so
+    /// snapshot tests can pin the expanded home without mutating `HOME`.
+    /// `None` leaves `~` unexpanded, matching `dirs::home_dir() == None`.
+    pub fn parse_with_home(content: &str, home: Option<&std::path::Path>) -> Result<Config> {
+        let (config, _) = Self::parse_with_warnings_home(content, home)?;
+        Ok(config)
+    }
+
     /// Parse, keeping non-fatal validation diagnostics alongside the config.
     /// The wasm/Studio path uses this so warnings render in the UI instead
     /// of going to stderr (which panics on wasm targets).
     pub fn parse_with_warnings(content: &str) -> Result<(Config, Vec<String>)> {
+        let home = dirs::home_dir();
+        Self::parse_with_warnings_home(content, home.as_deref())
+    }
+
+    fn parse_with_warnings_home(
+        content: &str,
+        home: Option<&std::path::Path>,
+    ) -> Result<(Config, Vec<String>)> {
         let value: toml::Value = toml::from_str(content)
             .with_context(|| "failed to parse definition file".to_string())?;
-        let config = Self::from_merged(value)?;
+        let config = Self::from_merged_home(value, home)?;
         let (warnings, result) = config.validate_with_warnings();
         result.map(|()| (config, warnings))
     }
 
     /// Deserialize, migrate and default a merged TOML document without
     /// validating. The source-aware and lenient loaders share this so both
-    /// see identical migrations and defaults.
+    /// see identical migrations and defaults. Expands `container.home`
+    /// against the real home directory.
     pub(super) fn from_merged(value: toml::Value) -> Result<Config> {
+        let home = dirs::home_dir();
+        Self::from_merged_home(value, home.as_deref())
+    }
+
+    /// [`from_merged`](Self::from_merged) with the tilde-expansion home
+    /// supplied by the caller (see [`parse_with_home`](Self::parse_with_home)).
+    pub(super) fn from_merged_home(
+        value: toml::Value,
+        home: Option<&std::path::Path>,
+    ) -> Result<Config> {
         // A newer schema may add keys this version denies: report the
         // upgrade hint, not a confusing "unknown field" error.
         check_schema_version(&value)?;
@@ -33,6 +62,13 @@ impl Config {
             .try_into()
             .with_context(|| "failed to parse definition file".to_string())?;
         config.explicit_keys = explicit_keys;
+        // Deserialization stores `container.home` raw (see
+        // `deserialize_home`); expand it here, before migrations, defaults
+        // and validation, exactly where deserialize-time expansion used to
+        // leave it. `explicit_keys` above is computed from the raw TOML
+        // value, so expansion timing cannot affect it.
+        config.container.home =
+            crate::config::fs::expand_tilde_with(&config.container.home.to_string_lossy(), home);
         config.run_migrations();
         config.apply_defaults();
         Ok(config)

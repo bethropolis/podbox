@@ -5,8 +5,6 @@ use podbox::labels;
 
 mod common;
 
-use common::with_sandbox_home;
-
 fn load_config(name: &str) -> Config {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
@@ -211,6 +209,7 @@ fn quadlet_prebuilt_uses_registry_image() {
         gid: 1000,
         username: "testuser".into(),
         home_dir: PathBuf::from("/home/testuser"),
+        data_dir: None,
         xdg_runtime_dir: PathBuf::from("/run/user/1000"),
         wayland_display: None,
         wayland_socket: None,
@@ -264,6 +263,7 @@ fn quadlet_custom_uses_build_ref() {
         gid: 1000,
         username: "testuser".into(),
         home_dir: PathBuf::from("/home/testuser"),
+        data_dir: None,
         xdg_runtime_dir: PathBuf::from("/run/user/1000"),
         wayland_display: Some("wayland-0".into()),
         wayland_socket: Some(PathBuf::from("/run/user/1000/wayland-0")),
@@ -320,6 +320,7 @@ fn quadlet_has_environment_home() {
         gid: 1000,
         username: "testuser".into(),
         home_dir: PathBuf::from("/home/testuser"),
+        data_dir: None,
         xdg_runtime_dir: PathBuf::from("/run/user/1000"),
         wayland_display: Some("wayland-0".into()),
         wayland_socket: Some(PathBuf::from("/run/user/1000/wayland-0")),
@@ -364,34 +365,33 @@ fn quadlet_has_environment_home() {
 
 #[test]
 fn profile_cachy_parses() {
-    with_sandbox_home(|_| {
-        let profile = podbox::profiles::find("cachy").expect("cachy profile exists");
-        let cfg = Config::parse(&profile.toml).unwrap();
-        assert_eq!(cfg.image.base, "cachy-latest");
-        assert!(cfg.image.source().is_prebuilt());
-        assert_eq!(cfg.container.shell, "/usr/bin/fish");
-    });
+    // Empty user-profiles dir: the bundled profile must be found without
+    // any developer `~/.config/podbox/profiles` shadowing it.
+    let dir = tempfile::tempdir().unwrap();
+    let profile = podbox::profiles::find_at(dir.path(), "cachy").expect("cachy profile exists");
+    let cfg = Config::parse(&profile.toml).unwrap();
+    assert_eq!(cfg.image.base, "cachy-latest");
+    assert!(cfg.image.source().is_prebuilt());
+    assert_eq!(cfg.container.shell, "/usr/bin/fish");
 }
 
 #[test]
 fn profile_fedora_parses() {
-    with_sandbox_home(|_| {
-        let profile = podbox::profiles::find("fedora").expect("fedora profile exists");
-        let cfg = Config::parse(&profile.toml).unwrap();
-        assert_eq!(cfg.image.base, "fedora-latest");
-        assert!(cfg.image.source().is_prebuilt());
-    });
+    let dir = tempfile::tempdir().unwrap();
+    let profile = podbox::profiles::find_at(dir.path(), "fedora").expect("fedora profile exists");
+    let cfg = Config::parse(&profile.toml).unwrap();
+    assert_eq!(cfg.image.base, "fedora-latest");
+    assert!(cfg.image.source().is_prebuilt());
 }
 
 #[test]
 fn profile_dev_parses() {
-    with_sandbox_home(|_| {
-        let profile = podbox::profiles::find("dev").expect("dev profile exists");
-        let cfg = Config::parse(&profile.toml).unwrap();
-        assert_eq!(cfg.image.base, "dev-latest");
-        assert!(cfg.integration.wayland);
-        assert_eq!(cfg.integration.gpu, podbox::config::GpuMode::Enabled);
-    });
+    let dir = tempfile::tempdir().unwrap();
+    let profile = podbox::profiles::find_at(dir.path(), "dev").expect("dev profile exists");
+    let cfg = Config::parse(&profile.toml).unwrap();
+    assert_eq!(cfg.image.base, "dev-latest");
+    assert!(cfg.integration.wayland);
+    assert_eq!(cfg.integration.gpu, podbox::config::GpuMode::Enabled);
 }
 
 #[test]
@@ -436,29 +436,26 @@ fn containerfile_prebuilt_overlay_needed_for_remove_only() {
 
 #[test]
 fn profile_ubuntu_parses() {
-    with_sandbox_home(|_| {
-        let profile = podbox::profiles::find("ubuntu").expect("ubuntu profile exists");
-        let cfg = Config::parse(&profile.toml).unwrap();
-        assert_eq!(cfg.image.base, "ubuntu-latest");
-        assert!(cfg.image.source().is_prebuilt());
-        assert_eq!(cfg.container.shell, "/usr/bin/fish");
-    });
+    let dir = tempfile::tempdir().unwrap();
+    let profile = podbox::profiles::find_at(dir.path(), "ubuntu").expect("ubuntu profile exists");
+    let cfg = Config::parse(&profile.toml).unwrap();
+    assert_eq!(cfg.image.base, "ubuntu-latest");
+    assert!(cfg.image.source().is_prebuilt());
+    assert_eq!(cfg.container.shell, "/usr/bin/fish");
 }
 
 #[test]
 fn profile_unknown_returns_none() {
-    with_sandbox_home(|_| {
-        assert!(podbox::profiles::find("nonexistent").is_none());
-    });
+    let dir = tempfile::tempdir().unwrap();
+    assert!(podbox::profiles::find_at(dir.path(), "nonexistent").is_none());
 }
 
 #[test]
 fn profile_list_contains_all() {
-    with_sandbox_home(|_| {
-        let names = podbox::profiles::list_names();
-        assert!(names.iter().any(|n| n == "cachy"));
-        assert!(names.iter().any(|n| n == "fedora"));
-        assert!(names.iter().any(|n| n == "ubuntu"));
-        assert!(names.iter().any(|n| n == "dev"));
-    });
+    let dir = tempfile::tempdir().unwrap();
+    let names = podbox::profiles::list_names_at(dir.path());
+    assert!(names.iter().any(|n| n == "cachy"));
+    assert!(names.iter().any(|n| n == "fedora"));
+    assert!(names.iter().any(|n| n == "ubuntu"));
+    assert!(names.iter().any(|n| n == "dev"));
 }

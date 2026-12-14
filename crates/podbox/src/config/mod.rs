@@ -10,6 +10,7 @@ pub mod extends;
 pub mod fs;
 pub mod key_paths;
 pub mod merge;
+pub mod project;
 pub mod schema;
 pub mod schema_defs;
 pub mod types;
@@ -24,21 +25,23 @@ pub use enums::{
 #[cfg(feature = "cli")]
 pub use fs::select_config_interactive;
 pub use fs::{
-    active_context_path, clear_active_context, config_dir, default_home, expand_tilde,
-    find_by_runtime_name, find_by_runtime_or_stem, find_config_path, find_definition,
-    find_legacy_root_configs, list_configs, missing_config_error, parse_package_list, profiles_dir,
+    LookupMatch, active_context_path, clear_active_context, config_dir, default_home, expand_tilde,
+    find_by_runtime_match, find_by_runtime_name, find_by_runtime_or_stem, find_config_path,
+    find_definition, list_configs, missing_config_error, parse_package_list, profiles_dir,
     read_active_context, write_active_context,
 };
+pub use project::{ProjectFile, ProjectLocator};
 pub use schema::{Config, IMAGE_REPO_PREFIX, SchemaVersion};
 pub use schema_defs::{schema_defaults, schema_enums};
 pub use types::{
-    BuiltinCachePath, BuiltinCaches, ContainerConfig, ContainerEnvConfig, CustomCacheConfig,
-    DbusConfig, DbusPreset, DotfilesCloneOn, DotfilesConfig, ExportConfig, HardwareConfig,
-    HostCacheConfig, HostCachesConfig, HostExecConfig, HostExecCwd, HostExecEntry, ImageConfig,
-    IntegrationConfig, LifecycleConfig, MountConfig, NetworkConfig, PackageConfig,
-    ProvisionOnFailure, ProvisionStep, RunConfig, SecretEntry, SecretSource, SecretType,
-    SecurityConfig, ServiceConfig, ServiceDetailConfig, SharedCachesConfig, StorageConfig,
-    SystemdConfig, WaylandConfig, XdgDirConfig, XdgOpenConfig, all_builtin_cache_paths,
+    BuiltinCachePath, BuiltinCaches, ClipboardAccess, ContainerConfig, ContainerEnvConfig,
+    ContainerName, CustomCacheConfig, DbusConfig, DbusPreset, DotfilesCloneOn, DotfilesConfig,
+    ExportConfig, HardwareConfig, HostCacheConfig, HostCachesConfig, HostExecConfig, HostExecCwd,
+    HostExecEntry, ImageConfig, IntegrationConfig, LifecycleConfig, MountConfig, MountSpec,
+    NetworkConfig, PackageConfig, ProvisionOnFailure, ProvisionStep, RunConfig, SecretEntry,
+    SecretSource, SecretType, SecurityConfig, ServiceConfig, ServiceDetailConfig,
+    SharedCachesConfig, StorageConfig, SystemdConfig, TERMINAL_OSC_TOKENS, TerminalConfig,
+    TerminalPathMap, WaylandConfig, XdgDirConfig, XdgOpenConfig, all_builtin_cache_paths,
     builtin_cache_list, builtin_cache_mount_names, builtin_cache_names,
 };
 #[cfg(feature = "cli")]

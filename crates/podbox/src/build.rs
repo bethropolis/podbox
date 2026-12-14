@@ -19,7 +19,7 @@ use crate::xdg::ResolvedXdgDirs;
 mod cache;
 mod prebuilt;
 
-pub(crate) use cache::classify_image_cache;
+pub(crate) use cache::{BuildPlan, classify_image_cache};
 pub(crate) use prebuilt::run_prebuilt;
 
 /// SHA-256 hex digest of a string, used for lock-file invalidation.
@@ -184,20 +184,69 @@ pub fn run(
     rebuild: bool,
     output: OutputFormat,
 ) -> Result<()> {
-    if config.image.source().is_prebuilt() {
+    // O6: coarse terminal-progress milestones around the whole build —
+    // 0% at start, 100% only after a successful finish (never on the
+    // error paths). The helper gates on tty/NO_COLOR/TERM itself and
+    // build output streams through the child, so no intermediate
+    // percentages are invented here.
+    if !dry_run {
+        ui::osc_progress(0, "build");
+    }
+    let result = if config.image.source().is_prebuilt() {
         run_prebuilt(config, dry_run, rebuild, output)
     } else {
         // Custom builds bake the embedded guest into the image. Builds from
         // the published crate have no guest (PODBOX_GUEST is None); reject
         // up front so the user never gets partway through codegen first.
-        if crate::guest::PODBOX_GUEST.is_none() {
-            return Err(PodboxError::GuestBinaryUnavailable.into());
-        }
-        run_build(config, env, xdg, dry_run, rebuild, output)
+        // `PODBOX_GUEST_ARCH` may select a non-host arch embedded at compile
+        // time (see `custom_build_guest`); the prebuilt path above keeps
+        // using the host guest.
+        let guest_bin = custom_build_guest()?;
+        run_build(config, env, xdg, dry_run, rebuild, output, guest_bin)
+    };
+    if result.is_ok() && !dry_run {
+        ui::osc_progress(100, "build");
     }
+    result
 }
 
 // --- Custom build path ------------------------------------------------------
+
+/// Guest binary baked into a custom build's context.
+///
+/// `PODBOX_GUEST_ARCH` (runtime) selects a non-host arch embedded at
+/// compile time via `PODBOX_GUEST_ARCHES` (see `crate::guest`); unset or
+/// empty keeps the host-arch guest, i.e. today's behaviour. An explicit
+/// arch with no embedded guest is an error rather than a silent
+/// wrong-arch bake — the container would only fail later, with an
+/// exec-format error. Publish builds select per platform the same way
+/// (see `crate::publish::commands::pipeline::select_guest_for_platform`).
+fn custom_build_guest() -> Result<&'static [u8]> {
+    let arch = std::env::var("PODBOX_GUEST_ARCH").ok();
+    match crate::guest::pick_guest(arch.as_deref()) {
+        Some(bytes) => Ok(bytes),
+        None => match arch.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            Some(wanted) => {
+                let embedded: Vec<&str> = crate::guest::PODBOX_GUEST_TABLE
+                    .iter()
+                    .map(|(a, _)| *a)
+                    .collect();
+                let embedded = if embedded.is_empty() {
+                    "<none>".to_string()
+                } else {
+                    embedded.join(", ")
+                };
+                Err(anyhow::anyhow!(
+                    "no podbox-guest embedded for PODBOX_GUEST_ARCH={wanted} \
+                     (embedded arches: {embedded}); rebuild podbox with \
+                     PODBOX_GUEST_ARCHES including {wanted} (and its musl \
+                     target installed) to embed it"
+                ))
+            }
+            None => Err(PodboxError::GuestBinaryUnavailable.into()),
+        },
+    }
+}
 
 fn run_build(
     config: &Config,
@@ -206,6 +255,7 @@ fn run_build(
     dry_run: bool,
     rebuild: bool,
     output: OutputFormat,
+    guest_bin: &'static [u8],
 ) -> Result<()> {
     let events = matches!(output, OutputFormat::Ndjson);
     let name = &config.container.name;
@@ -222,9 +272,8 @@ fn run_build(
         None
     };
 
-    // Guarded by `run()` for custom builds; prebuilt builds never reach here.
-    let guest_bin = crate::guest::PODBOX_GUEST.expect("custom build without embedded guest");
-
+    // Picked and validated by `run()` via `custom_build_guest`; prebuilt
+    // builds never reach here.
     let containerfile = containerfile::generate(config, "podbox-guest", env)?;
 
     if dry_run {
@@ -249,11 +298,16 @@ fn run_build(
         crate::VERSION,
         base_digest.as_deref(),
     );
-    if !rebuild {
+    // SM11: the shared build decision. Classification (lock read +
+    // digest probe) stays lazy — skipped entirely under `--rebuild`,
+    // exactly as before.
+    let cache_hit = !rebuild && {
         let lock = crate::lock::read(&lock_path)?;
         let current_digest = crate::podman::image_digest(&config.local_image_tag()).ok();
-        let cache = classify_image_cache(lock.as_ref(), &image_key, current_digest.as_deref());
-        if cache.is_hit() {
+        classify_image_cache(lock.as_ref(), &image_key, current_digest.as_deref()).is_hit()
+    };
+    match BuildPlan::decide(rebuild, cache_hit, None) {
+        BuildPlan::Cached => {
             if events {
                 crate::contract::emit_event(serde_json::json!({
                     "event": "done", "ok": true, "cached": true,
@@ -264,6 +318,7 @@ fn run_build(
             }
             return Ok(());
         }
+        BuildPlan::BuildLocal | BuildPlan::PullAndOverlay | BuildPlan::PullAndTag => {}
     }
 
     if events {
@@ -276,7 +331,10 @@ fn run_build(
             path: context_dir.clone(),
             source: e,
         })?;
-        let _ = std::fs::set_permissions(&context_dir, std::fs::Permissions::from_mode(0o700));
+        drop(std::fs::set_permissions(
+            &context_dir,
+            std::fs::Permissions::from_mode(0o700),
+        )); // best effort: permission hardening; real failures surface at use time
 
         std::fs::write(&containerfile_path, &containerfile).with_context(|| {
             format!(

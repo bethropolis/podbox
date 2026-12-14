@@ -54,7 +54,7 @@ fn config_get_roundtrip() {
 #[test]
 fn config_set_roundtrip() {
     let sb = Sandbox::new(&["alpha"]);
-    let path = sb.dir.join("podbox").join("alpha.toml");
+    let path = sb.dir.join("podbox").join("profiles").join("alpha.toml");
     std::fs::write(
         &path,
         format!(
@@ -168,8 +168,9 @@ fn config_validate_reports_lines() {
     );
 
     // Semantic break with a known line.
-    let bad = sb.dir.join("podbox").join("bad.toml");
-    let mut text = std::fs::read_to_string(sb.dir.join("podbox").join("alpha.toml")).unwrap();
+    let bad = sb.dir.join("podbox").join("profiles").join("bad.toml");
+    let mut text =
+        std::fs::read_to_string(sb.dir.join("podbox").join("profiles").join("alpha.toml")).unwrap();
     text = text.replace("[container]\n", "[container]\nmemory = \"bogus\"\n");
     let expected_line = text.lines().position(|l| l.contains("memory = ")).unwrap() + 1;
     std::fs::write(&bad, &text).unwrap();
@@ -189,7 +190,7 @@ fn config_validate_reports_lines() {
 
     // Syntax break: unlocated field, located position.
     std::fs::write(
-        sb.dir.join("podbox").join("broken.toml"),
+        sb.dir.join("podbox").join("profiles").join("broken.toml"),
         "[container\nname = 1\n",
     )
     .unwrap();
@@ -226,9 +227,14 @@ fn config_validate_accepts_a_positional_name() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("valid"));
 
     // A bad named definition fails on its own merits.
-    let mut text = std::fs::read_to_string(sb.dir.join("podbox").join("beta.toml")).unwrap();
+    let mut text =
+        std::fs::read_to_string(sb.dir.join("podbox").join("profiles").join("beta.toml")).unwrap();
     text = text.replace("[container]\n", "[container]\nmemory = \"bogus\"\n");
-    std::fs::write(sb.dir.join("podbox").join("beta.toml"), &text).unwrap();
+    std::fs::write(
+        sb.dir.join("podbox").join("profiles").join("beta.toml"),
+        &text,
+    )
+    .unwrap();
     let out = sb
         .cmd()
         .args(["config", "validate", "beta", "--output", "json"])

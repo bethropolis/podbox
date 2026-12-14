@@ -40,13 +40,15 @@ pub(super) fn spawn_stdin_watchdog() {
         return;
     };
 
-    let _ = std::process::Command::new(exe)
-        .arg("internal-stdin-watchdog")
-        .arg(std::process::id().to_string())
-        .stdin(std::process::Stdio::inherit())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    drop(
+        std::process::Command::new(exe) // best effort: detached stdin watchdog; a failed spawn only loses the watchdog, not the session
+            .arg("internal-stdin-watchdog")
+            .arg(std::process::id().to_string())
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn(),
+    );
 }
 
 /// Body of the `podbox internal-stdin-watchdog <pid>` subcommand.
@@ -59,20 +61,23 @@ pub(super) fn spawn_stdin_watchdog() {
 /// Public because `main` dispatches the hidden subcommand to it directly.
 pub fn run_stdin_watchdog(parent_pid: u32) -> Result<()> {
     use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-    use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, kill, sigaction};
+    use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
-    // Ignore SIGHUP/SIGINT: the terminal hangup that triggers us may also be
-    // delivered here; we must survive long enough to relay SIGTERM.
-    let ignore = SigAction::new(SigHandler::SigIgn, SaFlags::empty(), SigSet::empty());
-    // SAFETY: `SigIgn` installs no handler function — asking the kernel to
-    // ignore two signals is async-signal-safe and races nothing in this
-    // freshly exec'd single-threaded process. Neither std nor rustix offers
-    // a safe signal-disposition API.
-    #[allow(unsafe_code)]
-    unsafe {
-        let _ = sigaction(Signal::SIGHUP, &ignore);
-        let _ = sigaction(Signal::SIGINT, &ignore);
+    // Swallow SIGHUP/SIGINT into a flag this loop never reads: the terminal
+    // hangup that triggers us may also be delivered here, and we must survive
+    // long enough to relay SIGTERM. Installing a handler (rather than
+    // SIG_IGN) keeps the default disposition replaced either way; the poll
+    // below already tolerates the resulting EINTR. The handler holds its own
+    // Arc clone in the signal-hook registry, and `swallowed` stays alive for
+    // the whole function regardless.
+    let swallowed = Arc::new(AtomicBool::new(false));
+    for signal in [signal_hook::consts::SIGHUP, signal_hook::consts::SIGINT] {
+        if let Err(e) = signal_hook::flag::register(signal, Arc::clone(&swallowed)) {
+            tracing::warn!("watchdog: signal handler registration failed: {e}");
+        }
     }
 
     let Ok(raw_pid) = i32::try_from(parent_pid) else {
@@ -109,9 +114,9 @@ pub fn run_stdin_watchdog(parent_pid: u32) -> Result<()> {
                 if stdin_events.contains(PollFlags::POLLHUP)
                     || stdin_events.contains(PollFlags::POLLERR)
                 {
-                    let _ = kill(parent_pid, Signal::SIGTERM);
+                    let _ignored = kill(parent_pid, Signal::SIGTERM); // best effort: escalating teardown of the parent; it may already have exited
                     std::thread::sleep(std::time::Duration::from_secs(2));
-                    let _ = kill(parent_pid, Signal::SIGKILL);
+                    let _ignored = kill(parent_pid, Signal::SIGKILL); // best effort: escalating teardown of the parent; it may already have exited
                     std::process::exit(0);
                 }
             }

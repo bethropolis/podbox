@@ -63,8 +63,7 @@ fn group_for(check_name: &str) -> &'static str {
         | "/etc/subuid"
         | "/etc/subgid"
         | "loginctl linger"
-        | "embedded guest binary"
-        | "config layout" => "Host",
+        | "embedded guest binary" => "Host",
         "Quadlet files" | "orphaned snapshot" | "container state" | "memory" | "guest version"
         | "protocol" | "guest user" | "home ownership" | "guest locale" => "Container",
         _ => "Integration",
@@ -120,16 +119,17 @@ pub fn run_doctor(
     collect!(integration::check_host_exec(config));
     collect!(integration::check_hardware(config, env));
     collect!(integration::check_secrets(config));
-    collect!(host::check_config_layout(fix, yes));
     collect!(container::check_memory(config, fix, yes));
     collect!(container::check_guest_version(config));
     collect!(container::check_guest_user(config));
     collect!(container::check_home_ownership(config, env));
     collect!(container::check_guest_locale(config));
     collect!(container::check_guest_socket(config));
-    collect!(integration::check_toolchain());
+    collect!(integration::check_toolchain(config));
+    collect!(integration::check_terminal(config));
     collect!(integration::check_stale_sockets(config, fix, yes));
     collect!(container::check_orphaned_snapshots());
+    collect!(container::check_orphaned_projects());
     collect!(integration::check_dead_exports(fix, yes));
     collect!(integration::check_desktop_entries());
 

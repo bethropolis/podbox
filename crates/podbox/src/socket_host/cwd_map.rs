@@ -107,13 +107,12 @@ impl CwdMap {
 
         // Extra mounts carry `host:container[:options]` on the config side.
         for mount in &config.container.mounts.extra {
-            let parts: Vec<&str> = mount.split(':').collect();
-            if parts.len() < 2 || parts[1].is_empty() {
+            let Some(spec) = crate::config::MountSpec::parse(mount) else {
                 continue;
-            }
+            };
             pairs.push((
-                PathBuf::from(parts[1]),
-                canonicalized(&expand_host(parts[0], host_home)),
+                PathBuf::from(&spec.container),
+                canonicalized(&expand_host(&spec.host, host_home)),
             ));
         }
 

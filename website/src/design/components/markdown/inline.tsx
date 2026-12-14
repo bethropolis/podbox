@@ -45,7 +45,7 @@ function renderTokens(tokens: Token[]): React.ReactNode[] {
         out.push(
           <code
             key={key}
-            className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-mantle)] px-[0.35em] py-[0.1em] font-mono text-[0.86em] text-[var(--text-primary)] [overflow-wrap:anywhere]"
+            className="rounded-overlay border border-[var(--border)] bg-[var(--bg-mantle)] px-[0.35em] py-[0.1em] font-mono text-[0.86em] text-[var(--text-primary)] [overflow-wrap:anywhere]"
           >
             {token.text}
           </code>,

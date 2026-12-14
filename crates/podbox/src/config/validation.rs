@@ -84,6 +84,8 @@ impl Config {
 
         sections::network::validate_network(self, &mut errors);
 
+        sections::project::validate_project(self, &mut errors);
+
         sections::integration::validate_host_exec_allowlist(self, &mut errors);
 
         sections::security::validate_secrets(self, &mut errors);
@@ -97,6 +99,8 @@ impl Config {
         sections::integration::validate_dbus_talk(self, &mut warnings);
 
         sections::integration::validate_xdg_open(self, &mut errors);
+
+        sections::integration::validate_terminal(self, &mut errors);
 
         sections::integration::validate_dbus_switch(self, &mut errors);
 

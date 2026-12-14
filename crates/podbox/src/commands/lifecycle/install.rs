@@ -24,7 +24,7 @@ pub fn run_build(
     }
     podbox::build::run(config, env, xdg, dry_run, rebuild, output)?;
     if !dry_run {
-        let _ = podbox::history::record(&config.container.name, "build", "");
+        drop(podbox::history::record(&config.container.name, "build", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
         if config.lifecycle.quadlet && !matches!(output, podbox::cli::OutputFormat::Ndjson) {
             println!(
                 "\nRun `podbox enable {}` to install Quadlet files.",
@@ -100,7 +100,11 @@ pub fn run_enable(
         &podbox::ui::Ctx::new(yes, false, dry_run),
     )?;
     if !dry_run {
-        let _ = podbox::history::record(&config.container.name, "enable", "");
+        drop(podbox::history::record(
+            &config.container.name,
+            "enable",
+            "",
+        )); // best effort: history is telemetry; a failed write must not fail the operation it records
         println!("\nRun `podbox shell` to start and enter the container.");
     }
     Ok(())
@@ -113,6 +117,6 @@ pub fn run_disable(name: &str, dry_run: bool) -> Result<()> {
         return Ok(());
     }
     podbox::quadlet_install::uninstall(name)?;
-    let _ = podbox::history::record(name, "disable", "");
+    drop(podbox::history::record(name, "disable", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     Ok(())
 }

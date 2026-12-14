@@ -237,7 +237,7 @@ fn defaults_and_narrow_output_enums_are_unchanged() {
     let Command::Stats(args) = cli.command else {
         panic!("expected stats");
     };
-    assert!(matches!(args.output, TextJson::Text));
+    assert!(matches!(args.output, PublishFormat::Text));
 
     let cli = parsed(&["inspect"]);
     let Command::Inspect(args) = cli.command else {

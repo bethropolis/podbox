@@ -47,7 +47,7 @@ export function NavbarDrawer({ currentPath, version, isDark, onToggleTheme, onCl
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-[2px]"
+            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-field"
             aria-label="Close navigation menu"
           >
             <X className="w-4 h-4" />
@@ -83,7 +83,7 @@ export function NavbarDrawer({ currentPath, version, isDark, onToggleTheme, onCl
                   key={link.path}
                   href={withBase(link.path)}
                   onClick={onClose}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-[3px] text-xs font-medium transition-colors cursor-pointer ${
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-panel text-xs font-medium transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-[var(--accent-mauve)]/10 text-[var(--accent-mauve)] border border-[var(--accent-mauve)]/30 font-semibold'
                       : 'text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)]'
@@ -94,7 +94,7 @@ export function NavbarDrawer({ currentPath, version, isDark, onToggleTheme, onCl
                     <span>{link.label}</span>
                   </div>
                   {link.isStudio && (
-                    <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-[2px] bg-[var(--accent-mauve)] text-[var(--bg-crust)] font-bold">
+                    <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-field bg-[var(--accent-mauve)] text-[var(--bg-crust)] font-bold">
                       Try
                     </span>
                   )}
@@ -109,7 +109,7 @@ export function NavbarDrawer({ currentPath, version, isDark, onToggleTheme, onCl
               onClose();
               onOpenSearch();
             }}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-[3px] bg-[var(--bg-base)] border border-[var(--border)] text-xs text-[var(--text-subtext)]"
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-panel bg-[var(--bg-base)] border border-[var(--border)] text-xs text-[var(--text-subtext)]"
           >
             <Search className="w-3.5 h-3.5 text-[var(--accent-mauve)]" />
             <span>Search Documentation (⌘K)</span>
@@ -124,7 +124,7 @@ export function NavbarDrawer({ currentPath, version, isDark, onToggleTheme, onCl
               href="https://github.com/bethropolis/podbox"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between px-3 py-2 rounded-[2px] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)]"
+              className="flex items-center justify-between px-3 py-2 rounded-field text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)]"
             >
               <div className="flex items-center gap-2">
                 <GithubIcon className="w-3.5 h-3.5" />
@@ -136,7 +136,7 @@ export function NavbarDrawer({ currentPath, version, isDark, onToggleTheme, onCl
               href="https://crates.io/crates/podbox-cli"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between px-3 py-2 rounded-[2px] text-xs text-[var(--text-subtext)] hover:text-[var(--accent-peach)] hover:bg-[var(--bg-surface0)]"
+              className="flex items-center justify-between px-3 py-2 rounded-field text-xs text-[var(--text-subtext)] hover:text-[var(--accent-peach)] hover:bg-[var(--bg-surface0)]"
             >
               <div className="flex items-center gap-2">
                 <Package className="w-3.5 h-3.5" />

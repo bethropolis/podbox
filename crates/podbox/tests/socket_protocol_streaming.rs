@@ -77,7 +77,7 @@ fn stream_capability_is_rejected_when_host_exec_is_disabled() {
 fn streamed_binary_output_arrives_byte_identical() {
     let (mut c, h) = start(enabled_config(), Arc::default());
     send(&mut c, &hello_streaming());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     // The shell binary's first KiB is not valid UTF-8: a lossy conversion
     // would corrupt these bytes.
     let expected = std::fs::read("/bin/sh").unwrap()[..1024].to_vec();
@@ -101,7 +101,7 @@ fn streamed_binary_output_arrives_byte_identical() {
 fn streamed_large_output_uses_many_frames_and_stays_complete() {
     let (mut c, h) = start(enabled_config(), Arc::default());
     send(&mut c, &hello_streaming());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     let (chunks, code, _) = run_streamed(
         &mut c,
         "sh",
@@ -142,7 +142,7 @@ fn streamed_signal_death_reports_the_shell_convention_code() {
         );
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_streaming());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     let (_, code, signal) = run_streamed(&mut c, "selfterm", vec![]);
     assert_eq!(code, 143);
     assert_eq!(signal, Some(15));
@@ -155,7 +155,7 @@ fn unstreamed_guest_still_gets_buffered_frames() {
     // gets exactly the historical framing: one stdout frame, one done.
     let (mut c, h) = start(enabled_config(), Arc::default());
     send(&mut c, &hello(&[CAP_HOST_EXEC]));
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     send(
         &mut c,
         &GuestMessage::HostExec {

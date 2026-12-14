@@ -165,6 +165,35 @@ determined by `argv[0]`:
 If the socket is absent at startup, the daemon logs a warning and exits cleanly.
 The container continues running without integration — this is intentional.
 
+### Idle shutdown sequence
+
+Idle shutdown is guest-driven end to end (the host never probes; the
+deprecated `check_idle` host message is unused):
+
+```
+guest daemon            host (podbox serve)              systemd
+     |                        |                            |
+  idle timer fires,           |                            |
+  /proc scan + confirm        |                            |
+  find no user processes      |                            |
+     |--- IdleTimeout ------->|  (negotiated, timeout > 0) |
+     |                        |--- systemctl stop name --->|
+     |                        |    unit + container stop   |
+     |  exits (Shutdown)      |                            |
+     |                        |  socket-activated only:    |
+     |                        |  SIGTERM to self           |
+     |                        |  accept loop sees flag,    |
+     |                        |  drops listener, joins     |
+     |                        |  connection threads        |
+     |                        |  run() returns -> exit 0   |--- next connection
+     |                        |                            |    re-activates host
+```
+
+A manually bound host (not socket-activated) skips the self-termination
+step and stays resident — it has no re-launch mechanism. The host signals
+itself rather than exiting from the connection thread, so the accept loop
+drains connections before the process ends.
+
 ## UID Mapping
 
 `UserNS=keep-id` maps your host IDs to the same numbers inside the container:
@@ -239,6 +268,41 @@ the rest.
   desktop entries all derive from one TOML definition.
 
 </details>
+
+## Provision Step States
+
+Each `[[provision]]` step carries a persisted stamp (recipe hash +
+outcome) under the container home, and `podbox provision status`
+classifies every declared step from the stamps alone — readable with
+the container stopped:
+
+| State | Meaning |
+|---|---|
+| `pending` | No stamp for the step yet. |
+| `running` | Stamp says the current recipe started; outcome not recorded. |
+| `applied` | Stamp says the current recipe succeeded. |
+| `failed` | Stamp says the current recipe failed. |
+| `stale` | A stamp exists, but the recipe hash differs from the stamp's — any prior outcome. |
+| `orphaned` | A stamp exists for a step no longer declared. |
+| `unknown` | The stamp directory exists but cannot be read. |
+
+Transitions while running a step:
+
+```
+                 Start            Succeed            Fail
+pending/stale/failed/ ────────▶ running ────────▶ applied
+applied (--force)                │
+                                 └──────────────▶ failed
+
+recipe edit (hash changes) ──▶ applied/running/failed classified stale
+```
+
+The run plan follows from the classification: `pending` and `stale`
+run, `applied` is skipped (unless `--force` re-runs everything),
+`orphaned` never runs, and `--step NAME` restricts to the named steps.
+`applied_at` is the stored success time; editing `timeout` or
+`on_failure` does not change the hash (they change how a step runs, not
+what it produces), so it never makes a step stale.
 
 ## Exit Codes
 

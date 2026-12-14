@@ -32,7 +32,7 @@ const GPU_CHOICES = [
 // One shared input style so the controls read as a single form rather than a
 // pile of differently-weighted widgets.
 const inputClass =
-  'w-full px-3 py-2 bg-[var(--bg-base)] border border-[var(--border)] rounded-[2px] font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-mauve)] focus:ring-1 focus:ring-[var(--accent-mauve)]/30 transition-colors';
+  'w-full px-3 py-2 bg-[var(--bg-base)] border border-[var(--border)] rounded-field font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-mauve)] focus:ring-1 focus:ring-[var(--accent-mauve)]/30 transition-colors';
 
 function groupLabel(children: React.ReactNode) {
   return (
@@ -115,7 +115,7 @@ export function ConfigPlayground(_props: ConfigPlaygroundProps) {
        it; the output now hugs its code and follows the form down the page. */
     <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-5 items-start font-sans">
         {/* Controls */}
-        <div className="border border-[var(--border)] rounded-[3px] bg-[var(--bg-mantle)] p-5 sm:p-7 space-y-7">
+        <div className="border border-[var(--border)] rounded-panel bg-[var(--bg-mantle)] p-5 sm:p-7 space-y-7">
           <div className="space-y-5">
             {groupLabel('The basics')}
             <div className="h-px bg-[var(--border)]" />
@@ -147,7 +147,7 @@ export function ConfigPlayground(_props: ConfigPlaygroundProps) {
                   onClick={() => setDistro(d)}
                   type="button"
                   aria-pressed={distro === d}
-                  className={`px-2 py-2 rounded-[2px] border text-center cursor-pointer capitalize font-mono text-xs transition-colors ${
+                  className={`px-2 py-2 rounded-field border text-center cursor-pointer capitalize font-mono text-xs transition-colors ${
                     distro === d
                       ? 'border-[var(--accent-mauve)] bg-[var(--accent-mauve)]/10 text-[var(--accent-mauve)] font-bold'
                       : 'border-[var(--border)] bg-[var(--bg-base)] text-[var(--text-subtext)] hover:border-[var(--border-focus)]'
@@ -256,7 +256,7 @@ export function ConfigPlayground(_props: ConfigPlaygroundProps) {
                   onClick={() => setGpu(value)}
                   type="button"
                   aria-pressed={gpu === value}
-                  className={`px-2 py-2 text-center rounded-[2px] border cursor-pointer text-xs transition-colors ${
+                  className={`px-2 py-2 text-center rounded-field border cursor-pointer text-xs transition-colors ${
                     gpu === value
                       ? 'border-[var(--accent-mauve)] bg-[var(--accent-mauve)]/10 text-[var(--accent-mauve)] font-bold'
                       : 'border-[var(--border)] bg-[var(--bg-base)] text-[var(--text-subtext)] hover:border-[var(--border-focus)]'
@@ -270,7 +270,7 @@ export function ConfigPlayground(_props: ConfigPlaygroundProps) {
         </div>
 
         {/* Output */}
-        <div className="lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] border border-[var(--border)] rounded-[3px] bg-[var(--bg-base)] flex flex-col overflow-hidden">
+        <div className="lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] border border-[var(--border)] rounded-panel bg-[var(--bg-base)] flex flex-col overflow-hidden">
           <div className="shrink-0 flex items-center justify-between gap-3 px-5 sm:px-6 py-3.5 border-b border-[var(--border)]">
             <div className="flex items-center gap-2 text-sm">
               <SlidersHorizontal className="w-4 h-4 text-[var(--accent-green)] shrink-0" />

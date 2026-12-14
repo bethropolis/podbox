@@ -55,7 +55,7 @@ pub fn run_recover(
     }
     println!();
     // Nothing here deletes home or config; that stays with `remove`.
-    let _ = name;
+    let _ = name; // best effort: the name is only carried by the printed plan steps above
 
     // 1 — systemd bookkeeping.
     if confirmed(&opts, "Reload systemd and reset failed units?") {
@@ -99,13 +99,18 @@ pub fn run_recover(
             ui::ok("Stale container handle removed");
         }
         ui::step("Stopping...");
-        let _ = podbox::systemd::stop_unit(name);
+        // Best-effort: the start below is the step that must succeed, and
+        // its error names the unit if the stop left it running — but say
+        // so here too, since recovery is exactly when the user is watching.
+        if let Err(e) = podbox::systemd::stop_unit(name) {
+            eprintln!("Warning: failed to stop '{name}' before restart: {e:#}");
+        }
         ui::step("Starting...");
         podbox::systemd::start_unit(name)?;
         ui::ok(&format!("Container '{name}' started"));
     }
 
     ui::ok("Recovery complete. If problems persist: podbox doctor / podbox logs");
-    let _ = podbox::history::record(name, "recover", "");
+    drop(podbox::history::record(name, "recover", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     Ok(())
 }

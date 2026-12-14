@@ -65,7 +65,7 @@ export function StudioImport({ st, onClose }: StudioImportProps) {
           <button
             onClick={() => fileRef.current?.click()}
             type="button"
-            className="px-3 py-1.5 rounded-[2px] bg-[var(--bg-crust)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-field bg-[var(--bg-crust)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>Choose .toml file</span>
@@ -74,7 +74,7 @@ export function StudioImport({ st, onClose }: StudioImportProps) {
             onClick={onApply}
             type="button"
             disabled={!text.trim()}
-            className="px-4 py-1.5 rounded-[2px] bg-[var(--accent-mauve)] text-[var(--bg-crust)] font-semibold text-xs transition-colors cursor-pointer disabled:opacity-40 hover:opacity-95"
+            className="px-4 py-1.5 rounded-field bg-[var(--accent-mauve)] text-[var(--bg-crust)] font-semibold text-xs transition-colors cursor-pointer disabled:opacity-40 hover:opacity-95"
           >
             Import into Studio
           </button>
@@ -91,7 +91,7 @@ export function StudioImport({ st, onClose }: StudioImportProps) {
           spellCheck={false}
           placeholder={'[image]\nbase = "fedora:44"\n\n[container]\nname = "dev"'}
           rows={12}
-          className="w-full rounded-[2px] bg-[var(--bg-crust)] border border-[var(--border)] p-3 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-mauve)] resize-y"
+          className="w-full rounded-field bg-[var(--bg-crust)] border border-[var(--border)] p-3 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-mauve)] resize-y"
         />
         {error && (
           <p className="text-xs text-[var(--accent-red)] whitespace-pre-line">{error}</p>

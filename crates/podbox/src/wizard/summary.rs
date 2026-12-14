@@ -74,7 +74,11 @@ pub(super) fn print_summary(config: &Config, name: &str) {
     );
     let extras = [
         config.integration.notify.then_some("notify"),
-        config.integration.clipboard.then_some("clipboard"),
+        config
+            .integration
+            .clipboard
+            .allows_set()
+            .then_some("clipboard"),
         config.integration.xdg_open.enabled.then_some("xdg_open"),
         config.integration.ssh_agent.then_some("ssh_agent"),
         config.integration.git_identity.then_some("git_identity"),
@@ -202,11 +206,142 @@ fn hardware_summary(config: &Config) -> String {
     .join(", ")
 }
 
-pub(super) fn preview_and_confirm(toml: &str) -> bool {
-    println!("{toml}\n");
-    dialoguer::Confirm::with_theme(&dialoguer::theme::ColorfulTheme::default())
-        .with_prompt("Write to config file?")
-        .default(true)
-        .interact()
-        .expect("failed to get confirmation")
+/// Render the reach summary shown before the review: what this config
+/// lets the container touch on the host, and (for the big switches) what
+/// it keeps off. Hand-rolled from config fields — the doctor's exposure
+/// summary (`commands/runtime/doctor/exposure.rs`) lives in the binary
+/// crate and prints rather than computing, so it cannot be reused from
+/// the library wizard; keep the two in sync by eye.
+pub(super) fn print_reach_summary(config: &Config) {
+    let mut can: Vec<String> = Vec::new();
+    let mut cannot: Vec<String> = Vec::new();
+
+    if config.integration.wayland {
+        can.push("the Wayland display socket".to_string());
+    } else {
+        cannot.push("the Wayland display".to_string());
+    }
+    if config.integration.audio {
+        can.push("the PipeWire/PulseAudio socket".to_string());
+    } else {
+        cannot.push("host audio".to_string());
+    }
+    if config.integration.dbus {
+        let talk = config.dbus_effective_talk();
+        can.push(format!(
+            "the host D-Bus session bus (talk list: {})",
+            if talk.is_empty() {
+                "none".to_string()
+            } else {
+                talk.join(", ")
+            }
+        ));
+    } else {
+        cannot.push("the D-Bus session bus".to_string());
+    }
+    if config.integration.gpu != GpuMode::Disabled {
+        can.push(format!("the GPU ({:?})", config.integration.gpu));
+    }
+    if config.integration.notify {
+        can.push("host notifications".to_string());
+    }
+    match config.integration.clipboard {
+        crate::config::ClipboardAccess::Off => {}
+        crate::config::ClipboardAccess::WriteOnly => {
+            can.push("the host clipboard (write-only)".to_string());
+        }
+        crate::config::ClipboardAccess::Full => {
+            can.push("the host clipboard (read and write)".to_string());
+        }
+    }
+    if config.integration.xdg_open.enabled {
+        can.push(format!(
+            "host URI handlers via xdg-open ({})",
+            config.integration.xdg_open.scheme_list().join(", ")
+        ));
+    }
+    if config.integration.ssh_agent {
+        can.push("the SSH agent socket".to_string());
+    }
+    if config.integration.gpg_agent {
+        can.push("the GPG agent socket".to_string());
+    }
+    if config.integration.git_identity {
+        can.push("the host git identity (user.name/user.email)".to_string());
+    }
+    for mount in &config.container.mounts.extra {
+        can.push(format!("host path {mount}"));
+    }
+    for (name, value) in xdg_dir_entries(config) {
+        if value.is_enabled() {
+            let mode = match value {
+                crate::config::XdgDirValue::Detailed {
+                    read_write: true, ..
+                } => "read-write",
+                _ => "read-only",
+            };
+            can.push(format!("~/{name} ({mode})"));
+        }
+    }
+    let hardware = hardware_summary(config);
+    if !hardware.is_empty() {
+        can.push(format!("hardware devices: {hardware}"));
+    }
+    if config.integration.host_exec.enabled {
+        let aliases = config
+            .integration
+            .host_exec
+            .allowlist
+            .as_ref()
+            .map(|list| list.keys().cloned().collect::<Vec<_>>().join(", "))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "(none allowed)".to_string());
+        can.push(format!("run host commands: {aliases}"));
+    } else {
+        cannot.push("run commands on the host (host-exec off)".to_string());
+    }
+    match config.network.effective_mode() {
+        NetworkMode::Host => can.push("the host network namespace".to_string()),
+        NetworkMode::None => cannot.push("any network".to_string()),
+        mode => {
+            let ports = if config.network.ports.is_empty() {
+                "no published ports".to_string()
+            } else {
+                format!("published ports {}", config.network.ports.join(", "))
+            };
+            can.push(format!("network mode {mode} ({ports})"));
+        }
+    }
+    if !config.project.mount.is_unset() {
+        can.push(format!(
+            "the project root (mount: {})",
+            config.project.mount.as_str()
+        ));
+    }
+
+    println!("\nThis container CAN reach:");
+    if can.is_empty() {
+        println!("  (nothing beyond its own home directory)");
+    } else {
+        for line in &can {
+            println!("  • {line}");
+        }
+    }
+    if !cannot.is_empty() {
+        println!("It cannot reach: {}", cannot.join("; "));
+    }
+    println!();
+}
+
+fn xdg_dir_entries(config: &Config) -> [(&'static str, &crate::config::XdgDirValue); 7] {
+    let dirs = &config.integration.xdg_dirs;
+    [
+        ("Documents", &dirs.documents),
+        ("Downloads", &dirs.downloads),
+        ("Pictures", &dirs.pictures),
+        ("Music", &dirs.music),
+        ("Videos", &dirs.videos),
+        ("Desktop", &dirs.desktop),
+        ("Projects", &dirs.projects),
+    ]
 }

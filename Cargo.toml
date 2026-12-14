@@ -18,7 +18,7 @@ thiserror   = "2.0"
 nix         = { version = "0.31.3", features = [
     "process", "signal", "fs", "poll", "user", "socket", "uio",
 ] }
-rustix      = { version = "1.1", features = ["process", "termios", "pty"] }
+rustix      = { version = "1.1", features = ["process", "termios", "pty", "net", "event", "pipe"] }
 signal-hook = "0.4"
 usage-rs        = { version = "7.5.0" }
 toml            = "0.8"
@@ -36,7 +36,14 @@ shell-words     = "1.1.1"
 owo-colors      = { version = "4.3.0", features = ["supports-colors"] }
 fd-lock              = "4.0.4"
 tracing              = "0.1.44"
-tracing-subscriber   = { version = "0.3.23", features = ["env-filter", "fmt", "registry"] }
+# No "env-filter" here on purpose: it pulls regex-class deps into every
+# workspace crate, and the guest is embedded into every image. The host
+# CLI opts in additively in crates/podbox/Cargo.toml. Note cargo feature
+# unification: a workspace-wide build turns env-filter on for the guest
+# artifact too, but the shipped guest is built by the nested
+# `cargo build -p podbox-guest` in crates/podbox/build.rs, where
+# unification is guest-only and env-filter stays off.
+tracing-subscriber   = { version = "0.3.23", features = ["fmt", "registry"] }
 tracing-journald     = "0.3.2"
 base64               = "0.22"
 flate2               = "1.1"
@@ -69,6 +76,16 @@ module_name_repetitions = "allow"
 missing_errors_doc      = "allow"
 missing_panics_doc      = "allow"
 must_use_candidate      = "allow"
+# Print output is the CLI contract (data commands, dry-run previews,
+# wizard UI): modules expect these per-module instead of converting.
+# `let _ =` on a must_use value is banned; use `drop(...)` (or a
+# `_best_effort` binding) so the discard is explicit.
+print_stdout          = "warn"
+print_stderr          = "warn"
+let_underscore_must_use = "warn"
+# NOTE: podbox-guest and podbox-protocol duplicate their lint tables
+# manually and intentionally do not inherit these three: guest prints
+# are functional stdout for interceptors, and protocol is pure.
 
 # Noisy lints, opt out individually
 assert_is_empty            = "allow"

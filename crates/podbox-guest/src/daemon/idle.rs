@@ -6,13 +6,7 @@ use nix::poll::PollFlags;
 
 use super::services;
 
-const EXCLUDED_COMMS: &[&str] = &[
-    "podbox-guest",
-    "podmgr-guest",
-    "podman-init",
-    "catatonit",
-    "tini",
-];
+const EXCLUDED_COMMS: &[&str] = &["podbox-guest", "podman-init", "catatonit", "tini"];
 
 /// Open a pidfd for a given PID (Linux 5.3+).
 ///

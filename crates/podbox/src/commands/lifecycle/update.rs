@@ -55,11 +55,14 @@ pub fn run_update(
     }
 
     println!("Restarting container...");
-    let ctx = crate::ctx::Ctx { dry_run: false };
+    let ctx = crate::ctx::Ctx {
+        dry_run: false,
+        project_origin: false,
+    };
     Runtime::for_config(config).restart(&ctx, config)?;
 
     println!("Update complete.");
-    let _ = podbox::history::record(name, "update", "");
+    drop(podbox::history::record(name, "update", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     Ok(())
 }
 

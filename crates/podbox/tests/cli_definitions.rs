@@ -35,7 +35,7 @@ fn find_definition_prints_path() {
 
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let expected = sb.dir.join("podbox").join("myenv.toml");
+    let expected = sb.dir.join("podbox").join("profiles").join("myenv.toml");
     assert_eq!(stdout.trim(), expected.display().to_string());
 }
 

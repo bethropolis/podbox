@@ -72,7 +72,7 @@ export function Dialog({ open, onClose, title, children, actions, size = 'sm' }:
         size === 'md' ? 'w-full max-w-xl' : 'w-full max-w-md'
       }`}
     >
-      <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain scrollbar-slim rounded-[3px] bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl">
+      <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain scrollbar-slim rounded-panel bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl">
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--border)]">
           <div className="text-sm font-bold text-[var(--text-primary)]">{title}</div>
           <button
@@ -136,7 +136,7 @@ export function ConfirmDialog({
             autoFocus
             onClick={onClose}
             type="button"
-            className="px-3 py-1.5 rounded-[2px] bg-[var(--bg-crust)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            className="px-3 py-1.5 rounded-field bg-[var(--bg-crust)] border border-[var(--border)] text-xs text-[var(--text-subtext)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             {cancelLabel}
           </button>
@@ -146,7 +146,7 @@ export function ConfirmDialog({
               onClose();
             }}
             type="button"
-            className={`px-3 py-1.5 rounded-[2px] font-semibold text-xs transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 rounded-field font-semibold text-xs transition-colors cursor-pointer ${
               danger
                 ? 'bg-[var(--accent-red)]/10 border border-[var(--accent-red)]/50 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/20'
                 : 'bg-[var(--accent-mauve)] text-[var(--bg-crust)] hover:opacity-95'

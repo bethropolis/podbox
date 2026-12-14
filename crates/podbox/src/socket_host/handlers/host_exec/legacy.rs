@@ -130,7 +130,7 @@ pub(in crate::socket_host) fn stream_child_output(
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         if done_rx.recv_timeout(timeout).is_err() {
-            let _ = kill(pid, Signal::SIGKILL);
+            let _ignored = kill(pid, Signal::SIGKILL); // best effort: teardown kill; the child may already have exited and wait() reaps it
         }
     });
 
@@ -151,7 +151,7 @@ pub(in crate::socket_host) fn stream_child_output(
         total = total.saturating_add(payload.len() as u64);
         if total > max_bytes {
             tracing::warn!("host-exec: output exceeded {max_bytes} bytes, killing child");
-            let _ = kill(Pid::from_raw(child.id().cast_signed()), Signal::SIGKILL);
+            let _ignored = kill(Pid::from_raw(child.id().cast_signed()), Signal::SIGKILL); // best effort: teardown kill; the child may already have exited and wait() reaps it
             write_frame(
                 stream,
                 &HostMessage::HostExecStderr {
@@ -160,7 +160,7 @@ pub(in crate::socket_host) fn stream_child_output(
             )?;
             // Reap the killed child; unread pipe data dies with the
             // readers, which exit on EOF by themselves.
-            let _ = child.wait()?;
+            child.wait()?; // best effort: reap after kill; the failure path is already being reported
             write_frame(
                 stream,
                 &HostMessage::HostExecDone {
@@ -168,7 +168,7 @@ pub(in crate::socket_host) fn stream_child_output(
                     signal: None,
                 },
             )?;
-            let _ = done_tx.send(());
+            let _ignored = done_tx.send(()); // best effort: the receiver may already be gone; there is nothing to recover
             return Ok(());
         }
         write_frame(
@@ -180,7 +180,7 @@ pub(in crate::socket_host) fn stream_child_output(
         )?;
     }
     let status = child.wait()?;
-    let _ = done_tx.send(());
+    let _ignored = done_tx.send(()); // best effort: the receiver may already be gone; there is nothing to recover
     let (exit_code, signal) = exit_code_and_signal(&status);
     write_frame(stream, &HostMessage::HostExecDone { exit_code, signal })?;
     Ok(())
@@ -199,7 +199,7 @@ fn pump_pipe<R: std::io::Read + Send + 'static>(
         loop {
             match pipe.read(&mut buf) {
                 Ok(0) => {
-                    let _ = tx.send(eof);
+                    let _ignored = tx.send(eof); // best effort: the receiver may already be gone; there is nothing to recover
                     return;
                 }
                 Ok(n) => {
@@ -208,7 +208,7 @@ fn pump_pipe<R: std::io::Read + Send + 'static>(
                     }
                 }
                 Err(_) => {
-                    let _ = tx.send(eof);
+                    let _ignored = tx.send(eof); // best effort: the receiver may already be gone; there is nothing to recover
                     return;
                 }
             }

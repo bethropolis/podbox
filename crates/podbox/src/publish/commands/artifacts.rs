@@ -16,8 +16,15 @@ pub(super) struct BuildContext {
     pub(super) containerfile: PathBuf,
 }
 
-/// Emit the build context (Containerfile + guest binary) to a temp dir.
-pub(super) fn emit_context(containerfile: &str, name: &str) -> Result<BuildContext, PodboxError> {
+/// Emit one platform's build context (Containerfile + the guest binary
+/// selected for that platform) to a temp dir. The caller picks `guest`
+/// per platform (see `pipeline::select_guest_for_platform`) and keeps
+/// the returned context alive for the whole build.
+pub(super) fn emit_context(
+    containerfile: &str,
+    name: &str,
+    guest: &[u8],
+) -> Result<BuildContext, PodboxError> {
     // Defense in depth: names were already validated during resolution.
     build_context::validate_name(name)?;
     let dir = tempfile::Builder::new()
@@ -26,9 +33,7 @@ pub(super) fn emit_context(containerfile: &str, name: &str) -> Result<BuildConte
         .map_err(publish_build_failed)?;
     let path = dir.path().join(name);
     std::fs::write(&path, containerfile).map_err(publish_build_failed)?;
-    if let Some(guest) = crate::guest::PODBOX_GUEST {
-        std::fs::write(dir.path().join("podbox-guest"), guest).map_err(publish_build_failed)?;
-    }
+    std::fs::write(dir.path().join("podbox-guest"), guest).map_err(publish_build_failed)?;
     Ok(BuildContext {
         dir,
         containerfile: path,
@@ -54,7 +59,7 @@ mod tests {
 
     #[test]
     fn emitted_context_survives_until_the_builder_is_done() {
-        let ctx = emit_context("FROM alpine:latest\n", "Containerfile").unwrap();
+        let ctx = emit_context("FROM alpine:latest\n", "Containerfile", b"fake-guest").unwrap();
         assert!(ctx.dir.path().join("Containerfile").is_file());
         assert!(ctx.dir.path().join("podbox-guest").is_file());
         assert_eq!(ctx.containerfile, ctx.dir.path().join("Containerfile"));
@@ -62,7 +67,7 @@ mod tests {
 
     #[test]
     fn emitted_context_uses_the_configured_name() {
-        let ctx = emit_context("FROM alpine:latest\n", "Dockerfile.custom").unwrap();
+        let ctx = emit_context("FROM alpine:latest\n", "Dockerfile.custom", b"fake-guest").unwrap();
         assert!(ctx.containerfile.is_file());
         assert!(ctx.containerfile.ends_with("Dockerfile.custom"));
         assert!(!ctx.dir.path().join("Containerfile").exists());
@@ -70,8 +75,19 @@ mod tests {
     }
 
     #[test]
+    fn emitted_context_carries_the_selected_guest_verbatim() {
+        // Per-platform selection: the context must bake exactly the bytes
+        // chosen for its platform, never another arch's guest.
+        let ctx = emit_context("FROM alpine:latest\n", "Containerfile", b"arm64-guest").unwrap();
+        assert_eq!(
+            std::fs::read(ctx.dir.path().join("podbox-guest")).unwrap(),
+            b"arm64-guest"
+        );
+    }
+
+    #[test]
     fn invalid_containerfile_name_fails_before_io() {
-        let err = emit_context("FROM x\n", "../escape").unwrap_err();
+        let err = emit_context("FROM x\n", "../escape", b"fake-guest").unwrap_err();
         assert!(matches!(err, PodboxError::ContainerfileNameInvalid { .. }));
     }
 }

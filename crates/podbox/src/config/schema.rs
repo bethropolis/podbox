@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use super::defaults::EMBEDDED_DEFAULT;
 use super::types::{
-    ContainerConfig, DbusConfig, DotfilesConfig, ImageConfig, IntegrationConfig, LifecycleConfig,
-    NetworkConfig, ProvisionStep, SecurityConfig, StorageConfig, SystemdConfig, WaylandConfig,
+    ContainerConfig, ContainerName, DbusConfig, DotfilesConfig, ImageConfig, IntegrationConfig,
+    LifecycleConfig, NetworkConfig, ProjectConfig, ProvisionStep, SecurityConfig, StorageConfig,
+    SystemdConfig, WaylandConfig,
 };
 
 mod integration_policy;
@@ -67,6 +68,20 @@ pub struct Config {
     pub lifecycle: LifecycleConfig,
     #[serde(default, skip_serializing_if = "SystemdConfig::is_default")]
     pub systemd: SystemdConfig,
+    #[serde(default, skip_serializing_if = "ProjectConfig::is_default")]
+    pub project: ProjectConfig,
+    /// Project root stamped by host-side resolution when (and only when)
+    /// the definition came from a `.podbox.toml` file. Never serialized:
+    /// it is a host fact (like the codegen `HostEnv`), threaded through the
+    /// config so codegen stays a pure function of its inputs. `None` for
+    /// profiles, embedded defaults and Studio-built configs.
+    #[serde(skip)]
+    pub project_root: Option<std::path::PathBuf>,
+    /// Whether resolution classified this definition as project-origin
+    /// (locator-chosen `.podbox.toml`). Drives the `[project].mount`
+    /// default; see `ProjectConfig::effective_mount`.
+    #[serde(skip)]
+    pub project_origin: bool,
     /// Dotted leaf paths present in the definition file (after `extends`
     /// merging, so profile values count as user values). Image labels only
     /// fill fields the user never set; see `labels::apply_defaults`.
@@ -94,8 +109,13 @@ impl Config {
     ///
     /// Not the config's file name: `work.toml` may set `name = "dev"`, and the
     /// runtime name is the one that must be used everywhere after load.
-    pub fn runtime_name(&self) -> &str {
-        &self.container.name
+    pub fn runtime_name(&self) -> ContainerName {
+        // `container.name` is validated when a `Config` is loaded
+        // (`Config::parse`/`load` run validation, and derived project
+        // names are valid by construction), so parsing here cannot fail
+        // for a loaded config.
+        ContainerName::parse(&self.container.name)
+            .expect("container.name is validated when a Config is loaded")
     }
 
     /// Local image repository, `localhost/podbox-<image.name>`. Keyed on

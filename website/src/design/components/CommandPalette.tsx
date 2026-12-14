@@ -66,7 +66,7 @@ function Highlighted({ text, terms }: { text: string; terms: string[] }) {
     <>
       {highlightParts(text, terms).map((p, i) =>
         p.match ? (
-          <mark key={i} className="rounded-[2px] bg-[var(--accent-mauve)]/20 px-px text-inherit">
+          <mark key={i} className="rounded-field bg-[var(--accent-mauve)]/20 px-px text-inherit">
             {p.text}
           </mark>
         ) : (

@@ -89,7 +89,7 @@ pub fn push_raw(lines: &mut Vec<String>, warnings: &mut Vec<String>, key: &str, 
     match raw(value) {
         Ok(escaped) => {
             let mut line = String::with_capacity(key.len() + escaped.len() + 1);
-            let _ = write!(line, "{key}={escaped}");
+            let _written = write!(line, "{key}={escaped}"); // best effort: writing to an in-memory String cannot fail
             lines.push(line);
         }
         Err(e) => warnings.push(format!("skipping {key}= line: {e}")),
@@ -101,7 +101,7 @@ pub fn push_word(lines: &mut Vec<String>, warnings: &mut Vec<String>, key: &str,
     match word(value) {
         Ok(escaped) => {
             let mut line = String::with_capacity(key.len() + escaped.len() + 1);
-            let _ = write!(line, "{key}={escaped}");
+            let _written = write!(line, "{key}={escaped}"); // best effort: writing to an in-memory String cannot fail
             lines.push(line);
         }
         Err(e) => warnings.push(format!("skipping {key}= line: {e}")),

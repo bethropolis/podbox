@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A named, ready-to-use configuration template.
 pub struct Profile {
@@ -10,19 +10,30 @@ pub struct Profile {
 
 /// List all available profiles (bundled + user-defined).
 pub fn all() -> Vec<Profile> {
+    all_at(&user_profiles_dir())
+}
+
+/// [`all`] with the user-profiles directory supplied by the caller, so
+/// tests can seed an isolated profiles dir instead of mutating `HOME`.
+pub fn all_at(dir: &Path) -> Vec<Profile> {
     let mut profiles = vec![cachy(), fedora(), ubuntu(), dev()];
-    profiles.extend(user_profiles());
+    profiles.extend(user_profiles_at(dir));
     profiles
 }
 
 /// Find a profile by name (case-insensitive).
 ///
-/// User configs in `~/.config/podbox/profiles/` (plus legacy root-level
-/// configs not yet migrated) win over bundled profiles of the same name, so
-/// `podbox create dev` uses your `dev.toml` instead of the bundled template.
+/// User configs in `~/.config/podbox/profiles/` win over bundled profiles
+/// of the same name, so `podbox create dev` uses your `dev.toml` instead of
+/// the bundled template.
 pub fn find(name: &str) -> Option<Profile> {
+    find_at(&user_profiles_dir(), name)
+}
+
+/// [`find`] with the user-profiles directory supplied by the caller.
+pub fn find_at(dir: &Path, name: &str) -> Option<Profile> {
     let lower = name.to_lowercase();
-    user_profiles()
+    user_profiles_at(dir)
         .into_iter()
         .chain([cachy(), fedora(), ubuntu(), dev()])
         .find(|p| p.name == lower)
@@ -43,12 +54,11 @@ fn user_profiles_dir() -> PathBuf {
     crate::config::config_dir().join("profiles")
 }
 
-fn user_profiles() -> Vec<Profile> {
-    let dir = user_profiles_dir();
+/// User profiles found in `dir` (every `.toml` file, named by its stem).
+pub fn user_profiles_at(dir: &Path) -> Vec<Profile> {
     let mut profiles = Vec::new();
-    let mut seen = std::collections::HashSet::new();
     if dir.is_dir()
-        && let Ok(entries) = std::fs::read_dir(&dir)
+        && let Ok(entries) = std::fs::read_dir(dir)
     {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -59,7 +69,6 @@ fn user_profiles() -> Vec<Profile> {
                     .file_stem()
                     .map(|s| s.to_string_lossy().to_lowercase())
                     .unwrap_or_default();
-                seen.insert(name.clone());
                 profiles.push(Profile {
                     label: name.clone(),
                     description: format!("User-defined profile ({name})"),
@@ -67,26 +76,6 @@ fn user_profiles() -> Vec<Profile> {
                     name,
                 });
             }
-        }
-    }
-    // Legacy root-level configs count as user profiles too until `podbox
-    // migrate` moves them; canonical profiles/ wins on stem collision.
-    for legacy in crate::config::find_legacy_root_configs() {
-        let name = legacy
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        if seen.contains(&name) {
-            continue;
-        }
-        if let Ok(content) = std::fs::read_to_string(&legacy) {
-            seen.insert(name.clone());
-            profiles.push(Profile {
-                label: name.clone(),
-                description: format!("User-defined profile ({name}, legacy path)"),
-                toml: content,
-                name,
-            });
         }
     }
     profiles
@@ -130,5 +119,10 @@ fn dev() -> Profile {
 
 /// List profile names for tab completion / CLI hints.
 pub fn list_names() -> Vec<String> {
-    all().into_iter().map(|p| p.name).collect()
+    list_names_at(&user_profiles_dir())
+}
+
+/// [`list_names`] with the user-profiles directory supplied by the caller.
+pub fn list_names_at(dir: &Path) -> Vec<String> {
+    all_at(dir).into_iter().map(|p| p.name).collect()
 }

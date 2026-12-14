@@ -20,6 +20,7 @@ import { NetworkPanel } from './studio/panels/NetworkPanel';
 import { IntegrationPanel } from './studio/panels/IntegrationPanel';
 import { LifecyclePanel } from './studio/panels/LifecyclePanel';
 import { ProxiesPanel } from './studio/panels/ProxiesPanel';
+import { ProjectPanel } from './studio/panels/ProjectPanel';
 import { CodePreview } from './studio/CodePreview';
 
 interface StudioPageProps {
@@ -228,7 +229,7 @@ export function StudioPage(_props: StudioPageProps) {
     the hash triggered and says nothing once you start editing. */}
 {shareNotice && (
   <div className={`${isFullscreen ? 'mb-2' : 'mb-4'}`}>
-    <div className="px-3 py-1.5 rounded-[2px] bg-[var(--accent-green)]/10 border border-[var(--accent-green)]/30 text-[var(--accent-green)] font-mono text-xs flex items-center gap-2">
+    <div className="px-3 py-1.5 rounded-field bg-[var(--accent-green)]/10 border border-[var(--accent-green)]/30 text-[var(--accent-green)] font-mono text-xs flex items-center gap-2">
       <span>{shareNotice}</span>
       <button
         type="button"
@@ -255,13 +256,13 @@ export function StudioPage(_props: StudioPageProps) {
         key={`e-${idx}`}
         type="button"
         onClick={() => focusField(issue.field, issue.line)}
-        className="w-full text-left px-3 py-2 rounded-[2px] bg-[var(--accent-red)]/10 border border-[var(--accent-red)]/40 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/15 transition-colors cursor-pointer"
+        className="w-full text-left px-3 py-2 rounded-field bg-[var(--accent-red)]/10 border border-[var(--accent-red)]/40 text-[var(--accent-red)] hover:bg-[var(--accent-red)]/15 transition-colors cursor-pointer"
       >
         ✘ {issue.message}
       </button>
     ))}
     {warnings.map((msg, idx) => (
-      <div key={`w-${idx}`} className="px-3 py-2 rounded-[2px] bg-[var(--accent-peach)]/10 border border-[var(--accent-peach)]/40 text-[var(--accent-peach)]">
+      <div key={`w-${idx}`} className="px-3 py-2 rounded-field bg-[var(--accent-peach)]/10 border border-[var(--accent-peach)]/40 text-[var(--accent-peach)]">
         ⚠ {msg}
       </div>
     ))}
@@ -319,6 +320,7 @@ export function StudioPage(_props: StudioPageProps) {
             {activeCategory === 'integration' && <IntegrationPanel st={st} errorMap={errorMap} />}
             {activeCategory === 'lifecycle' && <LifecyclePanel st={st} errorMap={errorMap} />}
             {activeCategory === 'proxies' && <ProxiesPanel st={st} />}
+            {activeCategory === 'project' && <ProjectPanel st={st} errorMap={errorMap} />}
           </div>
         </div>
 

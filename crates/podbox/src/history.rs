@@ -154,7 +154,7 @@ mod tests {
     fn round_trip_records_and_loads_preserving_order() {
         let dir = std::env::temp_dir().join(format!("podbox-history-{}", std::process::id()));
         let path = dir.join("history.log");
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
         fs::create_dir_all(&dir).unwrap();
 
         record_to(&path, "alpha", "build", "rebuilt after stable pull").unwrap();
@@ -175,7 +175,7 @@ mod tests {
             assert!(e.timestamp.ends_with('Z'), "{}", e.timestamp);
         }
 
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir)); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     #[test]
@@ -194,6 +194,6 @@ mod tests {
         assert_eq!(entries[0].name, "foo");
         assert_eq!(entries[0].action, "build");
         assert_eq!(entries[0].detail, "x\tyzw");
-        let _ = fs::remove_file(&file);
+        drop(fs::remove_file(&file)); // best effort: cleanup of a stale/temp file; the following operation surfaces real errors
     }
 }

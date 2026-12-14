@@ -13,7 +13,63 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Path filtering without a third-party paths-filter action: diff the
+  # event's base..head with plain git (checkout is already used below).
+  # Rust jobs skip website/** + docs/**-only changes; the website job skips
+  # changes outside website/** and docs/**. Anything unclassifiable (first
+  # push on a branch, force-pushed-away base, empty diff) falls back to
+  # running everything, so a filter failure can never skip needed CI.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      website: ${{ steps.filter.outputs.website }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FALLBACK_HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base="${BASE_SHA:-$BEFORE_SHA}"
+          head="${HEAD_SHA:-$FALLBACK_HEAD_SHA}"
+          zero="0000000000000000000000000000000000000000"
+          rust="false"
+          website="false"
+          files=""
+          if [[ -n "$base" && "$base" != "$zero" && -n "$head" ]]; then
+            range="$base"
+            if merge_base="$(git merge-base "$base" "$head" 2>/dev/null)"; then
+              range="$merge_base"
+            fi
+            files="$(git diff --name-only "$range" "$head" 2>/dev/null || true)"
+            if [[ -z "$files" ]]; then
+              rust="true"
+              website="true"
+            fi
+          else
+            rust="true"
+            website="true"
+          fi
+          if [[ -n "$files" ]]; then
+            while IFS= read -r file; do
+              case "$file" in
+                website/*|docs/*) website="true" ;;
+                .github/*) rust="true"; website="true" ;;
+                *) rust="true" ;;
+              esac
+            done <<< "$files"
+          fi
+          printf 'rust=%s\nwebsite=%s\n' "$rust" "$website" >> "$GITHUB_OUTPUT"
+
   check:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +88,8 @@ jobs:
       - run: cargo check -p podbox-cli --lib --no-default-features --target wasm32-unknown-unknown
 
   website:
+    needs: changes
+    if: needs.changes.outputs.website == 'true'
     runs-on: ubuntu-latest
     defaults:
       # The package.json and bun.lock live in website/, not the repo root.

@@ -154,7 +154,8 @@ pub(crate) fn install_layer(distro: DistroFamily, base_image: &str, pkgs: &str) 
             "sed 's/^\\[options\\]/[options]\\nDisableSandboxNetwork/' /etc/pacman.conf > /tmp/podbox-pacman.conf",
         );
         use std::fmt::Write as _;
-        let _ = write!(
+        let _written = write!(
+            // best effort: writing to an in-memory String cannot fail
             cmd,
             " && {} --config /tmp/podbox-pacman.conf {}",
             distro.install_cmd(),
@@ -162,7 +163,7 @@ pub(crate) fn install_layer(distro: DistroFamily, base_image: &str, pkgs: &str) 
         );
         cmd.push_str(" && rm -f /tmp/podbox-pacman.conf");
         if !clean.is_empty() {
-            let _ = write!(cmd, " && {clean}");
+            let _written = write!(cmd, " && {clean}"); // best effort: writing to an in-memory String cannot fail
         }
         return Some(format!("RUN {cmd}"));
     }

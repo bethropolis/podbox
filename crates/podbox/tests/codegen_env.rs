@@ -46,47 +46,38 @@ fn quadlet_xdg_dir_absent_when_disabled() {
 }
 #[test]
 fn quadlet_visual_themes_present() {
-    with_sandbox_home(|home| {
-        std::fs::create_dir_all(home.join(".local/share/themes")).unwrap();
-        std::fs::create_dir_all(home.join(".themes")).unwrap();
-        let config = load_config("full.toml");
-        let mut config = config.clone();
-        config.integration.sync_themes = true;
-        let mut env = default_env();
-        env.host_has_themes = true;
-        env.host_has_local_share_themes = true;
-        let q = quadlet::generate_container(&config, &env, &default_xdg());
-        assert!(q.contains("Volume=%h/.themes:/home/%u/.themes:ro"));
-    });
+    // Host presence is injected via HostEnv flags; codegen is pure and
+    // never probes the filesystem, so no sandboxed HOME is needed.
+    let config = load_config("full.toml");
+    let mut config = config.clone();
+    config.integration.sync_themes = true;
+    let mut env = default_env();
+    env.host_has_themes = true;
+    env.host_has_local_share_themes = true;
+    let q = quadlet::generate_container(&config, &env, &default_xdg());
+    assert!(q.contains("Volume=%h/.themes:/home/%u/.themes:ro"));
 }
 #[test]
 fn quadlet_visual_icons_present() {
-    with_sandbox_home(|home| {
-        std::fs::create_dir_all(home.join(".icons")).unwrap();
-        let config = load_config("full.toml");
-        let mut config = config.clone();
-        config.integration.sync_icons = true;
-        let mut env = default_env();
-        env.host_has_icons = true;
-        env.host_has_local_share_icons = true;
-        let q = quadlet::generate_container(&config, &env, &default_xdg());
-        assert!(q.contains("Volume=%h/.icons:/home/%u/.icons:ro"));
-    });
+    let config = load_config("full.toml");
+    let mut config = config.clone();
+    config.integration.sync_icons = true;
+    let mut env = default_env();
+    env.host_has_icons = true;
+    env.host_has_local_share_icons = true;
+    let q = quadlet::generate_container(&config, &env, &default_xdg());
+    assert!(q.contains("Volume=%h/.icons:/home/%u/.icons:ro"));
 }
 #[test]
 fn quadlet_visual_fonts_present() {
-    with_sandbox_home(|home| {
-        std::fs::create_dir_all(home.join(".fonts")).unwrap();
-        std::fs::create_dir_all(home.join(".config/fontconfig")).unwrap();
-        let config = load_config("full.toml");
-        let mut config = config.clone();
-        config.integration.sync_fonts = true;
-        let mut env = default_env();
-        env.host_has_fonts = true;
-        env.host_has_local_share_fonts = true;
-        let q = quadlet::generate_container(&config, &env, &default_xdg());
-        assert!(q.contains("Volume=%h/.fonts:/home/%u/.fonts:ro"));
-    });
+    let config = load_config("full.toml");
+    let mut config = config.clone();
+    config.integration.sync_fonts = true;
+    let mut env = default_env();
+    env.host_has_fonts = true;
+    env.host_has_local_share_fonts = true;
+    let q = quadlet::generate_container(&config, &env, &default_xdg());
+    assert!(q.contains("Volume=%h/.fonts:/home/%u/.fonts:ro"));
 }
 #[test]
 fn quadlet_visual_mounts_absent_by_default() {
@@ -111,15 +102,14 @@ fn quadlet_timezone_uses_native_key_instead_of_localtime_mount() {
 #[test]
 fn quadlet_timezone_native_key_snapshot() {
     // `Timezone=local` must render as a native key with no localtime mount.
-    // Pinned home: `full.toml` expands `~` from ambient HOME, which varies
-    // by machine and is swapped by sandbox tests running in parallel.
-    with_fixed_home("/home/testuser", || {
-        let config = load_config("full.toml");
-        let mut env = default_env();
-        env.host_has_localtime = true;
-        let q = quadlet::generate_container(&config, &env, &default_xdg());
-        insta::assert_snapshot!("timezone_native_key", q);
-    });
+    // Pinned home: `full.toml` expands `~` against the injected home (and
+    // `default_env`'s data_dir), not the ambient HOME, which varies by
+    // machine.
+    let config = load_config_with_home("full.toml", std::path::Path::new("/home/testuser"));
+    let mut env = default_env();
+    env.host_has_localtime = true;
+    let q = quadlet::generate_container(&config, &env, &default_xdg());
+    insta::assert_snapshot!("timezone_native_key", q);
 }
 #[test]
 fn quadlet_timezone_file_mount_present_when_exists() {
@@ -140,50 +130,39 @@ fn quadlet_timezone_mounts_absent_when_unavailable() {
 }
 #[test]
 fn quadlet_modern_theme_path_present() {
-    with_sandbox_home(|home| {
-        std::fs::create_dir_all(home.join(".local/share/themes")).unwrap();
-        std::fs::create_dir_all(home.join(".themes")).unwrap();
-        let config = load_config("full.toml");
-        let mut config = config.clone();
-        config.integration.sync_themes = true;
-        let mut env = default_env();
-        env.host_has_themes = true;
-        env.host_has_local_share_themes = true;
-        let q = quadlet::generate_container(&config, &env, &default_xdg());
-        assert!(q.contains("Volume=%h/.themes:/home/%u/.themes:ro"));
-        assert!(q.contains("Volume=%h/.local/share/themes:/home/%u/.local/share/themes:ro"));
-    });
+    let config = load_config("full.toml");
+    let mut config = config.clone();
+    config.integration.sync_themes = true;
+    let mut env = default_env();
+    env.host_has_themes = true;
+    env.host_has_local_share_themes = true;
+    let q = quadlet::generate_container(&config, &env, &default_xdg());
+    assert!(q.contains("Volume=%h/.themes:/home/%u/.themes:ro"));
+    assert!(q.contains("Volume=%h/.local/share/themes:/home/%u/.local/share/themes:ro"));
 }
 #[test]
 fn quadlet_modern_icon_path_present() {
-    with_sandbox_home(|home| {
-        std::fs::create_dir_all(home.join(".icons")).unwrap();
-        let config = load_config("full.toml");
-        let mut config = config.clone();
-        config.integration.sync_icons = true;
-        let mut env = default_env();
-        env.host_has_icons = true;
-        env.host_has_local_share_icons = true;
-        let q = quadlet::generate_container(&config, &env, &default_xdg());
-        assert!(q.contains("Volume=%h/.icons:/home/%u/.icons:ro"));
-        assert!(q.contains("Volume=%h/.local/share/icons:/home/%u/.local/share/icons:ro"));
-    });
+    let config = load_config("full.toml");
+    let mut config = config.clone();
+    config.integration.sync_icons = true;
+    let mut env = default_env();
+    env.host_has_icons = true;
+    env.host_has_local_share_icons = true;
+    let q = quadlet::generate_container(&config, &env, &default_xdg());
+    assert!(q.contains("Volume=%h/.icons:/home/%u/.icons:ro"));
+    assert!(q.contains("Volume=%h/.local/share/icons:/home/%u/.local/share/icons:ro"));
 }
 #[test]
 fn quadlet_modern_font_path_present() {
-    with_sandbox_home(|home| {
-        std::fs::create_dir_all(home.join(".fonts")).unwrap();
-        std::fs::create_dir_all(home.join(".config/fontconfig")).unwrap();
-        let config = load_config("full.toml");
-        let mut config = config.clone();
-        config.integration.sync_fonts = true;
-        let mut env = default_env();
-        env.host_has_fonts = true;
-        env.host_has_local_share_fonts = true;
-        let q = quadlet::generate_container(&config, &env, &default_xdg());
-        assert!(q.contains("Volume=%h/.fonts:/home/%u/.fonts:ro"));
-        assert!(q.contains("Volume=%h/.local/share/fonts:/home/%u/.local/share/fonts:ro"));
-    });
+    let config = load_config("full.toml");
+    let mut config = config.clone();
+    config.integration.sync_fonts = true;
+    let mut env = default_env();
+    env.host_has_fonts = true;
+    env.host_has_local_share_fonts = true;
+    let q = quadlet::generate_container(&config, &env, &default_xdg());
+    assert!(q.contains("Volume=%h/.fonts:/home/%u/.fonts:ro"));
+    assert!(q.contains("Volume=%h/.local/share/fonts:/home/%u/.local/share/fonts:ro"));
 }
 #[test]
 fn quadlet_modern_paths_absent_when_disabled() {

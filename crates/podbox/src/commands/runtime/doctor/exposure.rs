@@ -4,7 +4,7 @@
 
 use owo_colors::{OwoColorize, Stream};
 
-use podbox::config::Config;
+use podbox::config::{ClipboardAccess, Config};
 
 /// Plain-language summary of what this container can reach on the host.
 /// Printed after the checks so exposure can be audited at a glance.
@@ -52,7 +52,16 @@ pub(crate) fn print_exposure_summary(config: &Config) {
             "off".to_string()
         },
     );
-    line("Clipboard", on(config.integration.clipboard));
+    line(
+        "Clipboard",
+        match config.integration.clipboard {
+            ClipboardAccess::Off => "off".to_string(),
+            ClipboardAccess::WriteOnly => {
+                "write-only (container can copy to the host clipboard, not read it)".to_string()
+            }
+            ClipboardAccess::Full => "full (two-way copy and paste)".to_string(),
+        },
+    );
     line("Notifications", on(config.integration.notify));
     line(
         "URL opening (xdg-open)",

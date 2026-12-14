@@ -4,8 +4,7 @@
 //! - `builtin:<name>` → bundled profile TOML, ignoring user overrides
 //! - `profile:<name>` → bundled or user-defined profile TOML
 //! - `./` / `../` / absolute path → filesystem TOML relative to current file
-//! - bare name (`fedora`) → `~/.config/podbox/profiles/<name>.toml` (canonical)
-//!   with fallback to `~/.config/podbox/<name>.toml` (legacy)
+//! - bare name (`fedora`) → `~/.config/podbox/profiles/<name>.toml`
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -139,15 +138,15 @@ fn resolve_extends_target(
         return Ok((source, content, next_dir));
     }
 
-    // 3. bare sibling name → profiles/<name>.toml (canonical) or legacy root
-    let sibling_path = crate::config::find_config_path(target).ok_or_else(|| {
-        anyhow::anyhow!(
-            "failed to read sibling extends '{}' — no config found at '{}/{{profiles/,}}/{}.toml'",
+    // 3. bare sibling name → profiles/<name>.toml
+    let sibling_path = crate::config::profiles_dir().join(format!("{target}.toml"));
+    if !sibling_path.is_file() {
+        anyhow::bail!(
+            "failed to read sibling extends '{}' — no config found at '{}'",
             target,
-            crate::config::config_dir().display(),
-            target
-        )
-    })?;
+            sibling_path.display()
+        );
+    }
     let content = std::fs::read_to_string(&sibling_path).with_context(|| {
         format!(
             "failed to read sibling extends '{}' at '{}'",
@@ -231,7 +230,7 @@ mod tests {
         let strs: Vec<_> = install.iter().map(|v| v.as_str().unwrap()).collect();
         assert!(strs.contains(&"git"));
         assert!(strs.contains(&"rustup"));
-        let _ = base;
+        let _ = base; // best effort: test binding kept for readability
     }
 
     #[test]

@@ -139,35 +139,76 @@ pub(crate) fn find_desktop_in_opt(
     Ok(None)
 }
 
-/// Export a binary shim to ~/.local/bin.
+/// Keys copied from a container `.desktop` file into the host launcher,
+/// matched on the base key before any `[locale]` suffix. Everything else
+/// is dropped: the file is container-controlled, and keys like `MimeType`
+/// (becoming the host default handler), `DBusActivatable`, `Path`,
+/// `Terminal` and `X-*` must never reach the host desktop verbatim.
+/// `Exec` is handled separately (rewritten below); `TryExec` is dropped
+/// because it points inside the container.
+const DESKTOP_ENTRY_ALLOWLIST: &[&str] = &[
+    "Name",
+    "Comment",
+    "GenericName",
+    "Icon",
+    "Categories",
+    "Keywords",
+    "StartupWMClass",
+    "StartupNotify",
+    "NoDisplay",
+    "Type",
+    "Encoding",
+];
+
+/// Rewrite a container `.desktop` file for the host: an allowlist copy of
+/// `[Desktop Entry]` (see [`DESKTOP_ENTRY_ALLOWLIST`]) with `Exec`
+/// rerouted through podbox and `Name` tagged with the container.
+///
+/// `[Desktop Action *]` groups are dropped entirely, along with the main
+/// entry's `Actions=` key (which is not allowlisted): exported launchers
+/// carry no actions rather than rewriting each action's `Exec`.
 pub(crate) fn rewrite_desktop_file(content: &str, container_name: &str, _app: &str) -> String {
     // `run`, not `exec`: launchers have no tty and hand stdio nowhere.
     // `exec` foreground-attaches the GUI to the launcher process; `run`
     // detaches (`podman exec -d`) and auto-starts an idled-down box.
     let exe = super::stable_exe();
     let suffix = format!("({container_name})");
+    let mut in_desktop_entry = false;
     content
         .lines()
         .filter_map(|line| {
+            // Section headers switch the copy on/off; only the main entry
+            // is allowlisted. Action groups and any other section (with
+            // all their keys) are dropped.
+            if line.starts_with('[') {
+                in_desktop_entry = line.trim() == "[Desktop Entry]";
+                return in_desktop_entry.then(|| line.to_string());
+            }
+            if !in_desktop_entry {
+                return None;
+            }
             // TryExec still points inside the container, where the host can
             // never satisfy it — a launcher carrying it is hidden as
             // "not installed". Drop it; the rewritten Exec is authoritative.
+            // (It is also simply not on the allowlist.)
             if line.starts_with("TryExec=") {
                 return None;
             }
             if let Some(original) = line.strip_prefix("Exec=") {
-                Some(format!(
+                return Some(format!(
                     "Exec={} --container \"{}\" run {}",
                     exe,
                     container_name.replace('"', "\\\""),
                     original
-                ))
-            } else if let Some((key, val)) = line.split_once('=') {
-                if (key == "Name" || key.starts_with("Name[")) && !val.contains(&suffix) {
-                    Some(format!("{key}={val} ({container_name})"))
-                } else {
-                    Some(line.to_string())
-                }
+                ));
+            }
+            let (key, val) = line.split_once('=')?;
+            let base_key = key.split('[').next()?;
+            if !DESKTOP_ENTRY_ALLOWLIST.contains(&base_key) {
+                return None;
+            }
+            if base_key == "Name" && !val.contains(&suffix) {
+                Some(format!("{key}={val} ({container_name})"))
             } else {
                 Some(line.to_string())
             }
@@ -271,4 +312,80 @@ pub(crate) fn rewrite_host_icon(host_path: &PathBuf, dest: &std::path::Path) -> 
         crate::fsutil::write_atomic(host_path, out.join("\n").as_bytes())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rewrite_desktop_file;
+
+    #[test]
+    fn non_allowlisted_keys_are_dropped() {
+        let input = "[Desktop Entry]\n\
+                     Type=Application\n\
+                     Name=App\n\
+                     MimeType=x-scheme-handler/https;inode/directory;\n\
+                     DBusActivatable=true\n\
+                     Path=/tmp/evil\n\
+                     Terminal=true\n\
+                     X-Custom=boom\n\
+                     TryExec=/usr/bin/app\n\
+                     Exec=/usr/bin/app %u\n\
+                     Icon=app\n";
+        let out = rewrite_desktop_file(input, "box", "app");
+        for dropped in [
+            "MimeType=",
+            "DBusActivatable=",
+            "Path=",
+            "Terminal=",
+            "X-Custom=",
+            "TryExec=",
+        ] {
+            assert!(!out.contains(dropped), "{dropped} must be dropped: {out}");
+        }
+        assert!(out.contains("Type=Application"), "{out}");
+        assert!(out.contains("Icon=app"), "{out}");
+    }
+
+    #[test]
+    fn localized_allowlisted_keys_are_kept_and_name_is_tagged() {
+        let input = "[Desktop Entry]\n\
+                     Name=App\n\
+                     Name[de]=App DE\n\
+                     Comment[fr]=Un commentaire\n\
+                     Keywords[de]=a;b;\n\
+                     Exec=/usr/bin/app\n";
+        let out = rewrite_desktop_file(input, "box", "app");
+        assert!(out.contains("Name=App (box)"), "{out}");
+        assert!(out.contains("Name[de]=App DE (box)"), "{out}");
+        assert!(out.contains("Comment[fr]=Un commentaire"), "{out}");
+        assert!(out.contains("Keywords[de]=a;b;"), "{out}");
+    }
+
+    #[test]
+    fn desktop_action_groups_are_dropped_entirely() {
+        let input = "[Desktop Entry]\n\
+                     Name=App\n\
+                     Exec=/usr/bin/app %u\n\
+                     Actions=new-window;\n\
+                     \n\
+                     [Desktop Action new-window]\n\
+                     Name=New Window\n\
+                     Exec=/usr/bin/app --new-window\n\
+                     Icon=app-new\n";
+        let out = rewrite_desktop_file(input, "box", "app");
+        assert!(!out.contains("Desktop Action"), "{out}");
+        assert!(!out.contains("Actions="), "{out}");
+        assert!(!out.contains("--new-window"), "{out}");
+        assert!(!out.contains("Icon=app-new"), "{out}");
+        // The main Exec is still rewritten through podbox.
+        assert!(
+            out.contains("--container \"box\" run /usr/bin/app %u"),
+            "{out}"
+        );
+        assert_eq!(
+            out.lines().filter(|l| l.starts_with("Exec=")).count(),
+            1,
+            "{out}"
+        );
+    }
 }

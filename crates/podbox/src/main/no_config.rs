@@ -34,30 +34,79 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
             commands::cache::run(&args.cache_cmd, dry, yes)
         }
 
-        Command::Init(args) => commands::create::run_init(
-            dry,
-            args.image.as_deref(),
-            args.name.as_deref(),
-            args.interactive,
-            args.profile.as_deref(),
-            args.print_url,
-            args.ephemeral,
-        ),
+        Command::Init(args) => {
+            commands::create_init::run_init_with_options(commands::create_init::InitOptions {
+                dry_run: dry,
+                image: args.image.clone(),
+                name: args.name.clone(),
+                interactive: args.interactive,
+                profile: args.profile.clone(),
+                print_url: args.print_url,
+                ephemeral: args.ephemeral,
+                local: args.local,
+                yes: args.yes,
+                base: args.base.clone(),
+                posture: args.posture.clone(),
+                answers: args.answers.clone(),
+                from_link: args.from_link.clone(),
+                from_studio_hash: args.from_studio_hash.clone(),
+            })
+        }
 
-        Command::Create(args) => commands::create::run_create(
-            dry,
-            args.image.as_deref(),
-            args.import.as_deref(),
-            args.name.as_deref(),
-            args.packages.as_deref(),
-            args.no_start,
-            args.edit,
-            args.yes,
-        ),
+        Command::Trust(args) => commands::trust::run_trust(args, dry),
+
+        Command::Create(args) => {
+            // `create --import <project file>` acts on a repo definition:
+            // gate it like any other project-origin build/create.
+            if let Some(import) = args.import.as_deref() {
+                commands::trust::ensure_path_trusted(import, dry)?;
+            }
+            commands::create::run_create(
+                dry,
+                args.image.as_deref(),
+                args.import.as_deref(),
+                args.name.as_deref(),
+                args.packages.as_deref(),
+                args.no_start,
+                args.edit,
+                args.yes,
+            )
+        }
 
         Command::Profile(args) => handlers::run_profile_command(&args.profile_cmd, dry),
 
-        Command::List(args) => commands::definition::run_list(args.output.into()),
+        Command::List(args) => commands::definition::run_list(args.output.into(), args.stats),
+
+        // `debug`/`events`/`top`/`stats` are self-contained evidence and
+        // sampling surfaces: they resolve names themselves (best-effort,
+        // so a broken definition still yields a bundle) instead of going
+        // through shared resolution. `target` already carries the
+        // positional → -C → env → active-context chain.
+        Command::Debug(args) => commands::debug::run_debug(commands::debug::DebugOpts {
+            name: target.clone(),
+            bundle: args.bundle.clone(),
+            only: args.only.clone(),
+            skip: args.skip.clone(),
+            no_redact_paths: args.no_redact_paths,
+            output: args.output.into(),
+            config_path: cli.global.config.clone(),
+            dry_run: dry,
+        }),
+
+        Command::Events(args) => {
+            commands::events::run_events(args.follow, args.since.as_deref(), dry)
+        }
+
+        Command::Top(args) => commands::stats::run_top(&args.name),
+
+        Command::Stats(args) => commands::stats::run_stats(commands::stats::StatsOpts {
+            name: target.clone(),
+            no_stream: args.no_stream,
+            watch: args.watch,
+            interval: args.interval.clone(),
+            record: args.record.clone(),
+            output: args.output.into(),
+        }),
 
         Command::Info(args) => commands::info::run_info(args.output.into()),
 
@@ -171,7 +220,6 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
         | Command::Exec(_)
         | Command::Run(_)
         | Command::Status(_)
-        | Command::Stats(_)
         | Command::Logs(_)
         | Command::Diff(_)
         | Command::Snapshot(_)
@@ -185,6 +233,8 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
         | Command::Dotfiles(_)
         | Command::Provision(_)
         | Command::Recover(_)
+        | Command::Up(_)
+        | Command::Down(_)
         | Command::TranslatePath(_) => Ok(()),
     }
 }

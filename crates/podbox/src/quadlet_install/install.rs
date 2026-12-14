@@ -122,7 +122,7 @@ pub fn install_with_ctx(
     // Acquire exclusive install lock (auto-releases on panic/crash via kernel flock)
     let _install_lock = {
         let lock_path = context_dir.join(".install.lock");
-        let _ = std::fs::create_dir_all(&context_dir);
+        drop(std::fs::create_dir_all(&context_dir)); // best effort: pre-create; the create/write that follows surfaces real errors with context
         let file = std::fs::File::create(&lock_path).with_context(|| {
             format!("failed to create install lock at '{}'", lock_path.display())
         })?;
@@ -130,7 +130,7 @@ pub fn install_with_ctx(
     };
 
     // Ensure .flatpak-info is written to the host build directory
-    let _ = std::fs::create_dir_all(&context_dir);
+    drop(std::fs::create_dir_all(&context_dir)); // best effort: pre-create; the create/write that follows surfaces real errors with context
     crate::fsutil::write_atomic(
         &context_dir.join(".flatpak-info"),
         b"[Application]\nname=podbox\n",
@@ -198,7 +198,13 @@ pub fn install_with_ctx(
         // Roll back to the snapshotted units so the box keeps whatever
         // worked before instead of a half-installed layout.
         let unrestored = transaction.rollback();
-        let _ = systemd::daemon_reload();
+        // Reload so systemd picks up the restored units; warn rather than
+        // fail because the install error below is the one being reported —
+        // but a failed reload means systemd may keep serving the
+        // half-installed state, which must not vanish silently.
+        if let Err(e) = systemd::daemon_reload() {
+            tracing::warn!("daemon-reload after install rollback failed: {e}");
+        }
         if unrestored == 0 {
             return Err(e.context("install failed; previous units were restored"));
         }

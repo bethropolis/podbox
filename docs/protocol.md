@@ -81,9 +81,9 @@ accepted ones.
 | `host_exec_stderr` | `data` |
 | `host_exec_output` | `stream` (`stdout`/`stderr`), `data` (raw bytes) — chunked streaming output, only when the guest negotiated `host_exec_stream` |
 | `host_exec_done` | `exit_code`, `signal` (optional; the killing signal when the child died of one — `exit_code` is then `128 + signal`) |
-| `notify_action_result` | `notification_id`, `action_key` |
+| `notify_action_result` | `notification_id` (per-connection counter starting at 1), `action_key` |
 | `ping` | — |
-| `check_idle` | — |
+| `check_idle` | — (deprecated: the host never sends it; idle shutdown is guest-driven — kept for wire compatibility) |
 | `shutdown` | — |
 
 ## Notify actions
@@ -135,6 +135,32 @@ reported through the regular `host_exec_done` frame. Each allowlist entry
 also defaults to `refuse_home = true`: a V2 request that would start in the
 host home is rejected with a typed `not_allowed` error. Legacy `host_exec`
 requests are unchanged; see [cwd handling](config.md#cwd-handling).
+
+## Host-exec tiers
+
+Which tier a request runs at is the product of three guest capabilities
+(`host_exec`, `host_exec_stream`, `host_exec_fds`), the host config switch
+that grants them — all three ride on `integration.host_exec.enabled` in the
+handshake, so a host either grants every offered exec capability or none —
+and, for the fd tier, whether the guest's stdout is a terminal. The guest
+shim always *requests* `host_exec` (required) plus `host_exec_stream` and
+`host_exec_fds` (optional); the tiers:
+
+| Granted to the guest | Guest shim sends | Host behaviour |
+|---|---|---|
+| *(none — `host_exec.enabled = false`)* | — (negotiation fails: the required capability was refused) | Shim exits 1 with the negotiation error; no command runs. |
+| `host_exec` only (older guest or older host) | `host_exec` (v1, buffered) | Runs the allowlisted command; output returns as buffered `host_exec_stdout`/`host_exec_stderr` frames, then `host_exec_done`. |
+| `host_exec` + `host_exec_stream` | `host_exec` (v1, buffered request) | Output streams as chunked `host_exec_output` frames while the child runs, instead of one buffered frame per pipe. |
+| `host_exec` + `host_exec_fds`, stdout not a tty | `host_exec_v2` with `tty = false` and the child's three stdio descriptors via `SCM_RIGHTS` | Child's stdio *is* the attached descriptors (bytes never pass through the protocol); child in its own process group, entry timeout applies, `host_exec_signal` relays SIGINT/SIGTERM/SIGHUP/SIGWINCH. Exit still arrives as one `host_exec_done`. |
+| `host_exec` + `host_exec_fds`, stdout is a tty | `host_exec_v2` with `tty = true`, the pty slave three times | See [TTY sessions](#tty-sessions): controlling terminal via `setsid` + `TIOCSCTTY`, no entry timeout. |
+
+Refusals are uniform in the host loop: a `host_exec` frame without the
+`host_exec` grant, or a `host_exec_v2` frame without *both* `host_exec` and
+`host_exec_fds`, gets a typed `error` reply (`capability '…' not accepted`),
+closes any attached descriptors unexecuted, and charges one negotiation
+failure (five consecutive failures drop the connection). The allowlist,
+argument filter, cwd policy and `refuse_home` guard apply identically at
+every tier.
 
 ## TTY sessions
 

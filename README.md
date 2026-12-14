@@ -141,7 +141,12 @@ You write one TOML file. `podbox build` turns it into an OCI image plus the syst
 
 ## Configuration
 
-Configs live in `~/.config/podbox/<name>.toml`, or `./.podbox.toml` if you'd rather keep one per project. Every key is documented in the [config reference](docs/config.md).
+Configs live in `~/.config/podbox/profiles/<name>.toml`. A command with no
+explicit target picks its definition in this order: `--config`, a
+positional name or `-C`, `$PODBOX_CONTAINER`, the active context
+(`podbox use`), a project `.podbox.toml` enclosing the current directory,
+then the single config in the config directory. Every key is documented in
+the [config reference](docs/config.md).
 
 ## Using it day to day
 

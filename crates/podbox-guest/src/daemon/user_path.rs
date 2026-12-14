@@ -141,12 +141,12 @@ fn write_path_cache(home: &str, uid: u32, gid: u32, path: &str, now_secs: u64) {
     }
     let file = path_cache_file(home);
     if let Some(parent) = file.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = std::fs::create_dir_all(parent); // best effort: pre-create the cache dir; the write below is best-effort too
         // `create_dir_all` may create `~/.cache` and `~/.cache/podbox` as
         // root; chown both so the user can write the cache later.
-        let _ = std::os::unix::fs::chown(parent, Some(uid), Some(gid));
+        let _ = std::os::unix::fs::chown(parent, Some(uid), Some(gid)); // best effort: cache ownership fix; a miss only disables the PATH cache
         if let Some(cache_dir) = parent.parent() {
-            let _ = std::os::unix::fs::chown(cache_dir, Some(uid), Some(gid));
+            let _ = std::os::unix::fs::chown(cache_dir, Some(uid), Some(gid)); // best effort: cache ownership fix; a miss only disables the PATH cache
         }
     }
     let content = format!(
@@ -157,7 +157,7 @@ fn write_path_cache(home: &str, uid: u32, gid: u32, path: &str, now_secs: u64) {
         path
     );
     if std::fs::write(&file, &content).is_ok() {
-        let _ = std::os::unix::fs::chown(&file, Some(uid), Some(gid));
+        let _ = std::os::unix::fs::chown(&file, Some(uid), Some(gid)); // best effort: cache ownership fix; a miss only disables the PATH cache
     }
 }
 
@@ -170,7 +170,10 @@ fn write_path_cache(home: &str, uid: u32, gid: u32, path: &str, now_secs: u64) {
 /// a day after the last probe) pays for shell spawns.
 ///
 /// Silently skips on any error (no file = host falls back to Quadlet default).
-#[allow(clippy::similar_names)]
+#[expect(
+    clippy::similar_names,
+    reason = "the PATH-merging locals mirror the path/prefix steps they apply in order"
+)]
 pub(super) fn resolve_user_path() {
     let host_user = std::env::var("HOST_USER").ok();
     let host_uid = std::env::var("HOST_UID")
@@ -192,7 +195,7 @@ pub(super) fn resolve_user_path() {
         // Merge system defaults before publishing; a failed probe leaves the
         // current PATH untouched (we simply don't write here on failure).
         let merged = merge_system_path(&cached);
-        let _ = std::fs::write("/run/podbox/path", &merged);
+        let _ = std::fs::write("/run/podbox/path", &merged); // best effort: host falls back to its default PATH when this file is missing
         return;
     }
 
@@ -258,7 +261,7 @@ pub(super) fn resolve_user_path() {
     }
 
     let merged = merge_system_path(&best_path);
-    let _ = std::fs::write(PathBuf::from("/run/podbox/path"), &merged);
+    let _ = std::fs::write(PathBuf::from("/run/podbox/path"), &merged); // best effort: host falls back to its default PATH when this file is missing
     if let Some(now) = unix_now_secs() {
         write_path_cache(&home, uid, gid, &best_path, now);
     }
@@ -324,7 +327,7 @@ mod tests {
     fn cache_dir(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("podbox-pathcache-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -338,7 +341,7 @@ mod tests {
             read_path_cache(&home_str, 1_700_000_000 + 3600),
             Some("/usr/bin:/bin".to_string())
         );
-        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&home); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     #[test]
@@ -372,7 +375,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_path_cache(&home_str, 1_700_000_000 + 1), None);
-        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&home); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     #[test]
@@ -396,6 +399,6 @@ mod tests {
         // Empty and overlong content.
         std::fs::write(home.join(".cache/podbox/path"), "").unwrap();
         assert_eq!(read_path_cache(&home_str, 1_700_000_000 + 1), None);
-        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&home); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 }

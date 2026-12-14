@@ -50,6 +50,29 @@ pub fn guest_hash(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// Guest-hash component of the build key for an image's platforms.
+///
+/// `platform_guest_hashes` pairs each platform with [`guest_hash`] of the
+/// guest selected for it. One platform returns that hash unchanged, so
+/// single-platform keys are byte-identical to the pre-multi-arch key.
+/// Several platforms hash the NUL-delimited `platform`/`hash` sequence in
+/// the given order, so changing one platform's guest — or swapping guests
+/// between platforms — changes the key and the contexts cannot collide.
+pub fn combined_guest_hash(platform_guest_hashes: &[(&str, &str)]) -> String {
+    match platform_guest_hashes {
+        [] => guest_hash(b""),
+        [(_, hash)] => (*hash).to_string(),
+        pairs => {
+            let mut hasher = Sha256::new();
+            for (platform, hash) in pairs {
+                field(&mut hasher, platform.as_bytes());
+                field(&mut hasher, hash.as_bytes());
+            }
+            hex::encode(hasher.finalize())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,7 +109,7 @@ mod tests {
         let base = compute_build_key(CF, "g", "v", "b", &[], &[]);
         // Different revision/created/tags do not appear in the key at all,
         // so they cannot change it.
-        let _ = base;
+        let _ = base; // best effort: test computes the base key to show it need not be asserted (see above)
     }
 
     #[test]
@@ -94,6 +117,50 @@ mod tests {
         let k1 = compute_build_key("ab\0", "g", "v", "b", &[], &[]);
         let k2 = compute_build_key("a", "b\0g", "v", "b", &[], &[]);
         assert_ne!(k1, k2);
+    }
+
+    #[test]
+    fn combined_guest_hash_single_platform_is_unchanged() {
+        // One platform: plain guest hash, so the pre-multi-arch build key
+        // for a single-platform image does not move.
+        let hash = guest_hash(b"amd64-guest");
+        assert_eq!(combined_guest_hash(&[("linux/amd64", hash.as_str())]), hash);
+        assert_eq!(combined_guest_hash(&[]), guest_hash(b""));
+    }
+
+    #[test]
+    fn combined_guest_hash_separates_per_platform_guests() {
+        let amd64 = guest_hash(b"amd64-guest");
+        let arm64 = guest_hash(b"arm64-guest");
+        let arm64_other = guest_hash(b"arm64-guest-v2");
+        let both = combined_guest_hash(&[
+            ("linux/amd64", amd64.as_str()),
+            ("linux/arm64", arm64.as_str()),
+        ]);
+        // Neither single guest, nor a swapped pairing, nor a different
+        // arm64 guest may produce the same component.
+        assert_ne!(both, amd64);
+        assert_ne!(both, arm64);
+        assert_ne!(
+            both,
+            combined_guest_hash(&[
+                ("linux/amd64", arm64.as_str()),
+                ("linux/arm64", amd64.as_str()),
+            ])
+        );
+        assert_ne!(
+            both,
+            combined_guest_hash(&[
+                ("linux/amd64", amd64.as_str()),
+                ("linux/arm64", arm64_other.as_str()),
+            ])
+        );
+        // And the separation reaches the build key itself.
+        let platforms = vec!["linux/amd64".to_string(), "linux/arm64".to_string()];
+        assert_ne!(
+            compute_build_key(CF, &both, "v", "b", &platforms, &[]),
+            compute_build_key(CF, &amd64, "v", "b", &platforms, &[])
+        );
     }
 
     fn cf2() -> &'static str {

@@ -16,6 +16,7 @@ use crate::socket;
 mod idle;
 mod services;
 mod setup;
+mod shell_integration;
 mod user_path;
 
 use idle::{
@@ -32,7 +33,177 @@ fn setup_signal_handler() -> Arc<AtomicBool> {
     podbox_protocol::sysutil::install_shutdown_signal_handler()
 }
 
+/// PIDs of running guest daemons (`podbox-guest --daemon`), found by
+/// scanning `/proc/*/cmdline`. Best-effort diagnostics: unreadable
+/// entries are skipped.
+fn daemon_pids() -> Vec<u32> {
+    let mut pids = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return pids;
+    };
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        let args: Vec<String> = cmdline
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        let is_guest = args.first().is_some_and(|argv0| {
+            std::path::Path::new(argv0)
+                .file_name()
+                .is_some_and(|name| name == "podbox-guest")
+        });
+        if is_guest && args.iter().any(|arg| arg == "--daemon") {
+            pids.push(pid);
+        }
+    }
+    pids.sort_unstable();
+    pids
+}
+
+/// `podbox-guest --diagnose` (spec 14/G7): print this guest's version,
+/// socket resolution, a live connect + capability negotiation against
+/// the host, the Info fields, the installed interceptors,
+/// `/run/podbox/path`, and daemon processes. Informational failures
+/// (missing version file, no bin dir) print and continue; failing to
+/// reach or negotiate with the host is the Err exit-1 path. Run it via
+/// `podbox exec NAME -- podbox-guest --diagnose`.
+pub fn diagnose() -> Result<(), GuestError> {
+    println!(
+        "podbox-guest {} (protocol {})",
+        crate::VERSION,
+        crate::protocol::PROTOCOL_VERSION
+    );
+    let container = socket::container_name();
+    match &container {
+        Ok(name) => println!("PODBOX_CONTAINER: {name}"),
+        Err(err) => println!("PODBOX_CONTAINER: unavailable ({err})"),
+    }
+    println!(
+        "XDG_RUNTIME_DIR: {}",
+        std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "(unset)".to_string())
+    );
+    let socket_path = socket::host_socket_path();
+    match &socket_path {
+        Ok(path) => println!("host socket: {}", path.display()),
+        Err(err) => println!("host socket: unavailable ({err})"),
+    }
+    match std::fs::read_to_string("/run/podbox/guest-version") {
+        Ok(version) => println!("/run/podbox/guest-version: {}", version.trim()),
+        Err(_) => println!("/run/podbox/guest-version: not present"),
+    }
+    println!("interceptors in /run/podbox/bin:");
+    match std::fs::read_dir("/run/podbox/bin") {
+        Ok(entries) => {
+            let mut names: Vec<std::path::PathBuf> =
+                entries.flatten().map(|entry| entry.path()).collect();
+            names.sort();
+            if names.is_empty() {
+                println!("  (none)");
+            }
+            for path in names {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                match std::fs::read_link(&path) {
+                    Ok(target) => println!("  {name} -> {}", target.display()),
+                    Err(_) => println!("  {name}"),
+                }
+            }
+        }
+        Err(_) => println!("  (directory missing)"),
+    }
+    match std::fs::read_to_string("/run/podbox/path") {
+        Ok(contents) => println!("/run/podbox/path: {}", contents.trim()),
+        Err(_) => println!("/run/podbox/path: not present"),
+    }
+    let daemons = daemon_pids();
+    if daemons.is_empty() {
+        println!("daemon processes: none found in /proc");
+    } else {
+        println!(
+            "daemon processes: {}",
+            daemons
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+
+    // Live connect + negotiation (the success criterion for exit 0).
+    let container_name = container?;
+    let path = socket_path?;
+    let mut stream = UnixStream::connect(&path)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
+    let all_caps: Vec<String> = crate::protocol::ALL_CAPABILITIES
+        .iter()
+        .map(|&cap| cap.to_string())
+        .collect();
+    let (accepted, idle_timeout_secs, host_exec_shims, host_version) =
+        socket::handshake(&mut stream, &container_name, &all_caps)?;
+    println!("host handshake: ok");
+    println!("  accepted capabilities: {}", accepted.join(", "));
+    println!("  idle_timeout_secs: {idle_timeout_secs}");
+    println!("  host_exec shims: {}", host_exec_shims.join(", "));
+    println!("  host version: {host_version}");
+    // The same Info fields `GetInfo` elicits from the daemon.
+    write_frame(
+        &mut stream,
+        &GuestMessage::Info {
+            guest_version: crate::VERSION.to_string(),
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+        },
+    )?;
+    println!(
+        "info: guest_version={} protocol_version={}",
+        crate::VERSION,
+        crate::protocol::PROTOCOL_VERSION
+    );
+    println!("diagnose: ok");
+    Ok(())
+}
+
+/// Phase of the guest daemon lifecycle (spec 13/SM7): startup →
+/// connect → negotiate → version check → running, with reconnect
+/// re-entering Connecting/Negotiating. Logged at debug on every
+/// transition; connect-retry counts and timing are unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DaemonPhase {
+    /// Process entered `run()`; setup (socket paths, bin dir) pending.
+    Starting,
+    /// Comparing the host version from the handshake against our own.
+    VersionCheck,
+    /// Opening the host socket connection.
+    Connecting,
+    /// Sending `Hello` and awaiting the capability list.
+    Negotiating,
+    /// Handshake complete: interceptor setup done, event loop serving.
+    Running,
+    /// Shutdown requested (signal or host `Shutdown`): leaving `run()`.
+    Exiting,
+}
+
+impl DaemonPhase {
+    fn enter(self) {
+        tracing::debug!("guest daemon phase: {self:?}");
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "daemon startup is one ordered sequence (setup, connect, negotiate, serve); splitting it would hide the phase ordering"
+)]
 pub fn run() -> Result<(), GuestError> {
+    let mut phase = DaemonPhase::Starting;
+    phase.enter();
     services::start_service_supervisor();
     let shutdown = setup_signal_handler();
 
@@ -42,13 +213,17 @@ pub fn run() -> Result<(), GuestError> {
 
     // 1. Create /run/podbox/bin/ and expose guest version for fastfetch/host
     std::fs::create_dir_all(&bin_dir)?;
-    let _ = std::fs::write("/run/podbox/guest-version", crate::VERSION);
+    let _ = std::fs::write("/run/podbox/guest-version", crate::VERSION); // best effort: version marker for host doctor; a miss degrades gracefully
 
     // 2. Connect to host socket with retry
+    phase = DaemonPhase::Connecting;
+    phase.enter();
     tracing::info!("guest: connecting to host socket...");
     let mut host_stream = socket::connect_to_host(&host_socket_path)?;
 
     // 3. Handshake
+    phase = DaemonPhase::Negotiating;
+    phase.enter();
     let all_caps: Vec<String> = crate::protocol::ALL_CAPABILITIES
         .iter()
         .map(|&s| s.to_string())
@@ -59,6 +234,8 @@ pub fn run() -> Result<(), GuestError> {
     tracing::info!("guest: accepted capabilities: {accepted:?}");
 
     // 4. Check version drift
+    phase = DaemonPhase::VersionCheck;
+    phase.enter();
     check_version_drift(
         &accepted_set,
         &mut host_stream,
@@ -78,15 +255,21 @@ pub fn run() -> Result<(), GuestError> {
     // 8. Handle connections and self-heal on host disconnects/restarts.
     // Only a dropped connection reconnects: a shutdown (signal or host
     // message) exits the process, and a version mismatch is fatal.
+    phase = DaemonPhase::Running;
+    phase.enter();
     let mut backoff_failures = 0u32;
     loop {
         match event_loop(&mut host_stream, idle_timeout_secs, &shutdown) {
             Exit::Shutdown => {
+                phase = DaemonPhase::Exiting;
+                phase.enter();
                 tracing::info!("guest: shutdown requested, exiting.");
                 return Ok(());
             }
             Exit::Disconnected => {
                 if shutdown.load(Ordering::Relaxed) {
+                    phase = DaemonPhase::Exiting;
+                    phase.enter();
                     return Ok(());
                 }
                 tracing::warn!("guest: host disconnected. Retrying connection...");
@@ -97,8 +280,12 @@ pub fn run() -> Result<(), GuestError> {
                     backoff_failures = backoff_failures.saturating_add(1);
                     std::thread::sleep(backoff_delay(backoff_failures));
                     if shutdown.load(Ordering::Relaxed) {
+                        phase = DaemonPhase::Exiting;
+                        phase.enter();
                         return Ok(());
                     }
+                    phase = DaemonPhase::Connecting;
+                    phase.enter();
                     let stream = match socket::connect_to_host(&host_socket_path) {
                         Ok(stream) => stream,
                         Err(e) => {
@@ -107,19 +294,33 @@ pub fn run() -> Result<(), GuestError> {
                         }
                     };
                     host_stream = stream;
+                    phase = DaemonPhase::Negotiating;
+                    phase.enter();
                     match socket::handshake(&mut host_stream, &container_name, &all_caps) {
                         Ok((caps, idle, shims, _host_version)) => {
                             tracing::info!(
                                 "guest: re-established connection and handshook successfully."
                             );
+                            phase = DaemonPhase::Running;
+                            phase.enter();
                             backoff_failures = 0;
                             idle_timeout_secs = idle;
                             let caps_set: HashSet<String> = caps.iter().cloned().collect();
-                            let _ = install_interceptors(&caps_set, &bin_dir, &shims);
-                            let _ = write_path_injection(&bin_dir);
+                            if let Err(e) = install_interceptors(&caps_set, &bin_dir, &shims) {
+                                tracing::error!(
+                                    "guest: failed to install interceptors after reconnect: {e}"
+                                );
+                            }
+                            if let Err(e) = write_path_injection(&bin_dir) {
+                                tracing::error!(
+                                    "guest: failed to write PATH injection after reconnect: {e}"
+                                );
+                            }
                             break;
                         }
                         Err(GuestError::VersionMismatch(reason)) => {
+                            phase = DaemonPhase::Exiting;
+                            phase.enter();
                             tracing::error!("guest: {reason}; not reconnecting.");
                             return Err(GuestError::VersionMismatch(reason));
                         }
@@ -150,7 +351,10 @@ fn backoff_delay(failures: u32) -> std::time::Duration {
     std::time::Duration::from_secs(secs.min(60))
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the guest event loop is one phase machine; splitting it would hide the transitions"
+)]
 fn event_loop(host_stream: &mut UnixStream, idle_timeout_secs: u64, shutdown: &AtomicBool) -> Exit {
     let idle_limit_ms = idle_timeout_secs.saturating_mul(1000);
     let mut tracked: Vec<TrackedProcess> = Vec::new();
@@ -197,7 +401,7 @@ fn event_loop(host_stream: &mut UnixStream, idle_timeout_secs: u64, shutdown: &A
                             active = scan_user_processes();
                         }
                         if active.is_empty() {
-                            let _ = write_frame(host_stream, &GuestMessage::IdleTimeout);
+                            let _ = write_frame(host_stream, &GuestMessage::IdleTimeout); // best effort: the peer may already be gone; the refusal/failure was already logged
                             // Our own idle timer fired: the host will
                             // stop the unit. Exit instead of
                             // reconnecting to a container going down.
@@ -250,6 +454,7 @@ fn event_loop(host_stream: &mut UnixStream, idle_timeout_secs: u64, shutdown: &A
                 )) => {}
                 Ok(Some(HostMessage::GetInfo)) => {
                     let _ = write_frame(
+                        // best effort: the peer may already be gone; the refusal/failure was already logged
                         host_stream,
                         &GuestMessage::Info {
                             guest_version: crate::VERSION.to_string(),
@@ -264,12 +469,12 @@ fn event_loop(host_stream: &mut UnixStream, idle_timeout_secs: u64, shutdown: &A
                         active = scan_user_processes();
                     }
                     if active.is_empty() {
-                        let _ = write_frame(host_stream, &GuestMessage::IdleTimeout);
+                        let _ = write_frame(host_stream, &GuestMessage::IdleTimeout); // best effort: the peer may already be gone; the refusal/failure was already logged
                     } else {
                         tracked = track_processes(&active);
                         idle_deadline = std::time::Instant::now()
                             + std::time::Duration::from_millis(idle_limit_ms);
-                        let _ = write_frame(host_stream, &GuestMessage::Busy);
+                        let _ = write_frame(host_stream, &GuestMessage::Busy); // best effort: the peer may already be gone; the refusal/failure was already logged
                     }
                 }
                 Ok(None) => {
@@ -332,7 +537,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut stream = server;
-            let _ = tx.send(event_loop(&mut stream, idle_timeout_secs, &shutdown));
+            let _ = tx.send(event_loop(&mut stream, idle_timeout_secs, &shutdown)); // best effort: the receiver may already be gone; there is nothing to recover
         });
         rx.recv_timeout(std::time::Duration::from_secs(10))
             .expect("event loop did not return")
@@ -350,7 +555,7 @@ mod tests {
         let (server, mut mock) = std::os::unix::net::UnixStream::pair().unwrap();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(200));
-            let _ = write_frame(&mut mock, &HostMessage::Shutdown);
+            let _ = write_frame(&mut mock, &HostMessage::Shutdown); // best effort: the peer may already be gone; the refusal/failure was already logged
         });
         assert_eq!(run_event_loop_once(server, 0, false), Exit::Shutdown);
     }

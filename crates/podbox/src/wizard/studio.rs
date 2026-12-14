@@ -13,6 +13,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use super::prompter::Prompter as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use flate2::Compression;
@@ -42,6 +43,39 @@ pub fn share_url(toml: &str) -> String {
     format!("{STUDIO_URL}#c={}", URL_SAFE_NO_PAD.encode(compressed))
 }
 
+/// Decode a bare Studio `#c=` payload (base64url, no padding, raw DEFLATE)
+/// back into the TOML it carries. Padded encodings are accepted too.
+pub fn decode_hash(hash: &str) -> anyhow::Result<String> {
+    use std::io::Read as _;
+
+    let trimmed = hash.trim();
+    let compressed = URL_SAFE_NO_PAD
+        .decode(trimmed)
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(trimmed))
+        .map_err(|e| anyhow::anyhow!("invalid Studio hash (base64url): {e}"))?;
+    let mut text = String::new();
+    flate2::read::DeflateDecoder::new(compressed.as_slice())
+        .read_to_string(&mut text)
+        .map_err(|e| anyhow::anyhow!("invalid Studio hash (deflate): {e}"))?;
+    Ok(text)
+}
+
+/// Decode a full Studio share URL (or anything containing a `#c=` payload,
+/// or a bare payload) into the TOML it carries.
+pub fn decode_link(link: &str) -> anyhow::Result<String> {
+    let payload: String = link
+        .split("#c=")
+        .nth(1)
+        .unwrap_or(link)
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '='))
+        .collect();
+    if payload.is_empty() {
+        anyhow::bail!("no #c= payload found in Studio link");
+    }
+    decode_hash(&payload)
+}
+
 /// Print the Studio share URL without trying to open a browser.
 pub fn print_studio_url(toml: &str) {
     println!("\nWeb Studio: {}", share_url(toml));
@@ -56,10 +90,12 @@ pub fn offer_studio(toml: &str, print_only: bool) {
         return;
     }
 
-    let open = dialoguer::Confirm::with_theme(&dialoguer::theme::ColorfulTheme::default())
-        .with_prompt("Open this setup in the web Studio?")
-        .default(false)
-        .interact()
+    let mut prompter = super::prompter::DialoguerPrompter::new();
+    let open = prompter
+        .confirm(
+            &super::prompter::Question::new("Open this setup in the web Studio?"),
+            false,
+        )
         .unwrap_or(false);
     if !open {
         return;
@@ -101,7 +137,7 @@ mod tests {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use flate2::read::DeflateDecoder;
 
-    use super::{STUDIO_URL, share_url};
+    use super::{STUDIO_URL, decode_hash, decode_link, share_url};
 
     #[test]
     fn studio_url_is_the_published_https_page() {
@@ -125,5 +161,15 @@ mod tests {
             .read_to_string(&mut decoded)
             .expect("inflate deflate-raw");
         assert_eq!(decoded, toml);
+    }
+
+    #[test]
+    fn decode_link_and_hash_round_trip_share_url() {
+        let toml = "[container]\nname = \"dev\"\n";
+        let url = share_url(toml);
+        assert_eq!(decode_link(&url).unwrap(), toml);
+        let hash = url.split("#c=").nth(1).unwrap();
+        assert_eq!(decode_hash(hash).unwrap(), toml);
+        assert!(decode_link("https://example.invalid/studio/").is_err());
     }
 }

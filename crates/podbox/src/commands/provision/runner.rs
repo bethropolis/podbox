@@ -211,11 +211,12 @@ pub(super) fn execute(
         match run_step(config, env, step, dry_run) {
             Ok(()) => {
                 write_stamp(config, step, ProvisionEvent::Succeed, dry_run)?;
-                let _ = podbox::history::record(
+                drop(podbox::history::record(
+                    // best effort: history is telemetry; a failed write must not fail the operation it records
                     &config.container.name,
                     "provision",
                     &format!("{}:ok", step.name),
-                );
+                ));
             }
             Err(err) => {
                 if let Err(stamp_err) = write_stamp(config, step, ProvisionEvent::Fail, dry_run) {
@@ -224,11 +225,12 @@ pub(super) fn execute(
                         step.name
                     );
                 }
-                let _ = podbox::history::record(
+                drop(podbox::history::record(
+                    // best effort: history is telemetry; a failed write must not fail the operation it records
                     &config.container.name,
                     "provision",
                     &format!("{}:failed", step.name),
-                );
+                ));
                 let is_abort = matches!(
                     step.on_failure,
                     podbox::config::types::ProvisionOnFailure::Abort

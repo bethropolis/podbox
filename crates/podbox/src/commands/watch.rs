@@ -45,23 +45,47 @@ pub fn run_watch(
         return Ok(());
     }
 
+    // One batched `podman ps` per cycle for all targets, instead of a
+    // per-box inspect (plus systemd fallbacks) on every poll.
+    let poll = |targets: &[String]| {
+        let names: Vec<&str> = targets.iter().map(String::as_str).collect();
+        podbox::podman::states_for(&names)
+    };
+
     let mut last: BTreeMap<String, String> = BTreeMap::new();
+    let initial = poll(&targets);
     for target in &targets {
-        let status = podbox::podman::state_label(target).to_string();
+        let status = label_of(&initial, target);
         emit(target, None, &status, output);
         last.insert(target.clone(), status);
     }
 
     loop {
         std::thread::sleep(interval);
+        let current = poll(&targets);
         for target in &targets {
-            let status = podbox::podman::state_label(target).to_string();
+            let status = label_of(&current, target);
             if last.get(target).is_none_or(|prev| prev != &status) {
                 emit(target, last.get(target), &status, output);
                 last.insert(target.clone(), status);
             }
         }
     }
+}
+
+/// Display label for `target` in one batched poll, `unknown` when the
+/// batch somehow carries no entry for it (the same degradation
+/// `state_label` applied to a failed per-box query).
+fn label_of(
+    states: &std::collections::HashMap<String, podbox::podman::ContainerState>,
+    target: &str,
+) -> String {
+    states
+        .get(target)
+        .copied()
+        .unwrap_or(podbox::podman::ContainerState::Unknown)
+        .label()
+        .to_string()
 }
 
 /// Resolve watch targets to runtime names (`container.name`).

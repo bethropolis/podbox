@@ -4,7 +4,7 @@
 //! `enter`, `exec`, and `run` live in [`session`]; their `podman exec` argv and
 //! environment helpers live in [`session::args`].
 
-pub(crate) use context::RunContext;
+pub(crate) use context::{RunContext, mount_map};
 
 mod context;
 mod doctor;

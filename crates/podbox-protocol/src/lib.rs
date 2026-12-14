@@ -3,8 +3,9 @@ mod framing;
 mod messages;
 
 pub use capabilities::{
-    ALL_CAPABILITIES, CAP_CLIPBOARD, CAP_HOST_EXEC, CAP_HOST_EXEC_FDS, CAP_HOST_EXEC_STREAM,
-    CAP_NOTIFY, CAP_XDG_OPEN, INTERCEPTORS, TERMINAL_ENV_KEYS, is_host_exec_env,
+    ALL_CAPABILITIES, CAP_CLIPBOARD, CAP_CLIPBOARD_READ, CAP_HOST_EXEC, CAP_HOST_EXEC_FDS,
+    CAP_HOST_EXEC_STREAM, CAP_NOTIFY, CAP_XDG_OPEN, INTERCEPTORS, TERMINAL_ENV_KEYS,
+    is_host_exec_env,
 };
 pub use framing::{FrameRead, FrameReader, read_frame, write_frame};
 pub use messages::{ExecStream, GuestMessage, HostMessage, NotifyAction};
@@ -377,7 +378,10 @@ mod tests {
     fn hello_with_an_unknown_capability_parses_on_the_old_schema() {
         // Serde deserializes every declared field, so the enum's own test
         // reads are the negotiate path, not these bindings.
-        #[allow(dead_code)]
+        #[expect(
+            dead_code,
+            reason = "serde deserializes every field; the test bindings are the negotiate path"
+        )]
         #[derive(Deserialize)]
         #[serde(tag = "type", rename_all = "snake_case")]
         enum OldGuestMessage {

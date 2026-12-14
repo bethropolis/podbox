@@ -4,7 +4,8 @@
 //! paths podbox shares, without baking credentials in: one exec probes
 //! the container's git state, missing `safe.directory` entries are added
 //! in a second batch exec, and unset `user.name`/`user.email` come across
-//! as `--env=GIT_*` flags spliced directly into the podman exec argv.
+//! as `--env=GIT_*` entries pushed onto the session's `PodmanExec` builder
+//! (rendered before the container name, after every env pushed earlier).
 //!
 //! Extracted from `runtime.rs`'s enter/exec paths, which are the only users.
 
@@ -12,6 +13,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use podbox::config::Config;
+use podbox::process::PodmanExec;
 use podbox::xdg::ResolvedXdgDirs;
 
 use super::context::RunContext;
@@ -110,11 +112,19 @@ fn add_safe_directories(name: &str, git_user: &str, paths: &[String]) {
     let script = "for p in \"$@\"; do git config --global --add safe.directory \"$p\"; done";
     let mut command: Vec<&str> = vec!["sh", "-c", script, "podbox-safe"];
     command.extend(paths.iter().map(String::as_str));
-    let _ = podman_exec_output(name, git_user, &command);
+    // F4: the exec failing to run at all used to vanish silently. (A
+    // non-zero exit inside the container still yields `Some` — the
+    // probe helper is status-blind by design, shared with the probe.)
+    if podman_exec_output(name, git_user, &command).is_none() {
+        tracing::debug!(
+            "git bridge: safe.directory exec did not run for container '{name}' ({} path(s))",
+            paths.len()
+        );
+    }
 }
 
 /// What the last bridge sync decided, so a repeat exec can reuse it.
-#[derive(serde::Deserialize, serde::Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, Default)]
 struct GitBridgeStamp {
     /// Container id the sync ran against; a recreate invalidates it.
     container_id: String,
@@ -126,8 +136,28 @@ struct GitBridgeStamp {
 
 /// `~/.local/state/podbox/<name>/git-bridge.json`
 fn git_bridge_stamp_path(name: &str) -> PathBuf {
-    dirs::state_dir()
-        .unwrap_or_else(|| PathBuf::from("~/.local/state"))
+    git_bridge_stamp_path_from(dirs::state_dir(), dirs::home_dir(), name)
+}
+
+/// Pure fallback derivation for [`git_bridge_stamp_path`], factored out so
+/// tests need no environment mutation.
+///
+/// `dirs::state_dir()` is `None` on macOS and when `$HOME` is unset; fall
+/// back to the `$HOME`-based path, then to `/root` (mirroring
+/// `config::config_dir` and `env::resolve`). The result is always
+/// absolute — never a literal `~`, which would be relative to the CWD and
+/// create a `./~/.local/state/...` directory.
+fn git_bridge_stamp_path_from(
+    state: Option<PathBuf>,
+    home: Option<PathBuf>,
+    name: &str,
+) -> PathBuf {
+    state
+        .unwrap_or_else(|| {
+            home.unwrap_or_else(|| PathBuf::from("/root"))
+                .join(".local")
+                .join("state")
+        })
         .join("podbox")
         .join(name)
         .join("git-bridge.json")
@@ -151,16 +181,65 @@ fn read_git_bridge_stamp(name: &str) -> Option<GitBridgeStamp> {
     serde_json::from_str(&raw).ok()
 }
 
+/// Bridge-stamp lifecycle (spec 13/SM12): `Absent → Current → Stale`
+/// (a recreate or a changed mount set makes the recorded decision
+/// stale and forces a re-sync). Pure classification lives in
+/// [`classify_stamp`]; [`stamp_state`] is the filesystem-reading front.
+#[derive(Debug, PartialEq)]
+enum GitBridgeStampState {
+    /// No readable stamp on disk yet.
+    Absent,
+    /// Stamp matches this container id and mount set: reuse it.
+    Current(GitBridgeStamp),
+    /// A stamp exists but no longer describes this container/paths.
+    Stale,
+}
+
+/// Classify a maybe-present stamp against the current container/paths.
+fn classify_stamp(
+    stamp: Option<GitBridgeStamp>,
+    container_id: Option<&str>,
+    paths: &[String],
+) -> GitBridgeStampState {
+    match stamp {
+        None => GitBridgeStampState::Absent,
+        Some(stamp) if git_bridge_is_current(&stamp, container_id, paths) => {
+            GitBridgeStampState::Current(stamp)
+        }
+        Some(_) => GitBridgeStampState::Stale,
+    }
+}
+
+/// The stamp state for `name` against the current container/paths.
+fn stamp_state(name: &str, container_id: Option<&str>, paths: &[String]) -> GitBridgeStampState {
+    classify_stamp(read_git_bridge_stamp(name), container_id, paths)
+}
+
 fn write_git_bridge_stamp(name: &str, stamp: &GitBridgeStamp) {
     let path = git_bridge_stamp_path(name);
     let Some(parent) = path.parent() else {
+        tracing::debug!("git bridge: stamp path {} has no parent", path.display());
         return;
     };
-    if std::fs::create_dir_all(parent).is_err() {
+    if let Err(err) = std::fs::create_dir_all(parent) {
+        tracing::debug!(
+            "git bridge: cannot create stamp dir {}: {err}",
+            parent.display()
+        );
         return;
     }
-    if let Ok(json) = serde_json::to_string(stamp) {
-        let _ = podbox::fsutil::write_atomic(&path, json.as_bytes());
+    match serde_json::to_string(stamp) {
+        Ok(json) => {
+            if let Err(err) = podbox::fsutil::write_atomic(&path, json.as_bytes()) {
+                tracing::debug!(
+                    "git bridge: stamp write to {} failed: {err}",
+                    path.display()
+                );
+            }
+        }
+        Err(err) => {
+            tracing::debug!("git bridge: stamp serialisation failed: {err}");
+        }
     }
 }
 
@@ -173,8 +252,8 @@ fn git_mount_paths(
     let home = format!("/home/{name}");
     let mut paths = Vec::new();
     for mount in &config.container.mounts.extra {
-        if let Some(path) = mount.split(':').nth(1) {
-            paths.push(path.to_string());
+        if let Some(spec) = podbox::config::MountSpec::parse(mount) {
+            paths.push(spec.container);
         }
     }
     for (dir, child) in [
@@ -198,25 +277,41 @@ fn git_mount_paths(
     paths
 }
 
-/// Splice `--env=...` args immediately before the container-name slot.
+/// Push bridged identity env onto the session exec builder.
 ///
-/// The slot index is recorded when the argv is built, never searched: the
-/// name can also appear as the `-u` user, and a trailing command argument
-/// can equal it too, so both `position` (wrong when user == name) and
-/// `rposition` (wrong when the command == name) misplace the flags and
-/// corrupt the argv.
-fn splice_identity_args(args: &mut Vec<OsString>, name_index: usize, identity_env: &[String]) {
-    let identity_args: Vec<OsString> = identity_env.iter().map(OsString::from).collect();
-    let index = name_index.min(args.len());
-    args.splice(index..index, identity_args);
+/// Entries are stored (in the stamp, and produced by
+/// [`preview_identity_env`]/[`sync_git_bridge`]) as `--env=KEY=VALUE`
+/// strings; parsing each back to its pair and pushing it through
+/// [`PodmanExec::env`] renders the identical flag, in the identical
+/// position — after every env pushed earlier, immediately before the
+/// container-name slot the builder reserves structurally. No argv search
+/// is involved, so a user or command argument equal to the container name
+/// cannot misplace the flags (the two bugs the old splice guarded by
+/// carrying a remembered index).
+fn push_identity_env(exec: &mut PodmanExec, identity_env: &[String]) {
+    for entry in identity_env {
+        match entry
+            .strip_prefix("--env=")
+            .and_then(|rest| rest.split_once('='))
+        {
+            Some((key, value)) => {
+                exec.env(key, value);
+            }
+            None => {
+                // Machine-written entries always carry `KEY=VALUE`; a
+                // malformed one is a hand-edited stamp. Skip it rather
+                // than splice a bogus flag into the argv.
+                tracing::debug!("git bridge: skipping malformed identity env entry '{entry}'");
+            }
+        }
+    }
 }
 
 fn prepare_git_bridge(
     ctx: RunContext<'_>,
     git_user: &str,
     here: Option<&str>,
-    name_index: usize,
-    args: &mut Vec<OsString>,
+    exec: &mut PodmanExec,
 ) {
     let RunContext {
         config,
@@ -233,7 +328,7 @@ fn prepare_git_bridge(
         // Preview the identity env from host git config only: no podman
         // probes, stamps or `safe.directory` writes.
         let identity_env = preview_identity_env(config, explicit);
-        splice_identity_args(args, name_index, &identity_env);
+        push_identity_env(exec, &identity_env);
         return;
     }
     let paths = git_mount_paths(config, xdg, here, &env.username);
@@ -242,11 +337,9 @@ fn prepare_git_bridge(
     // Fast path: the container has not been recreated and the mount set is
     // unchanged, so the recorded decision is still valid. This is what keeps a
     // warm `podbox exec` down to the exec itself.
-    let identity_env: Vec<String> = match read_git_bridge_stamp(name) {
-        Some(stamp) if git_bridge_is_current(&stamp, container_id.as_deref(), &paths) => {
-            stamp.identity_env
-        }
-        _ => {
+    let identity_env: Vec<String> = match stamp_state(name, container_id.as_deref(), &paths) {
+        GitBridgeStampState::Current(stamp) => stamp.identity_env,
+        GitBridgeStampState::Absent | GitBridgeStampState::Stale => {
             let identity_env = sync_git_bridge(name, git_user, &paths, config, explicit);
             write_git_bridge_stamp(
                 name,
@@ -263,10 +356,10 @@ fn prepare_git_bridge(
     if identity_env.is_empty() {
         return;
     }
-    splice_identity_args(args, name_index, &identity_env);
+    push_identity_env(exec, &identity_env);
 }
 
-/// Build the identity `--env` args a real run would splice in, reading only
+/// Build the identity `--env` args a real run would push, reading only
 /// host git config. Used for `--dry-run` previews, where no podman probes or
 /// stamps are allowed.
 fn preview_identity_env(config: &Config, explicit: &[String]) -> Vec<String> {
@@ -314,6 +407,10 @@ fn sync_git_bridge(
 ) -> Vec<String> {
     let mut identity_env = Vec::new();
     let Some(state) = probe_git_bridge(name, git_user) else {
+        // F4: probe exec could not run (container down, podman missing…)
+        // — no identity env is bridged, but say so at debug instead of
+        // silently degrading every git command in the session.
+        tracing::debug!("git bridge: probe exec did not run for container '{name}'");
         return identity_env;
     };
     // No git in the image: there is nothing to bridge. Bail before the
@@ -384,20 +481,48 @@ fn sync_git_bridge(
     identity_env
 }
 
-/// Wire the bridge into `exec_args` for an enter/exec/run session.
+/// Wire the bridge into the session exec for an enter/exec/run session.
 pub(super) fn prepare(
     ctx: RunContext<'_>,
     git_user: &str,
     here: Option<&str>,
-    name_index: usize,
-    args: &mut Vec<OsString>,
+    exec: &mut PodmanExec,
 ) {
-    prepare_git_bridge(ctx, git_user, here, name_index, args);
+    prepare_git_bridge(ctx, git_user, here, exec);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{GitBridgeStamp, git_bridge_is_current, parse_git_probe, splice_identity_args};
+    use super::{
+        GitBridgeStamp, git_bridge_is_current, git_bridge_stamp_path_from, parse_git_probe,
+        push_identity_env,
+    };
+    use podbox::process::PodmanExec;
+    use std::path::PathBuf;
+    #[test]
+    fn stamp_path_fallbacks_are_absolute_never_literal_tilde() {
+        assert_eq!(
+            git_bridge_stamp_path_from(
+                Some(PathBuf::from("/run/user/1000/state")),
+                Some(PathBuf::from("/home/user")),
+                "work",
+            ),
+            PathBuf::from("/run/user/1000/state/podbox/work/git-bridge.json")
+        );
+        // `state_dir()` is None on macOS / with $HOME unset: derive from
+        // $HOME rather than a literal `~` relative to the CWD.
+        assert_eq!(
+            git_bridge_stamp_path_from(None, Some(PathBuf::from("/home/user")), "work"),
+            PathBuf::from("/home/user/.local/state/podbox/work/git-bridge.json")
+        );
+        let neither = git_bridge_stamp_path_from(None, None, "work");
+        assert_eq!(
+            neither,
+            PathBuf::from("/root/.local/state/podbox/work/git-bridge.json")
+        );
+        assert!(neither.is_absolute());
+    }
+
     #[test]
     fn probe_reads_sections() {
         let state = parse_git_probe(
@@ -493,23 +618,60 @@ mod tests {
         assert!(!git_bridge_is_current(&s, Some(""), &["/home/user".into()]));
     }
 
-    fn rendered(args: &[std::ffi::OsString]) -> Vec<String> {
-        args.iter()
+    #[test]
+    fn stamp_state_classifies_absent_current_and_stale() {
+        use super::{GitBridgeStampState, classify_stamp};
+        let paths = ["/home/user".to_string()];
+        assert_eq!(
+            classify_stamp(None, Some("abc123"), &paths),
+            GitBridgeStampState::Absent
+        );
+        let current = stamp("abc123", &["/home/user"]);
+        assert_eq!(
+            classify_stamp(Some(current.clone()), Some("abc123"), &paths),
+            GitBridgeStampState::Current(current)
+        );
+        // Recreated container: same stamp, new id ⇒ stale.
+        assert_eq!(
+            classify_stamp(
+                Some(stamp("abc123", &["/home/user"])),
+                Some("def456"),
+                &paths
+            ),
+            GitBridgeStampState::Stale
+        );
+        // Changed mount set ⇒ stale; unknown id ⇒ stale (must re-probe).
+        assert_eq!(
+            classify_stamp(
+                Some(stamp("abc123", &["/home/user"])),
+                Some("abc123"),
+                &["/home/user".to_string(), "/home/user/Projects".to_string()]
+            ),
+            GitBridgeStampState::Stale
+        );
+        assert_eq!(
+            classify_stamp(Some(stamp("abc123", &["/home/user"])), None, &paths),
+            GitBridgeStampState::Stale
+        );
+    }
+
+    fn rendered(exec: &PodmanExec) -> Vec<String> {
+        exec.to_argv()
+            .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
     }
 
     #[test]
-    fn identity_splice_survives_user_equal_to_name() {
+    fn identity_injection_survives_user_equal_to_name() {
         // `podman exec -u dev dev sh` with user == container name: a
         // first-match search lands on the `-u` value and corrupts argv.
-        let mut args: Vec<std::ffi::OsString> = ["exec", "-it", "-u", "dev", "dev", "sh"]
-            .iter()
-            .map(Into::into)
-            .collect();
-        splice_identity_args(&mut args, 4, &["--env=GIT_AUTHOR_NAME=x".to_string()]);
+        // The builder's name slot is structural, so injection cannot move.
+        let mut exec = PodmanExec::new("dev");
+        exec.tty(true).user("dev").arg("sh");
+        push_identity_env(&mut exec, &["--env=GIT_AUTHOR_NAME=x".to_string()]);
         assert_eq!(
-            rendered(&args),
+            rendered(&exec),
             [
                 "exec",
                 "-it",
@@ -523,16 +685,14 @@ mod tests {
     }
 
     #[test]
-    fn identity_splice_survives_command_equal_to_name() {
+    fn identity_injection_survives_command_equal_to_name() {
         // `podman exec -u user dev dev`: a last-match search lands on the
         // command and puts podman flags after the container name.
-        let mut args: Vec<std::ffi::OsString> = ["exec", "-it", "-u", "user", "dev", "dev"]
-            .iter()
-            .map(Into::into)
-            .collect();
-        splice_identity_args(&mut args, 4, &["--env=GIT_AUTHOR_NAME=x".to_string()]);
+        let mut exec = PodmanExec::new("dev");
+        exec.tty(true).user("user").arg("dev");
+        push_identity_env(&mut exec, &["--env=GIT_AUTHOR_NAME=x".to_string()]);
         assert_eq!(
-            rendered(&args),
+            rendered(&exec),
             [
                 "exec",
                 "-it",
@@ -542,6 +702,26 @@ mod tests {
                 "dev",
                 "dev"
             ]
+        );
+    }
+
+    #[test]
+    fn identity_injection_skips_malformed_entries() {
+        // Stamp entries are machine-written `--env=KEY=VALUE`; a malformed
+        // (hand-edited) one is skipped, never spliced in as a bogus flag.
+        let mut exec = PodmanExec::new("dev");
+        exec.tty(true).arg("sh");
+        push_identity_env(
+            &mut exec,
+            &[
+                "bogus".to_string(),
+                "--env=NO_VALUE".to_string(),
+                "--env=GIT_AUTHOR_NAME=x=y".to_string(),
+            ],
+        );
+        assert_eq!(
+            rendered(&exec),
+            ["exec", "-it", "--env=GIT_AUTHOR_NAME=x=y", "dev", "sh"]
         );
     }
 }

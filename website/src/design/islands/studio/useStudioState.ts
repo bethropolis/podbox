@@ -42,7 +42,7 @@ function loadSaved(): Record<string, any> {
 // payload is ignored outright.
 const KNOWN_CATEGORIES = [
   'image', 'container', 'security', 'network', 'integration',
-  'lifecycle', 'proxies', 'dotfiles', 'storage',
+  'lifecycle', 'proxies', 'dotfiles', 'storage', 'project',
 ] as const;
 const KNOWN_VIEWS = ['toml', 'quadlet', 'containerfile', 'host', 'proxy', 'compositor', 'x11'] as const;
 
@@ -177,6 +177,10 @@ export function useStudioState() {
         if (typeof saved[key] === 'boolean') {
           saved[key] = saved[key] ? 'ro' : 'off';
         }
+      }
+      // Clipboard was a plain boolean before the write-only mode existed.
+      if (typeof saved.intClipboard === 'boolean') {
+        saved.intClipboard = saved.intClipboard ? 'full' : 'off';
       }
       applyPatch(saved);
       setHasRestoredSession(true);

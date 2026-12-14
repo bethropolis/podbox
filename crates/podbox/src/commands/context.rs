@@ -18,10 +18,9 @@ pub fn run_use(name: Option<String>, clear: bool, dry_run: bool) -> Result<()> {
         Some(n) => {
             config::find_config_path(&n).ok_or_else(|| {
                 anyhow::anyhow!(
-                    "Config '{}' not found at {}/{{profiles/,}}{}.toml",
+                    "Config '{}' not found at {}",
                     n,
-                    config::config_dir().display(),
-                    n
+                    config::profiles_dir().join(format!("{n}.toml")).display()
                 )
             })?;
             if dry_run {

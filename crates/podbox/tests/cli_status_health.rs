@@ -13,7 +13,7 @@ use support::Sandbox;
 fn list_columns_align_without_trailing_space() {
     let sb = Sandbox::new(&["alpha", "beta"]);
     // Distinct runtime names: list shows `container.name`, not the stem.
-    let beta = sb.dir.join("podbox").join("beta.toml");
+    let beta = sb.dir.join("podbox").join("profiles").join("beta.toml");
     let text = std::fs::read_to_string(&beta)
         .unwrap()
         .replace("myenv", "beta");
@@ -141,7 +141,7 @@ fn provision_status_reports_failed_stamp() {
         root: false,
     }];
     std::fs::write(
-        sb.dir.join("podbox/alpha.toml"),
+        sb.dir.join("podbox/profiles/alpha.toml"),
         toml::to_string_pretty(&cfg).unwrap(),
     )
     .unwrap();

@@ -2,7 +2,7 @@ use std::io;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GuestError {
-    #[error("PODBOX_CONTAINER (or PODMGR_CONTAINER) environment variable not set")]
+    #[error("PODBOX_CONTAINER environment variable not set")]
     ContainerNameMissing,
 
     #[error("I/O error: {0}")]

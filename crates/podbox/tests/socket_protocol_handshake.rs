@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use podbox::config::Config;
 use podbox::protocol::{
-    CAP_CLIPBOARD, CAP_HOST_EXEC, CAP_NOTIFY, CAP_XDG_OPEN, GuestMessage, HostMessage,
-    NotifyAction, PROTOCOL_VERSION, read_frame,
+    CAP_CLIPBOARD, CAP_CLIPBOARD_READ, CAP_HOST_EXEC, CAP_NOTIFY, CAP_XDG_OPEN, GuestMessage,
+    HostMessage, NotifyAction, PROTOCOL_VERSION, read_frame,
 };
 use podbox::socket_host::{CwdMap, serve_connection};
 use socket_protocol::{Recorder, enabled_config, finish, hello, recv, send, start};
@@ -144,7 +144,7 @@ fn guest_one_shot_requests_succeed_when_capabilities_are_granted() {
     let mut guest = podbox_guest::socket::negotiate_at(
         &path,
         "dev",
-        &[CAP_NOTIFY, CAP_XDG_OPEN, CAP_CLIPBOARD],
+        &[CAP_NOTIFY, CAP_XDG_OPEN, CAP_CLIPBOARD, CAP_CLIPBOARD_READ],
     )
     .expect("negotiation should succeed");
     send(&mut guest, &notify("hi", vec![]));
@@ -182,7 +182,7 @@ fn guest_one_shot_requests_succeed_when_capabilities_are_granted() {
     assert_eq!(
         rec.calls(),
         vec![
-            "notify:hi:normal::0".to_string(),
+            "notify:[dev] hi:normal::0".to_string(),
             "clipboard_set".to_string(),
             "clipboard_get".to_string(),
             "open:https://example.com".to_string(),

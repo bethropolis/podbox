@@ -29,7 +29,8 @@ export const installTabs = [
 export type InstallTabId = (typeof installTabs)[number]['id'];
 
 export const installCommands: Record<string, string> = {
-  curl: `# Grab the binary & verify
+  curl: `# Grab the binary & verify its SHA-256 checksum
+# (skipped with a warning if sha256sum is missing; no signature check)
 curl -fsSL https://bethropolis.github.io/podbox/install.sh | sh`,
   mise: `# Install as a mise tool (Linux only)
 mise use -g github:bethropolis/podbox`,
@@ -62,7 +63,7 @@ export const features = [
   },
   {
     title: 'systemd runs it',
-    body: 'Autostart, restarts and socket activation come from systemd. No podbox process stays behind.',
+    body: 'Autostart, restarts and socket activation come from systemd. No podbox daemon stays resident under systemd.',
     detail: 'systemctl --user status dev.service',
   },
   {

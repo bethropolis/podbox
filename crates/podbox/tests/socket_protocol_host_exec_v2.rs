@@ -157,7 +157,7 @@ fn attached_stdio_round_trips_without_protocol_copying() {
         .insert("cat".to_string(), home_allowed("/bin/cat".into()));
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     let (stdin_read, stdin_write) = pipe_pair();
     let (our_read, child_stdout_w) = pipe_pair();
@@ -205,7 +205,7 @@ fn attached_stdio_round_trips_without_protocol_copying() {
 fn host_exec_signal_relay_reports_the_shell_convention_exit() {
     let (mut c, h) = start(fds_config(), Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     // Allowlisted `sleep` runs directly (no shell to intercept the
     // relay); stdin is an already-empty pipe.
@@ -258,7 +258,7 @@ fn host_exec_v2_per_entry_timeout_kills_and_reports_signal_death() {
         );
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     send_v2_with_fds(
         &mut c,
@@ -304,7 +304,7 @@ fn host_exec_v2_per_entry_timeout_spares_a_command_that_finishes_in_time() {
         );
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     send_v2_with_fds(
         &mut c,
@@ -346,7 +346,7 @@ fn host_exec_v2_env_is_allowlisted() {
 
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     let (out_r, out_w) = pipe_pair();
     let home_before = std::env::var("HOME").unwrap_or_default();
@@ -403,7 +403,7 @@ fn vfs_refused_without_the_fds_capability() {
     // No `host_exec_stream`: the legacy request below must arrive in the
     // buffered session shape the oldest guests know.
     send(&mut c, &hello(&[CAP_HOST_EXEC]));
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     send_v2_with_fds(
         &mut c,
@@ -454,7 +454,7 @@ fn host_exec_v2_tty_runs_the_child_on_a_pty() {
         .insert("tty".to_string(), home_allowed("/usr/bin/tty".into()));
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     let (master, slave_triple) = pty_pair();
     send_v2_with_fds(&mut c, &v2_tty("tty", vec![]), &slave_triple);
@@ -508,7 +508,7 @@ fn host_exec_v2_tty_sessions_are_never_time_limited() {
         );
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
 
     let (_master, slave_triple) = pty_pair();
     send_v2_with_fds(&mut c, &v2_tty("linger", vec![]), &slave_triple);
@@ -526,7 +526,7 @@ fn host_exec_v2_tty_sessions_are_never_time_limited() {
 fn out_of_session_signal_is_ignored_harmlessly() {
     let (mut c, h) = start(enabled_config(), Arc::default());
     send(&mut c, &hello_fds());
-    let _ = recv(&mut c);
+    drop(recv(&mut c));
     send(&mut c, &GuestMessage::HostExecSignal { sig: 9 });
     send(
         &mut c,

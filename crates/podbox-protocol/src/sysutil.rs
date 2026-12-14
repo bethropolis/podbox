@@ -7,6 +7,7 @@
 //! `nix`/`rustix`/`signal-hook` shims, so the wire-pure core of the crate
 //! stays usable from wasm targets (this module is compiled out there).
 
+use std::ffi::OsString;
 use std::io::{self, IoSlice};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -20,10 +21,17 @@ use std::time::Duration;
 /// uid's systemd user-runtime directory. Matches how systemd populates the
 /// variable for user sessions, so the fallback only ever fires outside one.
 pub fn xdg_runtime_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
+    xdg_runtime_dir_from(|key| std::env::var_os(key), nix::unistd::getuid().as_raw())
+}
+
+/// Pure core of [`xdg_runtime_dir`]: `lookup("XDG_RUNTIME_DIR")` when set
+/// and non-empty, else `/run/user/<uid>`. Factored out so tests exercise
+/// the selection logic without mutating the process environment.
+fn xdg_runtime_dir_from(lookup: impl Fn(&str) -> Option<OsString>, uid: u32) -> PathBuf {
+    lookup("XDG_RUNTIME_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", nix::unistd::getuid().as_raw())))
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")))
 }
 
 /// Open a pidfd for `pid` (Linux 5.3+).
@@ -48,7 +56,7 @@ pub fn install_shutdown_signal_handler() -> Arc<AtomicBool> {
         // Registration failure only happens before the flag exists; nothing
         // to return can express it better than ignoring a failed signal
         // handler like every duplicated copy did.
-        let _ = signal_hook::flag::register(sig, Arc::clone(&shutdown));
+        let _ = signal_hook::flag::register(sig, Arc::clone(&shutdown)); // best effort: handler registration failure has no better fallback here (see above)
     }
     shutdown
 }
@@ -62,11 +70,11 @@ pub fn wait_child_timeout(
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         if rx.recv_timeout(timeout).is_err() {
-            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL); // best effort: timeout kill; the child may already have exited
         }
     });
     let output = child.wait_with_output()?;
-    let _ = tx.send(());
+    let _ = tx.send(()); // best effort: the receiver may already be gone; there is nothing to recover
     Ok(output)
 }
 
@@ -77,6 +85,14 @@ pub fn wait_child_timeout(
 /// `process::recv_bytes_with_fds` mirrors it). Descriptors and frame bytes
 /// travel together: when a `HostExecV2` request arrives, the host has the
 /// stdio descriptors before it parses the frame. Retries on `EINTR`.
+///
+/// The descriptors are `RawFd`s rather than rustix `BorrowedFd`s because
+/// the callers (the guest host-exec interceptor and the host integration
+/// tests) hand over raw values borrowed from owned handles; rustix's
+/// `ScmRights` needs `&[BorrowedFd]`, and minting those from a `RawFd`
+/// requires an unsafe borrow. Until those callers pass borrowed handles,
+/// the send stays on nix (the crate keeps its nix dependency for this and
+/// the uid/kill helpers below in any case).
 pub fn send_bytes_with_fds(stream: &UnixStream, data: &[&[u8]], fds: &[RawFd]) -> io::Result<()> {
     use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
 
@@ -131,41 +147,30 @@ pub fn send_bytes_with_fds(stream: &UnixStream, data: &[&[u8]], fds: &[RawFd]) -
 mod tests {
     use super::*;
     use std::io::IoSliceMut;
+    use std::mem::MaybeUninit;
+    use std::os::fd::AsFd;
     use std::os::fd::AsRawFd;
-    use std::os::fd::FromRawFd;
     use std::os::fd::OwnedFd;
 
-    // Single-threaded test: set_var/remove_var are process-global and unsafe
-    // in edition 2024, so this is wrapped in a targeted allowance.
     #[test]
     fn runtime_dir_prefers_the_env_and_falls_back_per_uid() {
-        let saved = std::env::var_os("XDG_RUNTIME_DIR");
-        // SAFETY: this test binary runs test bodies one at a time and no
-        // other thread is spawned, so the global environment has no peer
-        // reader while it is temporarily rewritten.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::set_var("XDG_RUNTIME_DIR", "/run/user/4242");
-        }
-        assert_eq!(xdg_runtime_dir(), PathBuf::from("/run/user/4242"));
-        // SAFETY: same single-threaded contract as the set above.
-        #[allow(unsafe_code)]
-        unsafe {
-            std::env::remove_var("XDG_RUNTIME_DIR");
-        }
-        let fallback = xdg_runtime_dir();
-        // SAFETY: restoring the original value for any later test.
-        if let Some(v) = saved {
-            // SAFETY: restoration of a prior env var under single-threaded
-            // test conditions; matches the contract above.
-            #[allow(unsafe_code)]
-            unsafe {
-                std::env::set_var("XDG_RUNTIME_DIR", v);
-            }
-        }
-        assert!(
-            fallback.starts_with("/run/user/") && !fallback.to_string_lossy().ends_with("4242"),
-            "unexpected fallback {fallback:?}"
+        // Env set: wins over the per-uid fallback.
+        assert_eq!(
+            xdg_runtime_dir_from(
+                |key| (key == "XDG_RUNTIME_DIR").then(|| OsString::from("/run/user/4242")),
+                1000,
+            ),
+            PathBuf::from("/run/user/4242")
+        );
+        // Env unset: the fallback is keyed to the caller's uid.
+        assert_eq!(
+            xdg_runtime_dir_from(|_| None, 1000),
+            PathBuf::from("/run/user/1000")
+        );
+        // Env set-but-empty is treated as unset, as before.
+        assert_eq!(
+            xdg_runtime_dir_from(|_| Some(OsString::new()), 4242),
+            PathBuf::from("/run/user/4242")
         );
     }
 
@@ -186,28 +191,20 @@ mod tests {
         let mut buf = [0u8; 64];
         let (n, owned) = {
             let mut iov = [IoSliceMut::new(&mut buf)];
-            let mut cmsg = vec![0u8; 64];
-            let msg = nix::sys::socket::recvmsg::<()>(
-                rx.as_raw_fd(),
+            let mut cmsg_space = [MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(1))];
+            let mut cmsg_buf = rustix::net::RecvAncillaryBuffer::new(&mut cmsg_space);
+            let msg = rustix::net::recvmsg(
+                rx.as_fd(),
                 &mut iov,
-                Some(&mut cmsg),
-                nix::sys::socket::MsgFlags::MSG_CMSG_CLOEXEC,
+                &mut cmsg_buf,
+                rustix::net::RecvFlags::CMSG_CLOEXEC,
             )
             .unwrap();
             let n = msg.bytes;
             let mut owned: Vec<OwnedFd> = Vec::new();
-            if let Ok(cmsgs) = msg.cmsgs() {
-                for cmsg in cmsgs {
-                    if let nix::sys::socket::ControlMessageOwned::ScmRights(fds) = cmsg {
-                        owned.extend(fds.into_iter().map(|r| {
-                            // SAFETY: SCM_RIGHTS delivery transferred exactly one
-                            // reference per descriptor to this process.
-                            #[allow(unsafe_code)]
-                            unsafe {
-                                OwnedFd::from_raw_fd(r)
-                            }
-                        }));
-                    }
+            for cmsg in cmsg_buf.drain() {
+                if let rustix::net::RecvAncillaryMessage::ScmRights(fds) = cmsg {
+                    owned.extend(fds);
                 }
             }
             (n, owned)
@@ -216,7 +213,6 @@ mod tests {
         assert_eq!(owned.len(), 1);
         // Reopening through the descriptor proves it is the temp file.
         let target = tmp.path().to_path_buf();
-        // Reopening through the descriptor proves it is the temp file.
         let mut fd_file = std::fs::File::from(owned.into_iter().next().unwrap());
         let mut contents = String::new();
         std::io::Read::read_to_string(&mut fd_file, &mut contents).unwrap();

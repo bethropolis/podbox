@@ -1,0 +1,4 @@
+
+Hint: no config for 'definitely-missing-podbox-xyz' at '/home/bet/.config/podbox/{profiles/,}definitely-missing-podbox-xyz.toml' — use `--config <PATH>` or `-C <NAME>` from /home/bet/.config/podbox
+
+Error: container 'definitely-missing-podbox-xyz' not found -- run `podbox build` and `podbox enable` first

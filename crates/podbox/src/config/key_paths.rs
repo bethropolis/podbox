@@ -28,11 +28,12 @@ pub fn config_key_paths() -> BTreeSet<String> {
     // the field, and a mismatched value aborts the walk. Run one pass per
     // shorthand and union what each discovered.
     for any in [AnyValue::Bool, AnyValue::String] {
-        let _ = Config::deserialize(Collector {
+        // best effort: result discarded on purpose; the Collector records paths by side effect
+        drop(Config::deserialize(Collector {
             path: String::new(),
             keys: &keys,
             any,
-        });
+        }));
     }
     keys.into_inner()
 }
@@ -215,14 +216,15 @@ impl<'de> Deserializer<'de> for Collector<'_> {
         // the field at this path accepts, so the walk continues past it.
         let path = self.path.as_str();
         if path == "integration.gpu"
+            || path == "integration.clipboard"
             || path.contains("host_exec")
             || path.contains("secrets")
             || path.contains("services")
         {
-            return visitor.visit_str(if path == "integration.gpu" {
-                "auto"
-            } else {
-                "x"
+            return visitor.visit_str(match path {
+                "integration.gpu" => "auto",
+                "integration.clipboard" => "off",
+                _ => "x",
             });
         }
         if path.contains("xdg_open") || path.contains("xdg_dirs") {

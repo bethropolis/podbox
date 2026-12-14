@@ -76,12 +76,15 @@ pub(super) fn finish_create(
         // The Quadlet unit is freshly installed, so whether systemd owns the
         // start depends only on systemctl being present (see
         // `runner::Runtime::for_system`).
-        let ctx = crate::ctx::Ctx { dry_run };
+        let ctx = crate::ctx::Ctx {
+            dry_run,
+            project_origin: false,
+        };
         crate::commands::runner::Runtime::for_system().start(&ctx, cfg)?;
         podbox::ui::ok(&format!("Container '{container_name}' is running"));
         // `create` starts via systemd/podman directly, bypassing `run_start`,
         // so exports happen here rather than riding along with it.
-        podbox::export::ensure_exports(cfg, container_name);
+        podbox::export::ensure_exports(cfg, &container_name);
         if dotfiles_pending && dotfiles_staged {
             if let Err(err) =
                 crate::commands::dotfiles::provision(cfg, &podbox::env::resolve()?, false)
@@ -115,20 +118,48 @@ pub(super) fn finish_create(
     }
 
     if !dry_run {
+        // A create that came from a project file (stamped root, or the
+        // locator's file resolving to this same box) joins the project
+        // registry, so `list`/`enter <name>` find it from anywhere.
+        let project_source = cfg
+            .project_root
+            .clone()
+            .map(|root| (root.clone(), root.join(".podbox.toml")));
+        let project_source = project_source.or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .and_then(|cwd| config::project::ProjectLocator::find(&cwd))
+                .filter(|found| {
+                    config::project::load_project_file(&found.path)
+                        .map(|loaded| loaded.container.name == container_name)
+                        .unwrap_or(false)
+                })
+                .map(|found| (found.root, found.path))
+        });
+        if let Some((root, file)) = project_source
+            && let Err(e) = config::project::record_project(&container_name, &root, &file)
+        {
+            eprintln!("Warning: failed to record project '{container_name}': {e}");
+        }
         // `create` retargets the active context so the follow-up commands
         // (`podbox enter`, bare `podbox logs`) work with no name. Say so:
         // `.active` is shared state, and a silent switch surprised users
         // who kept several boxes on one host.
         let previous = config::read_active_context();
-        if let Some(line) = context_announcement(previous.as_deref(), container_name) {
+        if let Some(line) = context_announcement(previous.as_deref(), &container_name) {
             println!("{line}");
         }
-        let _ = config::write_active_context(container_name);
-        let _ = podbox::history::record(
-            container_name,
+        // Debug, not a warning: the create succeeded, and a failed `.active`
+        // write only means follow-up commands need an explicit name again.
+        if let Err(e) = config::write_active_context(&container_name) {
+            tracing::debug!("failed to write active context '{container_name}': {e}");
+        }
+        drop(podbox::history::record(
+            // best effort: history is telemetry; a failed write must not fail the operation it records
+            &container_name,
             "create",
             &format!("image {}", cfg.image.name),
-        );
+        ));
     }
 
     Ok(())

@@ -29,8 +29,20 @@ pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<String>)
     if wants_edit(&cli.command) {
         edit_config_for_command(ctx, cli)?;
     }
-    let (config, name) =
-        resolve::resolve_config(cli, target.clone()).map_err(ConfigResolveError::into_report)?;
+    let (config, name, origin) = resolve::resolve_config_with_origin(cli, target.clone())
+        .map_err(ConfigResolveError::into_report)?;
+    let ctx = ctx.with_project_origin(origin.is_project());
+    // Trust gate: commands classified `Trusted` may only act on a
+    // project-origin definition once its risk surface is approved
+    // (interactively, via the store, or by `PODBOX_TRUST`). `--dry-run`
+    // and non-project origins pass inside `ensure_trusted`.
+    if matches!(
+        super::classification::needs_config(&cli.command),
+        super::classification::ConfigNeed::Trusted
+    ) && ctx.project_origin
+    {
+        commands::trust::ensure_trusted(&origin, &config, dry)?;
+    }
 
     let env = podbox::env::resolve()?;
     let xdg = podbox::xdg::resolve(&config.integration.xdg_dirs)?;
@@ -112,10 +124,6 @@ pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<String>)
             if let ConfigCommand::Get(get) = &args.config_cmd {
                 commands::config::run_get(&config, &get.key, get.output.into())?;
             }
-        }
-
-        Command::Stats(args) => {
-            commands::stats::run_stats(&name, args.no_stream, args.output.into())?;
         }
 
         Command::Logs(args) => {
@@ -201,6 +209,14 @@ pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<String>)
             )?;
         }
 
+        Command::Up(args) => {
+            commands::up::run_up(&config, &env, &xdg, &name, &origin, dry, args.no_enter)?;
+        }
+
+        Command::Down(args) => {
+            commands::up::run_down(&config, &name, dry, args.rm)?;
+        }
+
         Command::TranslatePath(args) => {
             commands::translate::run_translate_path(
                 &config,
@@ -233,6 +249,11 @@ pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<String>)
         | Command::Compositor(_)
         | Command::FindDefinition(_)
         | Command::Remove(_)
+        | Command::Trust(_)
+        | Command::Debug(_)
+        | Command::Events(_)
+        | Command::Top(_)
+        | Command::Stats(_)
         | Command::Publish(_) => {}
     }
 

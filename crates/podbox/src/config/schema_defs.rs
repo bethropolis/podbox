@@ -17,7 +17,8 @@ use strum::VariantNames;
 use super::defaults;
 use super::enums::{CapPreset, NetworkMode, OnStop, PackageManager, ServiceRestart, UsernsMode};
 use super::types::{
-    DbusPreset, DotfilesCloneOn, HostExecCwd, ProvisionOnFailure, SecretSource, SecretType,
+    ClipboardAccess, DbusPreset, DotfilesCloneOn, HostExecCwd, ProjectMount, ProvisionOnFailure,
+    SecretSource, SecretType, TerminalPathMap,
 };
 
 /// Field defaults the Studio may prefill, keyed by dotted config path.
@@ -70,6 +71,18 @@ pub fn schema_defaults() -> Map<String, Value> {
         "integration.host_exec.cwd",
         json!(super::types::HostExecCwd::Map),
     );
+    // The token, not the TOML bool: the Studio select's value is the access
+    // name (`off`/`write-only`/`full`), and the Rust deserializer accepts
+    // every token when the Studio hands its state back as Config JSON.
+    put(
+        "integration.clipboard",
+        json!(ClipboardAccess::Off.as_str()),
+    );
+    put("integration.terminal.osc", json!([]));
+    put(
+        "integration.terminal.path_map",
+        json!(TerminalPathMap::Auto.as_str()),
+    );
     // [lifecycle]
     put(
         "lifecycle.idle_timeout",
@@ -86,6 +99,9 @@ pub fn schema_defaults() -> Map<String, Value> {
     put("dbus.preset", json!("portal"));
     // [[provision]]
     put("provision.timeout", json!("5m"));
+    // [project] — the token, like clipboard: "unset" is the Studio's
+    // no-token for the engine default (the serializer omits the key).
+    put("project.mount", json!(ProjectMount::Unset.as_str()));
     out
 }
 
@@ -113,6 +129,9 @@ pub fn schema_enums() -> Map<String, Value> {
     put("security.secrets.source", SecretSource::VARIANTS);
     put("container.services.restart", ServiceRestart::VARIANTS);
     put("integration.host_exec.cwd", HostExecCwd::VARIANTS);
+    put("integration.clipboard", ClipboardAccess::VARIANTS);
+    put("integration.terminal.path_map", TerminalPathMap::VARIANTS);
+    put("project.mount", ProjectMount::VARIANTS);
     // The `[storage.*_caches]` tick-lists: cache names in declaration
     // order, straight from `BUILTIN_CACHES`.
     let caches = crate::config::types::builtin_cache_list();

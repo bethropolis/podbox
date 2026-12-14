@@ -3,16 +3,59 @@ import {
   Layers3,
 } from 'lucide-react';
 import {
-  StudioSwitch,
-  StudioTagInput,
+  SchemaField,
+  type SchemaFieldProps,
 } from '../../../components/StudioControls';
 import { StudioTooltip } from '../../../components/StudioTooltip';
+import { FIELDS, type FieldDef } from '../schema';
 import type { StudioState } from '../useStudioState';
 
 type WaylandPanelProps = Pick<StudioState, 'setWaylandBlockedList' | 'setWaylandFirewall' | 'waylandBlockedList' | 'waylandFirewall' | 'intWayland'>;
 
+/** Resolve a FIELDS entry by TOML path; a miss is schema drift, so throw. */
+function fieldByPath(tomlPath: string): FieldDef {
+  const found = FIELDS.find((f) => f.tomlPath === tomlPath);
+  if (!found) throw new Error(`FIELDS is missing ${tomlPath}`);
+  return found;
+}
+
 export function WaylandPanel({ st }: { st: WaylandPanelProps }) {
   const { setWaylandBlockedList, setWaylandFirewall, waylandBlockedList, waylandFirewall, intWayland } = st;
+  const fields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('wayland.firewall'),
+      value: waylandFirewall,
+      onChange: (v) => setWaylandFirewall(v as boolean),
+      id: 'wayland-firewall',
+      label: (
+        <div className="flex items-center">
+          <span>Enable Wayland Protocol Firewall</span>
+          <StudioTooltip
+            section="[wayland]"
+            title="firewall = true"
+            description="Blocks screenshots and keylogging."
+          />
+        </div>
+      ),
+      description: 'Block sensitive compositor interfaces from untrusted container apps',
+    },
+    {
+      field: fieldByPath('wayland.blocked_interfaces'),
+      value: waylandBlockedList,
+      onChange: (v) => setWaylandBlockedList(v as string[]),
+      label: (
+        <div className="flex items-center">
+          <span>Blocked Wayland Interfaces</span>
+          <StudioTooltip
+            section="[wayland]"
+            title="blocked_interfaces = [...]"
+            description="Protocol names hidden from container apps."
+          />
+        </div>
+      ),
+      placeholder: 'e.g. zwlr_screencopy_manager_v1',
+    },
+  ];
   return (
 <div className="space-y-5 animate-fadeIn">
   <div className="pb-3 border-b border-[var(--border)]">
@@ -30,38 +73,9 @@ export function WaylandPanel({ st }: { st: WaylandPanelProps }) {
   {/* Dead config without the Wayland socket: the generator drops [wayland]
       when integration.wayland is off, so dim the controls and say why. */}
   <div className={intWayland ? undefined : 'opacity-40 pointer-events-none select-none'}>
-  <StudioSwitch
-    id="wayland-firewall"
-    checked={waylandFirewall}
-    onChange={setWaylandFirewall}
-    label={
-      <div className="flex items-center">
-        <span>Enable Wayland Protocol Firewall</span>
-        <StudioTooltip
-          section="[wayland]"
-          title="firewall = true"
-          description="Blocks screenshots and keylogging."
-        />
-      </div>
-    }
-    description="Block sensitive compositor interfaces from untrusted container apps"
-  />
-
-  <StudioTagInput
-    label={
-      <div className="flex items-center">
-        <span>Blocked Wayland Interfaces</span>
-        <StudioTooltip
-          section="[wayland]"
-          title="blocked_interfaces = [...]"
-          description="Protocol names hidden from container apps."
-        />
-      </div>
-    }
-    tags={waylandBlockedList}
-    onChange={setWaylandBlockedList}
-    placeholder="e.g. zwlr_screencopy_manager_v1"
-  />
+    {fields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
   </div>
   {!intWayland && (
     <p className="text-[11px] font-mono text-[var(--text-muted)]">

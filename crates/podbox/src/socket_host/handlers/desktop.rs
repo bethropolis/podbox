@@ -1,22 +1,88 @@
 use std::os::unix::net::UnixStream;
 
 use super::super::actions::HostActions;
-use crate::protocol::{HostMessage, write_frame};
+use crate::protocol::{HostMessage, NotifyAction, write_frame};
+
+/// Caps for guest-supplied notification text, in chars.
+const MAX_NOTIFY_SUMMARY_CHARS: usize = 256;
+const MAX_NOTIFY_BODY_CHARS: usize = 1024;
+const MAX_NOTIFY_FIELD_CHARS: usize = 256;
+
+/// Strip markup and control characters from guest notification text and
+/// cap it at `max_chars` chars (char-boundary safe). `<`/`>` are removed
+/// outright — notification daemons may parse body markup as Pango, and
+/// the host shows plain text only. Every other control character
+/// (including newlines, which would forge extra lines in the daemon)
+/// becomes a space.
+fn sanitize_notify_text(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for c in text.chars().take(max_chars) {
+        match c {
+            '<' | '>' => {}
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Sanitize a guest `Notify` before it reaches `HostActions::notify` (the
+/// single choke point: this handler is the only caller).
+///
+/// The summary is prefixed with `[<container>] ` so guest notifications
+/// cannot impersonate host apps or system prompts; summary/body/app_name
+/// and action labels get the markup/control stripping and caps above.
+/// Action keys are protocol identifiers the guest matches replies on, so
+/// they pass through untouched.
+fn sanitize_notify(
+    container_name: &str,
+    summary: &str,
+    body: &str,
+    app_name: &str,
+    choices: &[NotifyAction],
+) -> (String, String, String, Vec<NotifyAction>) {
+    let clean_summary = sanitize_notify_text(summary, MAX_NOTIFY_SUMMARY_CHARS);
+    let summary = if clean_summary.is_empty() {
+        format!("[{container_name}]")
+    } else {
+        format!("[{container_name}] {clean_summary}")
+    };
+    let body = sanitize_notify_text(body, MAX_NOTIFY_BODY_CHARS);
+    let app_name = sanitize_notify_text(app_name, MAX_NOTIFY_FIELD_CHARS);
+    let choices = choices
+        .iter()
+        .map(|action| NotifyAction {
+            key: action.key.clone(),
+            label: sanitize_notify_text(&action.label, MAX_NOTIFY_FIELD_CHARS),
+        })
+        .collect();
+    (summary, body, app_name, choices)
+}
 
 /// Handle a `Notify` message from the guest.
 ///
 /// Without actions the notification is fire-and-forget. With actions the
 /// chosen key (or an empty key when the user picked none, or the notification
-/// could not be shown) goes back to the guest.
+/// could not be shown) goes back to the guest, tagged with the caller's
+/// per-connection `notification_id` counter (spec 13/X4: starts at 1,
+/// increments per action-carrying notification on that connection).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "notify fields are threaded individually from the guest message"
+)]
 pub(in crate::socket_host) fn handle_notify(
     stream: &mut UnixStream,
     actions: &dyn HostActions,
+    container_name: &str,
     summary: String,
     body: String,
     urgency: String,
     app_name: String,
     choices: Vec<crate::protocol::NotifyAction>,
+    notification_id: u32,
 ) -> anyhow::Result<()> {
+    let (summary, body, app_name, choices) =
+        sanitize_notify(container_name, &summary, &body, &app_name, &choices);
     if choices.is_empty() {
         if let Err(e) = actions.notify(&summary, &body, &urgency, &app_name, &choices) {
             tracing::debug!("notification not shown: {e:#}");
@@ -32,7 +98,7 @@ pub(in crate::socket_host) fn handle_notify(
     write_frame(
         stream,
         &HostMessage::NotifyActionResult {
-            notification_id: 0,
+            notification_id,
             action_key,
         },
     )?;
@@ -194,4 +260,61 @@ pub(in crate::socket_host) fn handle_clipboard_get(
     let response = HostMessage::ClipboardData { text };
     write_frame(stream, &response)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_NOTIFY_BODY_CHARS, MAX_NOTIFY_SUMMARY_CHARS, sanitize_notify};
+
+    #[test]
+    fn summary_is_prefixed_with_the_container_name() {
+        let (summary, body, app_name, _) = sanitize_notify("dev", "hi", "body", "Files", &[]);
+        assert_eq!(summary, "[dev] hi");
+        assert_eq!(body, "body");
+        assert_eq!(app_name, "Files");
+    }
+
+    #[test]
+    fn markup_and_control_characters_are_stripped() {
+        let (summary, body, _, _) = sanitize_notify(
+            "dev",
+            "<b>Password</b> required",
+            "line one\nline\ttwo <a href=\"x\">click</a>",
+            "",
+            &[],
+        );
+        assert_eq!(summary, "[dev] bPassword/b required");
+        assert_eq!(body, "line one line two a href=\"x\"click/a");
+    }
+
+    #[test]
+    fn long_fields_are_capped_at_char_boundaries() {
+        // Multi-byte chars: truncation must not split one, and must stop
+        // at the char cap even though the byte length is larger.
+        let long_summary = "é".repeat(MAX_NOTIFY_SUMMARY_CHARS + 50);
+        let long_body = "x".repeat(MAX_NOTIFY_BODY_CHARS + 50);
+        let (summary, body, _, _) = sanitize_notify("dev", &long_summary, &long_body, "", &[]);
+        assert_eq!(
+            summary.chars().count(),
+            "[dev] ".chars().count() + MAX_NOTIFY_SUMMARY_CHARS
+        );
+        assert_eq!(body.chars().count(), MAX_NOTIFY_BODY_CHARS);
+    }
+
+    #[test]
+    fn empty_summary_still_names_the_container() {
+        let (summary, _, _, _) = sanitize_notify("dev", "", "", "", &[]);
+        assert_eq!(summary, "[dev]");
+    }
+
+    #[test]
+    fn action_labels_are_sanitized_but_keys_pass_through() {
+        let choices = vec![crate::protocol::NotifyAction {
+            key: "open<now>".into(),
+            label: "<b>Open</b>\nnow".into(),
+        }];
+        let (_, _, _, choices) = sanitize_notify("dev", "s", "", "", &choices);
+        assert_eq!(choices[0].key, "open<now>");
+        assert_eq!(choices[0].label, "bOpen/b now");
+    }
 }

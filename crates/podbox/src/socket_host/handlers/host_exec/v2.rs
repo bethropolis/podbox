@@ -1,4 +1,4 @@
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -205,12 +205,52 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     // than leaked into later requests.
     let [child_stdin, child_stdout, child_stderr] = ok_fds;
 
+    // Open the canonical binary and spawn through `/proc/self/fd/<fd>`
+    // (non-tty only): the kernel executes the file this descriptor pins,
+    // so a container that swaps the path between `canonicalize` above and
+    // exec — the writable-allowlist TOCTOU — cannot redirect the spawn to
+    // a replacement binary. Clearing `FD_CLOEXEC` lets the child inherit
+    // the descriptor across the exec (its `/proc/self/fd` then resolves
+    // to the same open file); it is restored right after `spawn`, and
+    // fork copies the descriptor table, so restoring in the parent
+    // cannot race the child's exec. The tty path keeps spawning by path:
+    // its `pre_exec` session/controlling-tty setup makes the fd dance
+    // unsafe to combine, and a tty session is interactive by definition.
+    let mut exec_file: Option<std::fs::File> = None;
+    let program_path: std::path::PathBuf = if tty {
+        canonical_path
+    } else {
+        match std::fs::File::open(&canonical_path) {
+            Ok(file) => {
+                let cleared = nix::fcntl::fcntl(
+                    file.as_fd(),
+                    nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::empty()),
+                );
+                if let Err(e) = cleared {
+                    return host_exec_failed(
+                        stream,
+                        &format!("host-exec: failed to exec '{cmd}': {e}"),
+                    );
+                }
+                let path = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+                exec_file = Some(file);
+                path
+            }
+            Err(e) => {
+                return host_exec_failed(
+                    stream,
+                    &format!("host-exec: failed to exec '{cmd}': {e}"),
+                );
+            }
+        }
+    };
+
     // Only the allowlisted keys reach through; the child otherwise runs in
     // the host daemon's own environment. The cwd policy and per-entry
     // `refuse_home` guard decide where the child starts: `map` uses the
     // matching host directory, while `home` and map-fallback outcomes are
     // reachable only when the guard is explicitly disabled.
-    let mut command = Command::new(&canonical_path);
+    let mut command = Command::new(&program_path);
     command.args(&args);
     for (key, value) in allowlisted_exec_env(&env) {
         command.env(key, value);
@@ -250,6 +290,11 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
         .stdout(Stdio::from(child_stdout))
         .stderr(Stdio::from(child_stderr))
         .spawn();
+    // The spawn is done (successfully or not): put the exec descriptor
+    // back behind `FD_CLOEXEC` so no later child inherits it from us.
+    if let Some(file) = &exec_file {
+        drop(crate::process::set_cloexec(file.as_fd())); // best effort: FD_CLOEXEC hardening for the passed fd (see above)
+    }
 
     let mut child = match child {
         Ok(c) => c,
@@ -303,7 +348,10 @@ fn give_the_child_its_tty(command: &mut Command, ctty: &OwnedFd) {
     //
     // The workspace denies `unsafe` wholesale; this session-leader
     // kernel setup has no safe wrapper, as documented above.
-    #[allow(unsafe_code)]
+    #[expect(
+        unsafe_code,
+        reason = "session-leader and controlling-tty setup in pre_exec has no safe wrapper; see SAFETY above"
+    )]
     // SAFETY: see above.
     unsafe {
         command.pre_exec(move || {
@@ -372,7 +420,7 @@ fn run_child_with_signal_relay(
                 // The shim died without reporting: nothing is left to
                 // write output to, so the child should not keep running.
                 tracing::warn!("host-exec: peer closed the connection; killing the child");
-                let _ = kill(pgid, Signal::SIGKILL);
+                let _ignored = kill(pgid, Signal::SIGKILL); // best effort: teardown kill; the child may already have exited
                 child.wait()?;
                 stream.set_read_timeout(Some(PING_INTERVAL))?;
                 return Ok(());
@@ -392,7 +440,7 @@ fn run_child_with_signal_relay(
                             tracing::warn!(
                                 "host-exec: allowlist entry timeout expired; killing the child"
                             );
-                            let _ = killpg(pgid, Signal::SIGKILL);
+                            let _ignored = killpg(pgid, Signal::SIGKILL); // best effort: teardown kill of the child's group; it may already have exited
                         }
                     }
                     // A reap failure means the child is gone and unknown:
@@ -405,8 +453,8 @@ fn run_child_with_signal_relay(
             }
             Err(e) => {
                 tracing::warn!("host-exec: relay read failed: {e}");
-                let _ = kill(pgid, Signal::SIGKILL);
-                let _ = child.wait();
+                let _ignored = kill(pgid, Signal::SIGKILL); // best effort: teardown kill; the child may already have exited
+                drop(child.wait()); // best effort: reap after kill; the failure path is already being reported
                 stream.set_read_timeout(Some(PING_INTERVAL))?;
                 return Err(anyhow::Error::from(e));
             }

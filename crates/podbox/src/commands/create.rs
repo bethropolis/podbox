@@ -22,7 +22,10 @@ use source::{edit_config_file, ensure_runtime_name_free};
 ///
 /// Never prompts: with `--yes` an omitted `--name` is derived from the image
 /// reference instead of stopping with a suggestion.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one create option threaded from the CLI payload"
+)]
 pub fn run_create(
     dry_run: bool,
     image: Option<&str>,

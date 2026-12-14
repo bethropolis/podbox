@@ -93,11 +93,25 @@ pub fn find_field_line(text: &str, field: &str) -> Option<usize> {
 }
 
 /// Structured error envelope for JSON mode. `code` is a stable lowercase
-/// identifier ([`crate::error::PodboxError::code`]); `message` is for people.
-pub fn error_payload(code: &str, message: &str) -> Value {
-    envelope(serde_json::json!({
-        "error": { "code": code, "message": message },
-    }))
+/// identifier ([`crate::error::Problem::code`]); `message` is the short
+/// one-line summary ([`crate::error::Problem::summary`]), not the whole
+/// anyhow chain (spec 12/E7).
+///
+/// Additive fields: `"hint"` is present only when the problem carries one,
+/// and `"detail"` (raw stderr / chain) is included only when the caller
+/// says the debug tier is active (`include_detail`).
+pub fn error_payload(problem: &crate::error::Problem, include_detail: bool) -> Value {
+    let mut error = serde_json::json!({
+        "code": problem.code,
+        "message": problem.summary,
+    });
+    if let Some(hint) = problem.hint.as_deref() {
+        error["hint"] = Value::from(hint);
+    }
+    if include_detail && let Some(detail) = problem.detail.as_deref() {
+        error["detail"] = Value::from(detail);
+    }
+    envelope(serde_json::json!({ "error": error }))
 }
 
 /// Reject `--output ndjson` on single-document commands.
@@ -132,9 +146,39 @@ mod tests {
 
     #[test]
     fn error_payload_shape() {
-        let v = error_payload("container_missing", "No environment named 'dev'.");
+        let problem = crate::error::Problem {
+            code: "container_missing",
+            summary: "No environment named 'dev'.".into(),
+            hint: None,
+            source: crate::error::Source::Config,
+            detail: None,
+        };
+        let v = error_payload(&problem, false);
         assert_eq!(v["schema"], 1);
         assert_eq!(v["error"]["code"], "container_missing");
+        assert_eq!(v["error"]["message"], "No environment named 'dev'.");
+        assert!(v["error"].get("hint").is_none());
+        assert!(v["error"].get("detail").is_none());
+    }
+
+    #[test]
+    fn error_payload_gains_hint_and_debug_only_detail() {
+        let problem = crate::error::Problem {
+            code: "unit_missing",
+            summary: "systemd unit not found".into(),
+            hint: Some("run `podbox enable`".into()),
+            source: crate::error::Source::Systemd,
+            detail: Some("Unit x.service not found.".into()),
+        };
+        let v = error_payload(&problem, false);
+        assert_eq!(v["error"]["hint"], "run `podbox enable`");
+        assert!(
+            v["error"].get("detail").is_none(),
+            "detail is debug-only: {v}"
+        );
+
+        let v = error_payload(&problem, true);
+        assert_eq!(v["error"]["detail"], "Unit x.service not found.");
     }
 
     #[test]

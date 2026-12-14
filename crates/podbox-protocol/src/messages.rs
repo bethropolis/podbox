@@ -39,11 +39,22 @@ pub enum GuestMessage {
     /// the protocol. A guest whose request is refused by this capability
     /// keeps using [`GuestMessage::HostExec`] instead.
     ///
-    /// The optional fields are serde-defaulted so the wire format here is
-    /// frozen now, while the host phases in behaviour behind them:
-    /// `cmd`/`args`/`env` are consumed, `cwd` is carried but not yet
-    /// processed, and `tty` must be false (the host refuses `true` with a
-    /// typed error until the TTY path exists).
+    /// The optional fields are serde-defaulted so older peers can omit
+    /// them. All are consumed by the host:
+    ///
+    /// * `cwd` is resolved under the host's `integration.host_exec.cwd`
+    ///   policy (`map` by default): a mapped path starts the child in the
+    ///   corresponding host directory, while an unmapped path falls back
+    ///   to the host home with a warning on the guest's stderr — or is
+    ///   refused with a typed `not_allowed` error under the `refuse`
+    ///   policy, or when the allowlist entry sets `refuse_home`. With no
+    ///   `cwd`, the child starts in the host home (subject to the same
+    ///   `refuse_home` guard).
+    /// * `tty: true` means the descriptors are the slave end of the
+    ///   guest's pty: the host makes it the child's controlling terminal
+    ///   (`setsid` + `TIOCSCTTY`, no `process_group(0)`), and the entry
+    ///   timeout does not apply. `tty: false` is a pipe/file session in
+    ///   the child's own process group, subject to any configured timeout.
     HostExecV2 {
         cmd: String,
         args: Vec<String>,
@@ -135,13 +146,23 @@ pub enum HostMessage {
         signal: Option<i32>,
     },
     NotifyActionResult {
+        /// Per-connection notification counter (spec 13/X4): the host
+        /// assigns ids starting at 1, incrementing per action-carrying
+        /// notification on that connection. It only correlates this
+        /// result with its request on the same connection; guests
+        /// historically ignored the field (and hosts long sent `0`
+        /// here, kept wire-compatible).
         notification_id: u32,
         action_key: String,
     },
     Ping,
     Shutdown,
-    /// Sent by the host when all CLI sessions have ended; guest responds
-    /// with `IdleTimeout` or `Busy` after scanning `/proc`.
+    /// Deprecated (spec 13/X2): the host never sends this. Idle shutdown
+    /// is guest-driven — the guest daemon's own timer sends
+    /// `IdleTimeout` (or `Busy` after scanning `/proc`) on its own
+    /// initiative. The variant is kept for wire compatibility with
+    /// guests already baked into images, which still handle it; remove
+    /// the guest handler only after a protocol-version decision.
     CheckIdle,
     /// Sent by the host when a guest message is rejected (missing `Hello`
     /// negotiation, or a capability that was not accepted).

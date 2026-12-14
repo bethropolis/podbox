@@ -35,7 +35,10 @@ struct SupervisedService {
 /// One function on purpose: the spawn/restart/exclude-pid bookkeeping is only
 /// meaningful as a whole, and splitting it would hide the ordering between
 /// "publish pgids" and "report ready".
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "supervisor startup is one ordered sequence; see comment above"
+)]
 pub(super) fn start_service_supervisor() {
     let Ok(payload) = std::env::var("PODBOX_SERVICES_JSON") else {
         return;
@@ -77,7 +80,7 @@ pub(super) fn start_service_supervisor() {
             }
         })
         .collect();
-    let _ = std::fs::create_dir_all("/run/podbox/services");
+    let _ = std::fs::create_dir_all("/run/podbox/services"); // best effort: pre-create; the pids registry write below is likewise best-effort
     let (ready_sender, ready_receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut reported_ready = false;
@@ -161,9 +164,9 @@ pub(super) fn start_service_supervisor() {
                 .map(|pid| pid.to_string())
                 .collect::<Vec<_>>()
                 .join("\n");
-            let _ = std::fs::write("/run/podbox/services/pids", pgids);
+            let _ = std::fs::write("/run/podbox/services/pids", pgids); // best effort: pid registry for teardown bookkeeping; a miss only loses the registry entry
             if !reported_ready {
-                let _ = ready_sender.send(());
+                let _ = ready_sender.send(()); // best effort: the startup waiter may already have given up
                 reported_ready = true;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));

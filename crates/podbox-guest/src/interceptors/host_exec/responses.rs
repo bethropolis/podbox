@@ -28,29 +28,29 @@ pub(super) fn pump_responses(
                     crate::protocol::ExecStream::Stderr => emit(&mut *stderr, &data),
                 };
                 if clean {
-                    let _ = stdout.flush();
-                    let _ = stderr.flush();
+                    let _ = stdout.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
+                    let _ = stderr.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                 } else {
                     return 0;
                 }
             }
             Ok(HostMessage::HostExecStdout { data }) => {
                 if emit(&mut *stdout, data.as_bytes()) {
-                    let _ = stdout.flush();
+                    let _ = stdout.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                 } else {
                     return 0;
                 }
             }
             Ok(HostMessage::HostExecStderr { data }) => {
                 if emit(&mut *stderr, data.as_bytes()) {
-                    let _ = stderr.flush();
+                    let _ = stderr.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                 } else {
                     return 0;
                 }
             }
             Ok(HostMessage::HostExecDone { exit_code, .. }) => {
-                let _ = stdout.flush();
-                let _ = stderr.flush();
+                let _ = stdout.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
+                let _ = stderr.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                 return exit_code;
             }
             // The host closed a request this shim no longer tracks, or
@@ -110,7 +110,7 @@ fn wait_for_done_with_signals_to(
         match reader.read(stream) {
             Ok(FrameRead::Frame(bytes)) => match serde_json::from_slice::<HostMessage>(&bytes) {
                 Ok(HostMessage::HostExecDone { exit_code, .. }) => {
-                    let _ = stream.flush();
+                    let _ = stream.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                     return exit_code;
                 }
                 // A typed refusal (unknown command, unsupported option):
@@ -124,15 +124,15 @@ fn wait_for_done_with_signals_to(
                 // The child never ran, so nothing else will print them.
                 Ok(HostMessage::HostExecStdout { data }) => {
                     if emit(&mut *stdout, data.as_bytes()) {
-                        let _ = stdout.flush();
+                        let _ = stdout.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                     }
                 }
                 Ok(HostMessage::HostExecStderr { data }) => {
                     if emit(&mut *stderr, data.as_bytes()) {
                         if !data.ends_with('\n') {
-                            let _ = stderr.write_all(b"\n");
+                            let _ = stderr.write_all(b"\n"); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                         }
-                        let _ = stderr.flush();
+                        let _ = stderr.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                     }
                 }
                 Ok(_) => {} // nothing this shim owns (e.g. Pings)
@@ -146,7 +146,7 @@ fn wait_for_done_with_signals_to(
                     || e.kind() == std::io::ErrorKind::TimedOut =>
             {
                 for sig in signals.pending() {
-                    let _ = write_frame(stream, &GuestMessage::HostExecSignal { sig });
+                    let _ = write_frame(stream, &GuestMessage::HostExecSignal { sig }); // best effort: the peer may already be gone; the refusal/failure was already logged
                 }
             }
             // The host closed the session without reporting, or the read
@@ -170,16 +170,16 @@ fn wait_for_done(stream: &mut UnixStream) -> i32 {
                 }
                 Ok(HostMessage::HostExecStdout { data }) => {
                     let mut out = std::io::stdout();
-                    let _ = out.write_all(data.as_bytes());
-                    let _ = out.flush();
+                    let _ = out.write_all(data.as_bytes()); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
+                    let _ = out.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                 }
                 Ok(HostMessage::HostExecStderr { data }) => {
                     let mut err = std::io::stderr();
-                    let _ = err.write_all(data.as_bytes());
+                    let _ = err.write_all(data.as_bytes()); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                     if !data.ends_with('\n') {
-                        let _ = err.write_all(b"\n");
+                        let _ = err.write_all(b"\n"); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                     }
-                    let _ = err.flush();
+                    let _ = err.flush(); // best effort: streaming host-exec output to our stdio; a closed pipe must not crash the relay
                 }
                 _ => {}
             },
@@ -263,12 +263,12 @@ mod tests {
                 if signal_stop.load(std::sync::atomic::Ordering::Relaxed) {
                     return;
                 }
-                let _ = kill(Pid::this(), Signal::SIGWINCH);
+                let _ = kill(Pid::this(), Signal::SIGWINCH); // best effort: nudge our own tty to re-read its winsize
             }
         });
         let code = wait_for_done_with_signals(&mut client);
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let _ = handle.join();
+        let _ = handle.join(); // best effort: the thread ends on its own (EOF/stop flag); there is nothing left to collect
         code
     }
 

@@ -16,7 +16,11 @@ Commands:
   enter            Open an interactive shell in the container. [aliases: shell]
   exec             Execute a command in the container.
   run              Run a GUI application in the container (detached).
+  up               Bring the project (or named) container up: build if stale,
+                   start, enter.
   start            Start the container.
+  down             Stop the project (or named) container; `--rm` also removes
+                   it.
   stop             Stop the container.
   list             List all managed containers. [aliases: ls]
   restart          Restart the container (systemd unit, or `podman restart`
@@ -35,10 +39,14 @@ Commands:
                    computed environment.
   stats            Show resource usage for the container (wraps podman stats).
   doctor           Run diagnostic checks.
+  debug            Collect a redacted evidence dump for a bug report.
   find-definition  Find the definition file that would be used.
   recover          Guided repair for a container that won't start.
   history          Show the recent lifecycle action history.
   watch            Stream container status changes as newline-delimited JSON.
+  events           Show host-side audit events from the journal (podbox-host).
+  top              Show processes running in the container (podman top
+                   passthrough).
   clone            Clone an existing container config to a new name.
   snapshot         Snapshot the current container state as a tagged image.
   restore          Restore a container from a snapshot.
@@ -49,6 +57,7 @@ Commands:
   remove           Remove the container. [aliases: rm]
   publish          Build prebuilt OCI images from a manifest.
   use              Set or show active context.
+  trust            Trust a project definition's risk surface (direnv-style).
   migrate          Migrate legacy config files from ~/.config/podbox/ to
                    ~/.config/podbox/profiles/
   config           Read and change container configuration without hand-editing
@@ -71,6 +80,8 @@ Global options:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Common workflow:
 podbox create <profile> Create and start a prebuilt environment
@@ -101,6 +112,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox cache list
@@ -124,6 +137,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox cache list
@@ -150,6 +165,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox cache prune
@@ -176,6 +193,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox internal-stdin-watchdog 4242
@@ -207,6 +226,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox build
@@ -237,6 +258,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox enable
@@ -267,6 +290,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox disable
@@ -299,6 +324,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox start
@@ -328,6 +355,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox stop
@@ -356,6 +385,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox restart
@@ -387,6 +418,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox exec -C dev -- htop
@@ -418,6 +451,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox run -C dev firefox
@@ -451,6 +486,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox status
@@ -484,6 +521,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox logs
@@ -517,6 +556,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox export app firefox
@@ -546,6 +587,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox export app firefox
@@ -573,6 +616,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox export bin rg
@@ -596,6 +641,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox export clean
@@ -622,6 +669,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox export remove app firefox
@@ -648,6 +697,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox export list --output json
@@ -655,13 +706,74 @@ Examples:
 === podbox stats ===
 Show resource usage for the container (wraps podman stats).
 
-Usage: podbox stats [--no-stream] [--output <OUTPUT>] [NAME]
+Usage: podbox stats [FLAGS] [NAME]
 
 Arguments:
   [NAME]  Container name (overrides auto-detection / active context).
 
 Flags:
-      --no-stream              Only show one snapshot, don't stream.
+      --no-stream              Only show one snapshot, don't stream (accepted
+                               for compatibility; stats is one-shot unless
+                               `--watch` is given).
+      --watch                  Refresh the table repeatedly until Ctrl-C (text
+                               mode redraws in place; json/ndjson emit one
+                               sample per line per tick).
+      --interval <INTERVAL>    Seconds between samples in `--watch` mode (e.g.
+                               `1s`, `500ms`, or a bare number of seconds).
+                               Default: `1s`.
+      --record <FILE>          Also append every sample (ndjson) to this file
+                               while the command runs. Nothing is kept after the
+                               command exits.
+      --output <OUTPUT>        Output format (text, json, or ndjson; ndjson is
+                               one sample per line).
+                               [possible values: text, json, ndjson]
+                               (default: text)
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
+
+Examples:
+    $ podbox stats
+
+    $ podbox stats dev --no-stream
+
+    $ podbox stats --output json
+
+    $ podbox stats --watch --interval 1s
+
+    $ podbox stats dev --output ndjson
+
+=== podbox debug ===
+Collect a redacted evidence dump for a bug report.
+
+Usage: podbox debug [FLAGS] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context). The
+          special name `last` prints the captured `last-error.log` instead of
+          collecting sections.
+
+Flags:
+      --bundle <FILE>          Write a redacted `tar.gz` evidence bundle to FILE
+                               instead of printing the summary.
+      --only <SECTION>         Only collect these sections (repeatable or
+                               comma-separated): versions, cgroup, subuid,
+                               config, units, state, inspect, socket, journal,
+                               exposure, env, last-error.
+      --skip <SECTION>         Skip these sections (repeatable or
+                               comma-separated).
+      --no-redact-paths        Keep home-directory paths verbatim instead of
+                               collapsing them to `~` in the redacted output.
       --output <OUTPUT>        Output format (text or json).
                                [possible values: text, json]
                                (default: text)
@@ -676,13 +788,76 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
-    $ podbox stats
+    $ podbox debug
 
-    $ podbox stats dev --no-stream
+    $ podbox debug dev
 
-    $ podbox stats --output json
+    $ podbox debug dev --bundle podbox-debug.tar.gz
+
+    $ podbox debug last
+
+    $ podbox debug --output json
+
+=== podbox events ===
+Show host-side audit events from the journal (podbox-host).
+
+Usage: podbox events [-f --follow] [--since <SINCE>]
+
+Flags:
+  -f, --follow                 Follow new audit events as they arrive (`-f`).
+      --since <SINCE>          Only show events since this time (`today`, `1h
+                               ago`, a date, … — whatever `journalctl --since`
+                               accepts).
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
+
+Examples:
+    $ podbox events
+
+    $ podbox events --follow
+
+    $ podbox events --since today
+
+=== podbox top ===
+Show processes running in the container (podman top passthrough).
+
+Usage: podbox top <NAME>
+
+Arguments:
+  <NAME>  Container name whose processes to show.
+
+Flags:
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
+
+Examples:
+    $ podbox top dev
 
 === podbox remove ===
 Remove the container.
@@ -709,6 +884,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox remove
@@ -745,6 +922,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox inspect
@@ -775,6 +954,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox serve dev
@@ -799,6 +980,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox compositor dev
@@ -828,6 +1011,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox enter
@@ -874,6 +1059,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox create fedora
@@ -908,6 +1095,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox edit
@@ -919,12 +1108,15 @@ Examples:
 === podbox list ===
 List all managed containers.
 
-Usage: podbox list [--output <OUTPUT>]
+Usage: podbox list [--output <OUTPUT>] [--stats]
 
 Flags:
       --output <OUTPUT>        Output format (text or json).
                                [possible values: text, json]
                                (default: text)
+      --stats                  Add a resource-usage column (one sampling pass
+                               over the running boxes; json gains an additive
+                               `stats` object per running row).
   -h, --help                   Print help
 
 Global flags:
@@ -936,6 +1128,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox list
@@ -962,6 +1156,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox info
@@ -990,6 +1186,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox clone dev dev-copy
@@ -1006,25 +1204,55 @@ Arguments:
            If omitted, defaults to "fedora:44".
 
 Flags:
-      --name <NAME>            Container name (defaults to the image name).
-  -i, --interactive            Run an interactive wizard to build the config.
-      --profile <PROFILE>      Use a named profile (cachy, fedora, dev) as
-                               template.
-      --print-url              Print the web Studio URL instead of offering to
-                               open it.
-      --ephemeral              Build the config without writing it to disk (for
-                               testing).
-  -h, --help                   Print help
+      --name <NAME>              Container name (defaults to the image name).
+  -i, --interactive              Run an interactive wizard to build the config.
+      --profile <PROFILE>        Use a named profile (cachy, fedora, dev) as
+                                 template.
+      --print-url                Print the web Studio URL instead of offering to
+                                 open it.
+      --ephemeral                Build the config without writing it to disk
+                                 (for testing).
+      --local                    Write `.podbox.toml` into the current directory
+                                 (a project-local definition) instead of the
+                                 profiles directory. Picks a base hint from repo
+                                 markers (Cargo.toml, package.json,
+                                 pyproject.toml) and adds `.podbox.local.toml`
+                                 to `.git/info/exclude`.
+      --yes                      Accept defaults without prompting (the
+                                 non-interactive twin of `-i`): builds from
+                                 `--profile` or `--base`/the positional image
+                                 (default `fedora:44`), applies `--posture` when
+                                 given, and writes the config. Pair with
+                                 `--name` for a fixed name.
+      --base <BASE>              Base image reference for `--yes`/`--answers`
+                                 forms (same value as the positional image;
+                                 giving both must agree).
+      --posture <POSTURE>        Wizard posture preset to apply without
+                                 prompting: `isolated`, `desktop`, `dev`, or
+                                 `custom` (no overlay). Posture is a wizard-time
+                                 preset, never written as a config key.
+      --answers <FILE>           Answers file: a podbox config TOML fragment
+                                 (same tables as a profile) merged over the
+                                 `--profile`/embedded base, then written without
+                                 prompting. Scalars override, lists union.
+      --from-link <URL>          Import a config from a Studio share URL (`#c=`
+                                 payload) and write it as a named profile
+                                 without opening the browser.
+      --from-studio-hash <HASH>  Import a config from a bare Studio `#c=` hash
+                                 payload.
+  -h, --help                     Print help
 
 Global flags:
-  -c, --config <CONFIG>        Path to the definition TOML file.
-      --dry-run                Print what would happen without executing.
-  -C, --container <CONTAINER>  Container name to use for commands (overrides
-                               config file detection)
-      --quiet                  Suppress progress output; errors and data are
-                               still printed.
-  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
-                               trace).
+  -c, --config <CONFIG>          Path to the definition TOML file.
+      --dry-run                  Print what would happen without executing.
+  -C, --container <CONTAINER>    Container name to use for commands (overrides
+                                 config file detection)
+      --quiet                    Suppress progress output; errors and data are
+                                 still printed.
+  -v, --verbose                  Increase log verbosity (repeatable: -v debug,
+                                 -vv trace).
+      --debug                    Show raw error detail (alias of -v for error
+                                 reporting).
 
 Examples:
     $ podbox init
@@ -1060,6 +1288,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox update
@@ -1088,6 +1318,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox pull
@@ -1121,6 +1353,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox profile list
@@ -1148,6 +1382,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox profile list
@@ -1172,6 +1408,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox profile show cachy
@@ -1197,6 +1435,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox profile export cachy
@@ -1226,6 +1466,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox profile import ~/profiles/dev.toml
@@ -1254,6 +1496,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox dotfiles status
@@ -1282,6 +1526,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox dotfiles sync
@@ -1308,6 +1554,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox dotfiles status
@@ -1336,6 +1584,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox provision status
@@ -1366,6 +1616,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox provision sync
@@ -1397,6 +1649,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox provision status
@@ -1429,6 +1683,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox doctor
@@ -1460,6 +1716,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox completions bash
@@ -1493,6 +1751,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox diff
@@ -1524,6 +1784,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox snapshot create
@@ -1553,6 +1815,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox snapshot create
@@ -1582,6 +1846,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox snapshot list
@@ -1611,6 +1877,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox snapshot prune
@@ -1638,6 +1906,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox restore pre-upgrade
@@ -1664,6 +1934,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox rollback
@@ -1691,6 +1963,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox use
@@ -1719,6 +1993,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox find-definition
@@ -1746,6 +2022,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox recover
@@ -1777,6 +2055,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox history
@@ -1814,6 +2094,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox watch
@@ -1844,6 +2126,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox translate-path --to-container /home/me/notes
@@ -1869,6 +2153,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox migrate
@@ -1938,6 +2224,8 @@ Global flags:
                                   still printed.
   -v, --verbose                   Increase log verbosity (repeatable: -v debug,
                                   -vv trace).
+      --debug                     Show raw error detail (alias of -v for error
+                                  reporting).
 
 Examples:
     $ podbox publish
@@ -1947,6 +2235,112 @@ Examples:
     $ podbox publish --list
 
     $ podbox publish --push --output ndjson
+
+=== podbox trust ===
+Trust a project definition's risk surface (direnv-style).
+
+Without arguments, trusts the `.podbox.toml` enclosing the current directory.
+`--list` shows every trusted path; `--revoke [PATH]` removes trust again.
+
+Usage: podbox trust [--list] [--revoke] [PATH]
+
+Arguments:
+  [PATH]  Project directory or `.podbox.toml` to trust (default: the project
+          enclosing the current directory).
+
+Flags:
+      --list                   List every trusted project path and its surface
+                               hash.
+      --revoke                 Remove trust for PATH (or the enclosing project
+                               when omitted).
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
+
+Examples:
+    $ podbox trust
+
+    $ podbox trust ~/work/repo
+
+    $ podbox trust --list
+
+    $ podbox trust --revoke
+
+=== podbox up ===
+Bring the project (or named) container up: build if stale, start, enter.
+
+With no name, the project `.podbox.toml` enclosing the current directory is used
+(and must be trusted first — see `podbox trust`).
+
+Usage: podbox up [--no-enter] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --no-enter               Stop before entering the shell.
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
+
+Examples:
+    $ podbox up
+
+    $ podbox up --no-enter
+
+    $ podbox up dev
+
+=== podbox down ===
+Stop the project (or named) container; `--rm` also removes it.
+
+Usage: podbox down [--rm] [NAME]
+
+Arguments:
+  [NAME]  Container name (overrides auto-detection / active context).
+
+Flags:
+      --rm                     Also remove the container (and its project
+                               registry entry).
+  -h, --help                   Print help
+
+Global flags:
+  -c, --config <CONFIG>        Path to the definition TOML file.
+      --dry-run                Print what would happen without executing.
+  -C, --container <CONTAINER>  Container name to use for commands (overrides
+                               config file detection)
+      --quiet                  Suppress progress output; errors and data are
+                               still printed.
+  -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
+                               trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
+
+Examples:
+    $ podbox down
+
+    $ podbox down --rm
+
+    $ podbox down dev
 
 === podbox config ===
 Read and change container configuration without hand-editing TOML.
@@ -1975,6 +2369,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox config get container.memory
@@ -2008,6 +2404,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox config get container.memory
@@ -2040,6 +2438,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox config set container.memory 4g
@@ -2069,6 +2469,8 @@ Global flags:
                                still printed.
   -v, --verbose                Increase log verbosity (repeatable: -v debug, -vv
                                trace).
+      --debug                  Show raw error detail (alias of -v for error
+                               reporting).
 
 Examples:
     $ podbox config validate

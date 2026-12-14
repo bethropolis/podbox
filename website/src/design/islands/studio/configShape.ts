@@ -265,6 +265,14 @@ export function stateToConfig(s: StudioValues): V {
     xdgDirs[key] = xdgDirValue(state);
   }
   integration.xdg_dirs = xdgDirs;
+  // [integration.terminal] — the guest OSC feature list; the table only
+  // appears when something differs from the engine defaults (non-empty
+  // osc, or path_map = "off").
+  const termOsc = s.intTerminalOsc.filter((t) => t.trim()).map((t) => t.trim());
+  const terminal: V = {};
+  if (termOsc.length > 0) terminal.osc = termOsc;
+  if (s.intTerminalPathMap && s.intTerminalPathMap !== 'auto') terminal.path_map = s.intTerminalPathMap;
+  if (Object.keys(terminal).length > 0) integration.terminal = terminal;
   const appList = s.exportAppsList.filter((p) => p.trim());
   const binList = s.exportBinsList.filter((p) => p.trim());
   if (appList.length > 0) integration.export.apps = appList;
@@ -294,6 +302,12 @@ export function stateToConfig(s: StudioValues): V {
     if (s.dbusTalkList.length > 0) dbus.talk = s.dbusTalkList;
     if (s.dbusOwnList.length > 0) dbus.own = s.dbusOwnList;
     config.dbus = dbus;
+  }
+
+  // [project] — "unset" (the engine default) emits nothing; any chosen
+  // mount writes the table.
+  if (s.projectMount && s.projectMount !== 'unset') {
+    config.project = { mount: s.projectMount };
   }
 
   // [wayland] — same gating; the firewall switch defaults to on.

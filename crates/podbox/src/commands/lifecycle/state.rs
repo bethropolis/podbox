@@ -53,7 +53,7 @@ pub fn run_start(
             let mut msg = String::from("Cannot start: published host port(s) already in use:\n");
             for c in &conflicts {
                 use std::fmt::Write as _;
-                let _ = writeln!(msg, "  - {c}");
+                let _written = writeln!(msg, "  - {c}"); // best effort: writing to an in-memory String cannot fail
             }
             msg.push_str("\nFind the process with: `ss -ltnp 'sport = :<port>'`\n");
             msg.push_str("Either stop that process or change the mapping in [network]ports.");
@@ -62,13 +62,13 @@ pub fn run_start(
     }
 
     println!("Starting container...");
-    crate::commands::ensure_running(name, false, timeout_secs)?;
+    crate::commands::ensure_running(Some(config), name, timeout_secs)?;
     println!("Container '{name}' is running!");
     // Declared apps/bins export here, not at enable: discovery execs into
     // the container, so it needs a running box. Re-running on every start
     // also heals exports deleted from the host since last time.
     podbox::export::ensure_exports(config, name);
-    let _ = podbox::history::record(name, "start", "");
+    drop(podbox::history::record(name, "start", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     Ok(())
 }
 
@@ -80,10 +80,13 @@ pub fn run_start(
 /// stale "unknown" in subsequent `systemctl is-active` checks), plain
 /// podman otherwise.
 pub fn run_stop(config: &Config, name: &str, dry_run: bool) -> Result<()> {
-    let ctx = crate::ctx::Ctx { dry_run };
+    let ctx = crate::ctx::Ctx {
+        dry_run,
+        project_origin: false,
+    };
     Runtime::for_config(config).stop(&ctx, config)?;
     if !dry_run {
-        let _ = podbox::history::record(name, "stop", "");
+        drop(podbox::history::record(name, "stop", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     }
     Ok(())
 }
@@ -94,10 +97,13 @@ pub fn run_stop(config: &Config, name: &str, dry_run: bool) -> Result<()> {
 /// restart` (after `reset-failed`, so a failed unit actually restarts) when
 /// Quadlet manages the box, plain `podman restart` otherwise.
 pub fn run_restart(config: &Config, name: &str, dry_run: bool) -> Result<()> {
-    let ctx = crate::ctx::Ctx { dry_run };
+    let ctx = crate::ctx::Ctx {
+        dry_run,
+        project_origin: false,
+    };
     Runtime::for_config(config).restart(&ctx, config)?;
     if !dry_run {
-        let _ = podbox::history::record(name, "restart", "");
+        drop(podbox::history::record(name, "restart", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     }
     Ok(())
 }
@@ -146,7 +152,10 @@ pub fn run_stop_all(dry_run: bool) -> Result<()> {
                 );
                 // The config is gone, so the quadlet decision comes from what
                 // is actually installed rather than from a config flag.
-                let ctx = crate::ctx::Ctx { dry_run: false };
+                let ctx = crate::ctx::Ctx {
+                    dry_run: false,
+                    project_origin: false,
+                };
                 Runtime::for_installed(&stem).stop_named(&ctx, &stem)
             }
         };

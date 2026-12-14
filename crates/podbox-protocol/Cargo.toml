@@ -28,5 +28,49 @@ signal-hook = { workspace = true }
 [target.'cfg(unix)'.dev-dependencies]
 tempfile = "3"
 
-[lints]
-workspace = true
+# Lint tables are duplicated from the workspace root instead of inherited:
+# cargo cannot override a single workspace lint per crate, and this crate
+# is unsafe-free (spec 10/T1+T2+U4), so it forbids unsafe outright. Keep
+# in sync with [workspace.lints] in the root Cargo.toml.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+# Every unsafe block must carry an adjacent `// SAFETY:` justification.
+undocumented_unsafe_blocks = "deny"
+all      = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc      = "allow"
+missing_panics_doc      = "allow"
+must_use_candidate      = "allow"
+
+# Noisy lints, opt out individually
+assert_is_empty            = "allow"
+collapsible_if             = "allow"
+redundant_closure_for_method_calls = "allow"
+doc_markdown               = "allow"
+items_after_statements     = "allow"
+needless_pass_by_value     = "allow"
+match_same_arms            = "allow"
+map_unwrap_or              = "allow"
+single_match_else          = "allow"
+if_not_else                = "allow"
+unnecessary_wraps          = "allow"
+redundant_guards           = "allow"
+fn_params_excessive_bools  = "allow"
+too_many_lines             = "allow"
+wildcard_in_or_patterns    = "allow"
+manual_string_new          = "allow"
+semicolon_if_nothing_returned = "allow"
+match_wildcard_for_single_variants = "allow"
+trivially_copy_pass_by_ref = "allow"
+manual_let_else            = "allow"
+struct_excessive_bools     = "allow"
+needless_raw_string_hashes = "allow"
+unreadable_literal         = "allow"
+unnecessary_trailing_comma = "allow"
+used_underscore_binding    = "allow"
+ref_option                 = "allow"
+implicit_hasher            = "allow"
+elidable_lifetime_names    = "allow"

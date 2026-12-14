@@ -135,13 +135,11 @@ pub fn bind_targets_under_home(
     // the container home can be pre-created; anything else lives in the
     // ephemeral container rootfs, where root ownership does not persist.
     for mount in &config.container.mounts.extra {
-        let mut parts = mount.splitn(3, ':');
-        let source = parts.next().unwrap_or("");
-        let Some(dest) = parts.next() else {
+        let Some(spec) = crate::config::MountSpec::parse(mount) else {
             continue;
         };
-        if let Some(rel) = under_home(dest, &env.username) {
-            let expanded = expand_host_source(source);
+        if let Some(rel) = under_home(&spec.container, &env.username) {
+            let expanded = expand_host_source(&spec.host);
             let source_opt = expanded.exists().then_some(expanded.as_path());
             push(&rel, source_opt);
         }

@@ -256,11 +256,11 @@ fn quadlet_container_has_network_host() {
 }
 #[test]
 fn quadlet_no_host_home_mount() {
-    let _guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let config = load_config("full.toml");
+    // Injected home, not the ambient one: `full.toml`'s `~` expands
+    // against `/home/testuser`, so the assertions are machine-independent.
+    let config = load_config_with_home("full.toml", std::path::Path::new("/home/testuser"));
     let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
-    let home = dirs::home_dir().unwrap();
-    let home_str = home.to_string_lossy();
+    let home_str = "/home/testuser";
     // Host home alone must never appear as Volume source
     assert!(!q.contains(&format!("{home_str}:")));
     // Expanded config.home path is used
@@ -570,14 +570,13 @@ cargo = true
 fn quadlet_full_container_snapshot() {
     // First insta snapshot of a whole `.container` file. Possible only now
     // that map iteration is deterministic; run the binary twice (different
-    // hash seeds per process) to confirm stability. Home is pinned: the
-    // fixture expands `~` from ambient HOME, which varies by machine and is
-    // swapped by sandbox tests running in parallel.
-    with_fixed_home("/home/testuser", || {
-        let config = load_config("full.toml");
-        let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
-        insta::assert_snapshot!("full_container", q);
-    });
+    // hash seeds per process) to confirm stability. Home is pinned by
+    // injection: the fixture expands `~` against `/home/testuser` (see
+    // `load_config_with_home`), not the ambient HOME, which varies by
+    // machine.
+    let config = load_config_with_home("full.toml", std::path::Path::new("/home/testuser"));
+    let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
+    insta::assert_snapshot!("full_container", q);
 }
 
 #[test]

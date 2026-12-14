@@ -76,6 +76,17 @@ const cases: Array<[string, Partial<StudioValues>]> = [
     },
   ],
   ["x11", { intWayland: true, intX11: true }],
+  // [integration.clipboard]: the write-only middle rung and the full
+  // two-way form (emitted as the legacy `clipboard = true` bool).
+  ["clipboard-write-only", { intClipboard: "write-only" }],
+  ["clipboard-full", { intClipboard: "full" }],
+  // [project].mount: workspace writes the table; the generic loop below
+  // round-trips it through import back to the same emission.
+  ["project-workspace", { projectMount: "workspace" }],
+  ["project-same-path", { projectMount: "same-path" }],
+  // [integration.terminal]: the OSC feature tag list plus a non-default
+  // path_map ride the fixed-point import loop like every case above.
+  ["terminal-osc", { intTerminalOsc: ["7", "133", "title"], intTerminalPathMap: "off" }],
   // [[provision]]: array-of-tables, defaults omitted, abort + root + env
   // emitted only when they differ from the engine default.
   [
@@ -499,6 +510,130 @@ console.log("\nAll Studio presets round-trip through the Rust engine.");
     process.exit(1);
   }
   console.log("✓ xdg-open-schemes: table form accepted by the Rust engine");
+}
+
+// Clipboard access: engine-served tokens, canonical TOML spellings, and
+// the default kept out of the emitted file. `full` emits the legacy bool
+// the engine serializes; importing that bool lands back on `full`.
+{
+  const engineData = engineSchema();
+  const served = engineData.enums["integration.clipboard"];
+  if (!Array.isArray(served) || !["off", "write-only", "full"].every((v) => served.includes(v))) {
+    console.error(`✗ clipboard: engine schema does not serve the access variant list: ${JSON.stringify(served)}`);
+    process.exit(1);
+  }
+  if (engineData.defaults["integration.clipboard"] !== "off") {
+    console.error(`✗ clipboard: engine default is not "off": ${JSON.stringify(engineData.defaults["integration.clipboard"])}`);
+    process.exit(1);
+  }
+  const emitFor = (intClipboard: string) =>
+    configToToml(
+      stateToConfig(studioReducer(defaults, { type: "patch", patch: { intClipboard } })),
+    ) ?? "";
+  const writeOnly = emitFor("write-only");
+  if (!writeOnly.includes('clipboard = "write-only"')) {
+    console.error(`✗ clipboard: write-only form not emitted:\n${writeOnly}`);
+    process.exit(1);
+  }
+  const full = emitFor("full");
+  if (!full.includes("clipboard = true")) {
+    console.error(`✗ clipboard: full must emit the canonical bool:\n${full}`);
+    process.exit(1);
+  }
+  const plain = configToToml(stateToConfig(defaults)) ?? "";
+  if (plain.includes("clipboard")) {
+    console.error(`✗ clipboard: default off leaked into the TOML:\n${plain}`);
+    process.exit(1);
+  }
+  // The emitted bool imports back to the `full` token (fixed point).
+  const reimported = tomlToPatch(parseTomlText(full) as Record<string, any>);
+  if (reimported.intClipboard !== "full") {
+    console.error(`✗ clipboard: importing clipboard = true lost the full token: ${JSON.stringify(reimported.intClipboard)}`);
+    process.exit(1);
+  }
+  console.log("✓ clipboard: off/write-only/full tokens round-trip; full emits the bool, off stays out");
+}
+
+// [project].mount: engine-served tokens, the "unset" default kept out of
+// the TOML, and an explicit mount round-tripping through import.
+{
+  const engineData = engineSchema();
+  const served = engineData.enums["project.mount"];
+  if (!Array.isArray(served) || !["unset", "same-path", "workspace", "none"].every((v) => served.includes(v))) {
+    console.error(`✗ project-mount: engine schema does not serve the mount variant list: ${JSON.stringify(served)}`);
+    process.exit(1);
+  }
+  if (engineData.defaults["project.mount"] !== "unset") {
+    console.error(`✗ project-mount: engine default is not "unset": ${JSON.stringify(engineData.defaults["project.mount"])}`);
+    process.exit(1);
+  }
+  const plain = configToToml(stateToConfig(defaults)) ?? "";
+  if (plain.includes("[project]") || plain.includes("mount =")) {
+    console.error(`✗ project-mount: default unset leaked into the TOML:\n${plain}`);
+    process.exit(1);
+  }
+  const values = studioReducer(defaults, { type: "patch", patch: { projectMount: "workspace" } });
+  const toml = configToToml(stateToConfig(values)) ?? "";
+  if (!toml.includes('[project]') || !toml.includes('mount = "workspace"')) {
+    console.error(`✗ project-mount: workspace form not emitted:\n${toml}`);
+    process.exit(1);
+  }
+  const reimported = studioReducer(values, {
+    type: "patch",
+    patch: tomlToPatch(parseTomlText(toml) as Record<string, any>) as Record<string, unknown>,
+  });
+  if ((reimported as typeof values).projectMount !== "workspace") {
+    console.error(`✗ project-mount: import lost the workspace mount: ${JSON.stringify((reimported as typeof values).projectMount)}`);
+    process.exit(1);
+  }
+  console.log("✓ project-mount: unset stays out, workspace/same-path emit and round-trip");
+}
+
+// [integration.terminal]: engine-served path_map tokens, the osc list
+// emitted only when non-empty, defaults kept out of the TOML, and the
+// emitted table importing back to the same state.
+{
+  const engineData = engineSchema();
+  const served = engineData.enums["integration.terminal.path_map"];
+  if (!Array.isArray(served) || !["auto", "off"].every((v) => served.includes(v))) {
+    console.error(`✗ terminal: engine schema does not serve the path_map variant list: ${JSON.stringify(served)}`);
+    process.exit(1);
+  }
+  if (engineData.defaults["integration.terminal.path_map"] !== "auto") {
+    console.error(`✗ terminal: engine default is not "auto": ${JSON.stringify(engineData.defaults["integration.terminal.path_map"])}`);
+    process.exit(1);
+  }
+  const plain = configToToml(stateToConfig(defaults)) ?? "";
+  if (plain.includes("terminal")) {
+    console.error(`✗ terminal: defaults leaked into the TOML:\n${plain}`);
+    process.exit(1);
+  }
+  const values = studioReducer(defaults, {
+    type: "patch",
+    patch: { intTerminalOsc: ["7", "133", "notify-fallback"], intTerminalPathMap: "off" },
+  });
+  const toml = configToToml(stateToConfig(values)) ?? "";
+  if (!toml.includes("[integration.terminal]") || !toml.includes('"notify-fallback"') || !toml.includes('path_map = "off"')) {
+    console.error(`✗ terminal: osc/path_map form not emitted:\n${toml}`);
+    process.exit(1);
+  }
+  const reimported = studioReducer(values, {
+    type: "patch",
+    patch: tomlToPatch(parseTomlText(toml) as Record<string, any>) as Record<string, unknown>,
+  });
+  if (
+    JSON.stringify(reimported.intTerminalOsc) !== JSON.stringify(["7", "133", "notify-fallback"]) ||
+    reimported.intTerminalPathMap !== "off"
+  ) {
+    console.error(`✗ terminal: import lost state: ${JSON.stringify(reimported.intTerminalOsc)} ${reimported.intTerminalPathMap}`);
+    process.exit(1);
+  }
+  const toml2 = configToToml(stateToConfig(reimported)) ?? "";
+  if (toml2 !== toml) {
+    console.error(`✗ terminal: emission is not a fixed point of import\nbefore:\n${toml}\nafter:\n${toml2}`);
+    process.exit(1);
+  }
+  console.log("✓ terminal: osc list and path_map round-trip; defaults stay out of the TOML");
 }
 
 // Shell injection guard: hostile values riding in on share links must land

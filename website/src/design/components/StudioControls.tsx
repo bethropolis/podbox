@@ -1,5 +1,6 @@
 import React, { createElement, useEffect, useId, useState } from 'react';
 import { ChevronDown, Plus, X } from 'lucide-react';
+import type { FieldDef, SelectOption } from '../islands/studio/schema';
 
 /**
  * Shared class for the hand-rolled text fields panels build (mount rows,
@@ -8,10 +9,10 @@ import { ChevronDown, Plus, X } from 'lucide-react';
  * keeps the box from resizing as you tab through the form.
  */
 export const STUDIO_FIELD =
-  'px-2.5 py-1.5 text-xs font-mono rounded-[2px] bg-[var(--bg-mantle)] border text-[var(--text-primary)] ' +
+  'px-2.5 py-1.5 text-xs font-mono rounded-field bg-[var(--bg-mantle)] border text-[var(--text-primary)] ' +
   'placeholder-[var(--text-muted)] outline-none transition-[border-color,box-shadow] duration-150 ease-out ' +
   'border-[var(--border)] hover:border-[var(--border-focus)] focus:border-[var(--accent-mauve)] ' +
-  'focus:shadow-[0_0_0_2px_rgba(203,166,247,0.22)]';
+  'focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-mauve)_22%,transparent)]';
 
 /* -------------------------------------------------------------------------- */
 /* Switch Toggle                                                              */
@@ -23,6 +24,7 @@ interface StudioSwitchProps {
   label: React.ReactNode;
   description?: string;
   disabled?: boolean;
+  error?: string;
 }
 
 export function StudioSwitch({
@@ -32,11 +34,16 @@ export function StudioSwitch({
   label,
   description,
   disabled = false,
+  error,
 }: StudioSwitchProps) {
+  const autoId = useId();
+  const inputId = id ?? autoId;
+  const errorId = `${inputId}-error`;
   return (
+    <>
     <label
-      htmlFor={id}
-      className={`group flex items-start justify-between gap-3 p-2.5 rounded-[3px] border transition-[border-color,background-color] duration-150 ease-out cursor-pointer select-none ${
+      htmlFor={inputId}
+      className={`group flex items-start justify-between gap-3 p-2.5 rounded-panel border transition-[border-color,background-color] duration-150 ease-out cursor-pointer select-none ${
         checked
           ? 'bg-[var(--accent-mauve)]/5 border-[var(--accent-mauve)]/30'
           : 'bg-[var(--bg-mantle)] border-[var(--border)] hover:border-[var(--border-focus)]'
@@ -56,7 +63,9 @@ export function StudioSwitch({
       <div className="relative inline-flex items-center shrink-0 mt-0.5">
         <input
           type="checkbox"
-          id={id}
+          id={inputId}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
           checked={checked}
           disabled={disabled}
           onChange={(e) => onChange(e.target.checked)}
@@ -77,6 +86,12 @@ export function StudioSwitch({
         </div>
       </div>
     </label>
+    {error && (
+      <p id={errorId} role="alert" className="text-xs text-[var(--accent-red)] mt-1">
+        {error}
+      </p>
+    )}
+    </>
   );
 }
 
@@ -134,10 +149,10 @@ export function StudioInput({
           autoComplete={props.autoComplete ?? 'off'}
           autoCorrect={props.autoCorrect ?? 'off'}
           autoCapitalize={props.autoCapitalize ?? 'off'}
-          className={`w-full px-3 py-1.5 text-xs rounded-[2px] bg-[var(--bg-mantle)] border text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-[border-color,box-shadow] duration-150 ease-out ${
+          className={`w-full px-3 py-1.5 text-xs rounded-field bg-[var(--bg-mantle)] border text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-[border-color,box-shadow] duration-150 ease-out ${
             error
-              ? 'border-[var(--accent-red)] focus:shadow-[0_0_0_2px_rgba(243,139,168,0.25)]'
-              : 'border-[var(--border)] hover:border-[var(--border-focus)] focus:border-[var(--accent-mauve)] focus:shadow-[0_0_0_2px_rgba(203,166,247,0.22)]'
+              ? 'border-[var(--accent-red)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-red)_25%,transparent)]'
+              : 'border-[var(--border)] hover:border-[var(--border-focus)] focus:border-[var(--accent-mauve)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-mauve)_22%,transparent)]'
           } ${
             isMono ? 'font-mono' : 'font-sans'
           } ${prefixIcon ? 'pl-8' : ''} ${className}`}
@@ -150,7 +165,7 @@ export function StudioInput({
             <button
               type="button"
               onClick={quickFix.run}
-              className="inline-flex items-center gap-0.5 px-1 py-px rounded-[2px] border border-[var(--accent-green)]/40 text-[var(--accent-green)] hover:bg-[var(--accent-green)]/10 transition-colors cursor-pointer text-[10px]"
+              className="inline-flex items-center gap-0.5 px-1 py-px rounded-field border border-[var(--accent-green)]/40 text-[var(--accent-green)] hover:bg-[var(--accent-green)]/10 transition-colors cursor-pointer text-[10px]"
               title={`Replace the value — ${quickFix.label}`}
             >
               {quickFix.label}
@@ -253,10 +268,10 @@ export function StudioSelect({
           aria-invalid={error ? true : undefined}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className={`studio-select w-full px-3 py-1.5 pr-8 text-xs font-mono rounded-[2px] bg-[var(--bg-mantle)] border text-[var(--text-primary)] outline-none transition-[border-color,box-shadow] duration-150 ease-out cursor-pointer ${
+          className={`studio-select w-full px-3 py-1.5 pr-8 text-xs font-mono rounded-field bg-[var(--bg-mantle)] border text-[var(--text-primary)] outline-none transition-[border-color,box-shadow] duration-150 ease-out cursor-pointer ${
             error
-              ? 'border-[var(--accent-red)] focus:shadow-[0_0_0_2px_rgba(243,139,168,0.25)]'
-              : 'border-[var(--border)] hover:border-[var(--border-focus)] focus:border-[var(--accent-mauve)] focus:shadow-[0_0_0_2px_rgba(203,166,247,0.22)]'
+              ? 'border-[var(--accent-red)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-red)_25%,transparent)]'
+              : 'border-[var(--border)] hover:border-[var(--border-focus)] focus:border-[var(--accent-mauve)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-mauve)_22%,transparent)]'
           }`}
         >
           {mounted &&
@@ -364,7 +379,7 @@ export function StudioTagInput({
           {label}
         </div>
       )}
-      <div className={`p-2 rounded-[2px] bg-[var(--bg-mantle)] border transition-all flex flex-wrap gap-1.5 items-center min-h-[36px] ${
+      <div className={`p-2 rounded-field bg-[var(--bg-mantle)] border transition-all flex flex-wrap gap-1.5 items-center min-h-[36px] ${
         error
           ? 'border-[var(--accent-red)] ring-1 ring-[var(--accent-red)]/30'
           : 'border-[var(--border)] focus-within:border-[var(--accent-mauve)] focus-within:ring-1 focus-within:ring-[var(--accent-mauve)]/30'
@@ -372,7 +387,7 @@ export function StudioTagInput({
         {tags.map((tag, idx) => (
           <span
             key={`${tag}-${idx}`}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[var(--bg-surface0)] text-[var(--accent-mauve)] text-[11px] font-mono border border-[var(--border)] animate-fadeIn"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-field bg-[var(--bg-surface0)] text-[var(--accent-mauve)] text-[11px] font-mono border border-[var(--border)] animate-fadeIn"
           >
             <span>{tag}</span>
             <button
@@ -432,4 +447,181 @@ export function StudioTagInput({
       ) : null}
     </div>
   );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Schema-driven field                                                        */
+/* -------------------------------------------------------------------------- */
+
+/** Value shapes a schema field can carry, selected by `FieldDef.kind`. */
+export type SchemaFieldValue = string | number | boolean | string[];
+
+/**
+ * Props for {@link SchemaField}. `FieldDef` (schema.ts) carries only
+ * `stateKey`/`tomlPath`/`kind`, so the UI metadata the panels already own —
+ * label/tooltip node, placeholder, helper text, select options — travels
+ * alongside it. Panels build one entry per field and map them through
+ * `SchemaField`; a future wave can move this metadata onto `FieldDef`.
+ */
+export interface SchemaFieldProps {
+  /** The `FIELDS` entry to render; its `kind` selects the control. */
+  field: FieldDef;
+  /** Current value, shaped by `field.kind` (select = string, string-list = string[]). */
+  value: SchemaFieldValue;
+  /**
+   * Called with the next value shaped by `field.kind`. Panels adapt their
+   * per-field setters with a cast at the entry site (`v as string`, …) —
+   * `SchemaField` only ever emits the shape the kind promises.
+   */
+  onChange: (value: SchemaFieldValue) => void;
+  label?: React.ReactNode;
+  /** Description line under the switch label (boolean fields). */
+  description?: string;
+  /** Helper line under input/select/tag controls. */
+  helperText?: string;
+  placeholder?: string;
+  /**
+   * Select options (select fields), e.g. built by `clipboardOptions()` in
+   * schema.ts. Supplying options for a `string` field renders it as a
+   * select instead (see SchemaField) — `container.shell` uses this so its
+   * FIELDS kind stays `string` (parity counts it as such; the engine serves
+   * a default for it but no variant list a `select` kind would require).
+   */
+  options?: SelectOption[];
+  /** Native autocomplete suggestions (string-list fields). */
+  suggestions?: string[];
+  /** Engine error for this field; the controls wire aria-invalid/describedby. */
+  error?: string;
+  /** Inline repair for `error` (string/number fields); forwarded to StudioInput. */
+  quickFix?: { label: string; run: () => void } | null;
+  /** DOM id for switch/input controls, preserved from the hand-written panels. */
+  id?: string;
+  /** Datalist id for string inputs (e.g. the lifecycle idle_timeout presets). */
+  list?: string;
+  /** Number inputs only. */
+  min?: number | string;
+  max?: number | string;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
+}
+
+/**
+ * Render one `schema.ts` field by its kind: boolean → StudioSwitch,
+ * select → StudioSelect, string-list → StudioTagInput, string/number →
+ * StudioInput (number inputs keep the panels' `parseInt(...) || 0` rule).
+ * Size/path config values are plain `string` fields in `FIELDS`, so they
+ * take the string path; a `string` field given `options` renders as a
+ * select instead (the `container.shell` override above). `xdg-dir` fields
+ * have a bespoke three-state editor in IntegrationPanel and throw here
+ * rather than rendering the wrong control.
+ */
+export function SchemaField({
+  field,
+  value,
+  onChange,
+  label,
+  description,
+  helperText,
+  placeholder,
+  options,
+  suggestions,
+  error,
+  quickFix,
+  id,
+  list,
+  min,
+  max,
+  inputMode,
+}: SchemaFieldProps) {
+  switch (field.kind) {
+    case 'boolean':
+      return (
+        <StudioSwitch
+          id={id}
+          checked={value as boolean}
+          onChange={(checked) => onChange(checked)}
+          label={label}
+          description={description}
+          error={error}
+        />
+      );
+    case 'select':
+      if (!options) {
+        throw new Error(`SchemaField: select field ${field.tomlPath} needs options`);
+      }
+      return (
+        <StudioSelect
+          label={label}
+          value={value as string}
+          onChange={(v) => onChange(v)}
+          options={options}
+          helperText={helperText}
+          error={error}
+        />
+      );
+    case 'string':
+      // String-with-options override (container.shell): the kind stays
+      // 'string' for parity, but the panel renders a select.
+      if (options) {
+        return (
+          <StudioSelect
+            label={label}
+            value={value as string}
+            onChange={(v) => onChange(v)}
+            options={options}
+            helperText={helperText}
+            error={error}
+          />
+        );
+      }
+      return (
+        <StudioInput
+          label={label}
+          value={value as string}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          helperText={helperText}
+          error={error}
+          quickFix={quickFix}
+          id={id}
+          list={list}
+          inputMode={inputMode}
+          min={min}
+          max={max}
+        />
+      );
+    case 'number':
+      return (
+        <StudioInput
+          label={label}
+          type="number"
+          inputMode={inputMode ?? 'numeric'}
+          value={value as number}
+          onChange={(e) => onChange(parseInt(e.target.value) || 0)}
+          placeholder={placeholder}
+          helperText={helperText}
+          error={error}
+          quickFix={quickFix}
+          id={id}
+          min={min}
+          max={max}
+        />
+      );
+    case 'string-list':
+      return (
+        <StudioTagInput
+          label={label}
+          tags={value as string[]}
+          onChange={(tags) => onChange(tags)}
+          placeholder={placeholder}
+          helperText={helperText}
+          error={error}
+          suggestions={suggestions}
+        />
+      );
+    case 'xdg-dir':
+      throw new Error(
+        `SchemaField: ${field.tomlPath} is a bespoke xdg-dir control (see IntegrationPanel)`,
+      );
+  }
+  throw new Error(`SchemaField: unsupported kind for ${field.tomlPath}`);
 }

@@ -1,8 +1,8 @@
 //! Parsing, defaults and top-level config surface
 
 use super::super::*;
-use crate::config::GpuMode;
 use crate::config::OnStop;
+use crate::config::{ClipboardAccess, GpuMode};
 use crate::error::PodboxError;
 
 #[test]
@@ -28,7 +28,7 @@ home = "~/containers/myenv"
     assert!(!cfg.integration.notify);
     assert!(!cfg.integration.xdg_open.enabled);
     assert!(cfg.integration.xdg_open.allowed_schemes.is_empty());
-    assert!(!cfg.integration.clipboard);
+    assert_eq!(cfg.integration.clipboard, ClipboardAccess::Off);
     assert!(!cfg.integration.host_exec.enabled);
     assert!(cfg.integration.host_exec.allowlist.is_none());
     assert_eq!(

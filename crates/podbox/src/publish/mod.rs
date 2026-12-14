@@ -22,4 +22,9 @@ pub mod engine;
 pub mod registry;
 
 #[cfg(feature = "cli")]
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "publish progress and would/push previews are intentional output; failures go to stderr"
+)]
 pub mod commands;

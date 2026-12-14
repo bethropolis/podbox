@@ -80,7 +80,7 @@ fn quadlet_dbus_proxy_portal_rules_absent_when_caps_disabled() {
     config.dbus.talk = vec!["org.freedesktop.Notifications".into()];
     config.integration.notify = false;
     config.integration.xdg_open.enabled = false;
-    config.integration.clipboard = false;
+    config.integration.clipboard = podbox::config::ClipboardAccess::Off;
     let unit = quadlet::generate_dbus_proxy_service("myenv", &config)
         .expect("proxy service should be generated");
     assert!(!unit.contains("org.freedesktop.portal"));

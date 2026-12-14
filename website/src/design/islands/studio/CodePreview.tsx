@@ -173,7 +173,7 @@ export function CodePreview({ st, toml, quadlet, containerfile, hostService, pro
           }}
           type="button"
           title={editing ? 'Back to preview (Esc)' : 'Edit this TOML directly'}
-          className={`p-1.5 rounded-[2px] transition-colors cursor-pointer ${
+          className={`p-1.5 rounded-field transition-colors cursor-pointer ${
             editing
               ? 'text-[var(--accent-mauve)] bg-[var(--accent-mauve)]/15'
               : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)]'
@@ -185,7 +185,7 @@ export function CodePreview({ st, toml, quadlet, containerfile, hostService, pro
       <button
         onClick={handleCopyConfig}
         type="button"
-        className="p-1.5 rounded-[2px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] transition-colors cursor-pointer"
+        className="p-1.5 rounded-field text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface0)] transition-colors cursor-pointer"
         title="Copy to clipboard"
       >
         {copied ? (

@@ -250,53 +250,6 @@ pub(crate) fn check_linger(config: &Config, fix: bool, yes: bool) -> Vec<Check> 
     out
 }
 
-pub(crate) fn check_config_layout(fix: bool, yes: bool) -> Vec<Check> {
-    let legacy = podbox::config::find_legacy_root_configs();
-    if !legacy.is_empty() {
-        let names = legacy
-            .iter()
-            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        if fix
-            && confirm_fix(
-                "Migrate legacy configs from root to profiles/ directory?",
-                yes,
-            )
-        {
-            match crate::commands::migrate::run_migrate(crate::commands::migrate::MigrateOpts {
-                dry_run: false,
-                force: false,
-            }) {
-                Ok(()) => vec![Check::new(
-                    "config layout",
-                    "pass",
-                    "migrated legacy configs to profiles/ directory",
-                )],
-                Err(e) => vec![Check::new(
-                    "config layout",
-                    "fail",
-                    format!("migration failed: {e}"),
-                )],
-            }
-        } else {
-            vec![Check::new(
-                "config layout",
-                "warn",
-                format!(
-                    "legacy configs found in root ({names}). Run `podbox migrate` (legacy path removed in v0.8)"
-                ),
-            )]
-        }
-    } else {
-        vec![Check::new(
-            "config layout",
-            "pass",
-            "using canonical ~/.config/podbox/profiles/",
-        )]
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

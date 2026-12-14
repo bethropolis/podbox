@@ -83,9 +83,9 @@ pub fn validate_container(config: &Config, errors: &mut Vec<String>) {
         }
     }
     for (i, mount) in config.container.mounts.extra.iter().enumerate() {
-        if !mount.contains(':') {
+        if crate::config::MountSpec::parse(mount).is_none() {
             errors.push(format!(
-                "container.mounts.extra[{i}]: '{mount}' missing ':' separator (expected host:container[:options])"
+                "container.mounts.extra[{i}]: '{mount}' has no container path (expected host:container[:options], with container starting with '/' or '~/')"
             ));
         }
     }

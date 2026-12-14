@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -60,7 +61,10 @@ pub fn podman_version() -> anyhow::Result<PodmanVersion> {
 }
 
 #[cfg(test)]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "test-only stub for unit tests that need a fixed podman version"
+)]
 pub(crate) fn set_test_version(ver: PodmanVersion) {
     let mut cache = PODMAN_VERSION.lock().unwrap();
     *cache = Some(ver);
@@ -242,6 +246,49 @@ mod tests {
     }
 
     #[test]
+    fn ps_state_from_str_covers_podman_and_docker_vocabularies() {
+        assert_eq!(ps_state_from_str("running"), ContainerState::Running);
+        assert_eq!(ps_state_from_str("Exited"), ContainerState::Stopped);
+        assert_eq!(ps_state_from_str("Up 2 hours"), ContainerState::Running);
+        assert_eq!(
+            ps_state_from_str("Exited (1) 3 days ago"),
+            ContainerState::Stopped
+        );
+        assert_eq!(
+            ps_state_from_str("Removal in progress"),
+            ContainerState::Unknown
+        );
+        assert_eq!(ps_state_from_str(""), ContainerState::Unknown);
+    }
+
+    #[test]
+    fn parse_ps_output_reads_arrays_and_ndjson_by_name() {
+        let by_name = parse_ps_output(
+            r#"[{"Names":["dev"],"State":"running"},{"Names":["/old"],"State":"exited"}]"#,
+        )
+        .expect("array form must parse");
+        assert_eq!(by_name.get("dev"), Some(&ContainerState::Running));
+        assert_eq!(by_name.get("old"), Some(&ContainerState::Stopped));
+
+        let by_name = parse_ps_output("{\"Name\":\"dev\",\"Status\":\"Up 2 hours\"}\n")
+            .expect("ndjson form must parse");
+        assert_eq!(by_name.get("dev"), Some(&ContainerState::Running));
+    }
+
+    #[test]
+    fn parse_ps_output_rejects_empty_and_garbage_so_callers_fall_back() {
+        // An empty-but-successful `ps` is what test stubs emit; trusting
+        // it would mark every box absent, so it must signal fallback.
+        assert!(parse_ps_output("").is_none());
+        assert!(parse_ps_output("not json").is_none());
+        // A genuine empty result is a valid array: every name absent.
+        assert!(
+            parse_ps_output("[]").is_some_and(|m| m.is_empty()),
+            "an empty array is a real answer, not a failure"
+        );
+    }
+
+    #[test]
     fn systemd_states_preserve_transitions_and_failure() {
         assert_eq!(
             ContainerState::from_systemd_active("activating", true),
@@ -313,6 +360,175 @@ mod tests {
         ] {
             assert!(!state.can_start(), "{state:?}");
         }
+    }
+
+    /// SM1: one row per fallback source, in chain order. Every row also
+    /// pins that higher-priority facts shadow lower ones (the last rows
+    /// set several facts at once).
+    #[test]
+    fn derive_state_follows_the_fallback_chain() {
+        fn facts() -> StateFacts {
+            StateFacts::new("dev")
+        }
+        let cases: Vec<(StateFacts, ContainerState, StateSource)> = vec![
+            // inspect answers directly.
+            (
+                StateFacts {
+                    inspect: InspectFact::Ok("running".into()),
+                    ..facts()
+                },
+                ContainerState::Running,
+                StateSource::Inspect,
+            ),
+            // inspect `Stopped` + failed unit upgrades to Failed.
+            (
+                StateFacts {
+                    inspect: InspectFact::Ok("exited".into()),
+                    unit_failed: true,
+                    ..facts()
+                },
+                ContainerState::Failed,
+                StateSource::InspectUnitFailed,
+            ),
+            // inspect `Stopped` without a failed unit stays Stopped;
+            // the upgrade fact must not leak into other states.
+            (
+                StateFacts {
+                    inspect: InspectFact::Ok("exited".into()),
+                    ..facts()
+                },
+                ContainerState::Stopped,
+                StateSource::Inspect,
+            ),
+            (
+                StateFacts {
+                    inspect: InspectFact::Ok("running".into()),
+                    unit_failed: true,
+                    ..facts()
+                },
+                ContainerState::Running,
+                StateSource::Inspect,
+            ),
+            // ps listing answers when inspect cannot load the container.
+            (
+                StateFacts {
+                    inspect: InspectFact::UnknownContainer,
+                    ps_state: Some(ContainerState::Removing),
+                    ..facts()
+                },
+                ContainerState::Removing,
+                StateSource::Ps,
+            ),
+            // systemd `active` + a container found by `ps -q` is Running.
+            (
+                StateFacts {
+                    inspect: InspectFact::UnknownContainer,
+                    systemd_active: Some("active".into()),
+                    ps_quiet_nonempty: true,
+                    ..facts()
+                },
+                ContainerState::Running,
+                StateSource::SystemdActivePsQuiet,
+            ),
+            // systemd `active` but the container is truly gone: Stopped.
+            (
+                StateFacts {
+                    inspect: InspectFact::UnknownContainer,
+                    systemd_active: Some("active".into()),
+                    ps_quiet_nonempty: false,
+                    ..facts()
+                },
+                ContainerState::Stopped,
+                StateSource::SystemdActiveNoContainer,
+            ),
+            // Non-active systemd states map through `from_systemd_active`.
+            (
+                StateFacts {
+                    inspect: InspectFact::UnknownContainer,
+                    systemd_active: Some("failed".into()),
+                    ..facts()
+                },
+                ContainerState::Failed,
+                StateSource::SystemdActive,
+            ),
+            (
+                StateFacts {
+                    inspect: InspectFact::UnknownContainer,
+                    systemd_active: Some("inactive".into()),
+                    quadlet_installed: true,
+                    ..facts()
+                },
+                ContainerState::Stopped,
+                StateSource::SystemdActive,
+            ),
+            (
+                StateFacts {
+                    inspect: InspectFact::UnknownContainer,
+                    systemd_active: Some("unknown".into()),
+                    quadlet_installed: false,
+                    ..facts()
+                },
+                ContainerState::Missing,
+                StateSource::SystemdActive,
+            ),
+            // systemctl unavailable: Quadlet files are the last resort.
+            (
+                StateFacts {
+                    inspect: InspectFact::UnknownContainer,
+                    quadlet_installed: true,
+                    ..facts()
+                },
+                ContainerState::Stopped,
+                StateSource::QuadletFiles,
+            ),
+            (facts(), ContainerState::Missing, StateSource::Missing),
+            // Shadowing: inspect beats every fallback fact set at once.
+            (
+                StateFacts {
+                    inspect: InspectFact::Ok("paused".into()),
+                    ps_state: Some(ContainerState::Running),
+                    systemd_active: Some("active".into()),
+                    ps_quiet_nonempty: true,
+                    quadlet_installed: true,
+                    ..facts()
+                },
+                ContainerState::Paused,
+                StateSource::Inspect,
+            ),
+            // Shadowing: the ps listing beats the systemd facts.
+            (
+                StateFacts {
+                    inspect: InspectFact::UnknownContainer,
+                    ps_state: Some(ContainerState::Dead),
+                    systemd_active: Some("active".into()),
+                    ps_quiet_nonempty: true,
+                    ..facts()
+                },
+                ContainerState::Dead,
+                StateSource::Ps,
+            ),
+        ];
+        for (facts, want_state, want_source) in cases {
+            assert_eq!(
+                derive_state(&facts).expect("derivation must succeed"),
+                (want_state, want_source),
+                "{facts:?}"
+            );
+        }
+        // A non-"unknown" inspect failure is the one hard error, typed.
+        let failed = StateFacts {
+            inspect: InspectFact::Failed("boom".into()),
+            ..facts()
+        };
+        let err = derive_state(&failed).expect_err("failed inspect must error");
+        assert!(
+            matches!(
+                err,
+                PodboxError::PodmanInspectFailed { ref name, ref stderr }
+                if name == "dev" && stderr == "boom"
+            ),
+            "unexpected derivation error: {err:?}"
+        );
     }
 
     #[test]
@@ -427,18 +643,22 @@ impl ContainerState {
     }
 }
 
-/// Container ids seen by the most recent [`query_state`] call, keyed by name.
+/// Container facts seen by the most recent [`query_state`] call, keyed by name.
 ///
 /// `query_state` already runs `podman inspect`, so widening its format to
-/// also return `.Id` costs nothing while giving callers a cheap way to tell
-/// "same container" from "recreated since last time" without another
-/// round-trip. Only the runtime's git bridge reads this.
-static SEEN_CONTAINER_IDS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, String>>,
-> = std::sync::OnceLock::new();
+/// also return `.Id` and `.State.StartedAt` costs nothing while giving
+/// callers a cheap way to tell "same container run" from "recreated or
+/// restarted since last time" without another round-trip. The git bridge
+/// keys its stamp on the id; the PATH stamp is invalidated by either the
+/// id (recreate) or the start time (restart re-runs the guest daemon,
+/// which may resolve a different PATH).
+type SeenContainerFacts =
+    std::sync::Mutex<std::collections::HashMap<String, (String, Option<String>)>>;
 
-fn seen_container_ids() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
-    SEEN_CONTAINER_IDS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+static SEEN_CONTAINER_FACTS: std::sync::OnceLock<SeenContainerFacts> = std::sync::OnceLock::new();
+
+fn seen_container_facts_map() -> &'static SeenContainerFacts {
+    SEEN_CONTAINER_FACTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 /// Container id recorded by the last successful [`query_state`] for `name`.
@@ -447,12 +667,26 @@ fn seen_container_ids() -> &'static std::sync::Mutex<std::collections::HashMap<S
 /// (or podman could not be queried), so callers must treat it as "unknown"
 /// rather than "unchanged".
 pub fn seen_container_id(name: &str) -> Option<String> {
-    seen_container_ids().lock().ok()?.get(name).cloned()
+    seen_container_facts(name).map(|(id, _)| id)
 }
 
-fn record_container_id(name: &str, id: &str) {
-    if let Ok(mut map) = seen_container_ids().lock() {
-        map.insert(name.to_string(), id.to_string());
+/// `(container id, started_at)` recorded by the last successful
+/// [`query_state`] for `name`.
+///
+/// `started_at` is `None` when the inspect output carried no usable third
+/// field (older test stubs emit only status + id, and a never-started
+/// container reports the zero time). `None` overall when `query_state`
+/// has not run for this container in this process, so callers must treat
+/// either missing piece as "unknown" rather than "unchanged" — in
+/// particular a cache stamp cannot be trusted off an id alone, because a
+/// restart keeps the id while re-running the guest daemon.
+pub fn seen_container_facts(name: &str) -> Option<(String, Option<String>)> {
+    seen_container_facts_map().lock().ok()?.get(name).cloned()
+}
+
+fn record_container_facts(name: &str, id: &str, started_at: Option<String>) {
+    if let Ok(mut map) = seen_container_facts_map().lock() {
+        map.insert(name.to_string(), (id.to_string(), started_at));
     }
 }
 
@@ -547,88 +781,420 @@ pub fn force_remove_container(name: &str) -> anyhow::Result<()> {
     )
 }
 
+/// Which source answered [`derive_state`] (spec 13/SM1): the debug trail
+/// that says *why* a box got its state, alongside the state itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StateSource {
+    /// `podman inspect` succeeded and reported the state directly.
+    Inspect,
+    /// `podman inspect` said `Stopped` but the systemd unit is failed.
+    InspectUnitFailed,
+    /// `podman ps -a` listed the container when inspect could not load it.
+    Ps,
+    /// `systemctl is-active` said `active` and `podman ps -q` found the
+    /// container, so it is running.
+    SystemdActivePsQuiet,
+    /// `systemctl is-active` said `active` but no container exists (e.g.
+    /// Quadlet removed it mid-restart): reported `Stopped` so a later
+    /// start can recreate it.
+    SystemdActiveNoContainer,
+    /// `systemctl is-active` reported a non-active state, mapped through
+    /// [`ContainerState::from_systemd_active`].
+    SystemdActive,
+    /// systemctl could not be run at all; Quadlet unit files exist.
+    QuadletFiles,
+    /// No source knew the container: never built.
+    Missing,
+}
+
+/// Facts [`query_state`] gathers for [`derive_state`], in fallback order.
+///
+/// Gathering stays in [`query_state`] (the only place that forks); the
+/// derivation over these facts is pure and table-tested. Fields are
+/// filled lazily in the same short-circuit order the derivation used
+/// inline before SM1 — a field left at its default means "this source
+/// was never consulted", not "this source answered negatively", which
+/// is why [`StateFacts::inspect`] distinguishes the three inspect
+/// outcomes instead of a bare `Option`.
+#[derive(Debug)]
+struct StateFacts {
+    name: String,
+    inspect: InspectFact,
+    /// `podman ps -a` state when inspect could not load the container.
+    ps_state: Option<ContainerState>,
+    /// Trimmed `systemctl --user is-active` output; `None` when systemctl
+    /// itself could not be run (spawn failure), the last-resort branch.
+    systemd_active: Option<String>,
+    /// `podman ps -q` found the container (consulted only when systemd
+    /// reports `active`).
+    ps_quiet_nonempty: bool,
+    /// Quadlet unit files are installed for this name.
+    quadlet_installed: bool,
+    /// The systemd unit is in failed state (consulted only when inspect
+    /// reported `Stopped`).
+    unit_failed: bool,
+}
+
+/// Outcome of the `podman inspect` probe, kept three-way because only
+/// [`InspectFact::UnknownContainer`] may fall through to the fallbacks;
+/// any other failure is a hard error.
+#[derive(Debug)]
+enum InspectFact {
+    Ok(String),
+    UnknownContainer,
+    Failed(String),
+}
+
+impl StateFacts {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            inspect: InspectFact::UnknownContainer,
+            ps_state: None,
+            systemd_active: None,
+            ps_quiet_nonempty: false,
+            quadlet_installed: false,
+            unit_failed: false,
+        }
+    }
+}
+
+/// Derive a container's state from gathered facts (spec 13/SM1).
+///
+/// The fallback order is the one `query_state` always had, now as a
+/// pure table: inspect (with the failed-unit upgrade for `Stopped`) →
+/// `ps -a` listing → `systemctl is-active` (with the `ps -q` existence
+/// check for `active`) → Quadlet files → `Missing`. A non-"unknown"
+/// inspect failure is the only `Err`, carrying the same
+/// [`PodboxError::PodmanInspectFailed`] the inline chain returned.
+fn derive_state(facts: &StateFacts) -> Result<(ContainerState, StateSource), PodboxError> {
+    match &facts.inspect {
+        InspectFact::Failed(stderr) => {
+            return Err(PodboxError::PodmanInspectFailed {
+                name: facts.name.clone(),
+                stderr: stderr.clone(),
+            });
+        }
+        InspectFact::Ok(status) => {
+            let state = ContainerState::from_podman_status(status);
+            if state == ContainerState::Stopped && facts.unit_failed {
+                return Ok((ContainerState::Failed, StateSource::InspectUnitFailed));
+            }
+            return Ok((state, StateSource::Inspect));
+        }
+        InspectFact::UnknownContainer => {}
+    }
+    if let Some(state) = facts.ps_state {
+        return Ok((state, StateSource::Ps));
+    }
+    if let Some(active) = &facts.systemd_active {
+        if active == "active" {
+            // Systemd says active, but verify the podman container
+            // actually exists. Quadlet's OnStop=remove can delete the
+            // container while the unit is restarting. If the container
+            // is truly gone, report Stopped so a later start can
+            // recreate it.
+            if facts.ps_quiet_nonempty {
+                return Ok((ContainerState::Running, StateSource::SystemdActivePsQuiet));
+            }
+            return Ok((
+                ContainerState::Stopped,
+                StateSource::SystemdActiveNoContainer,
+            ));
+        }
+        return Ok((
+            ContainerState::from_systemd_active(active, facts.quadlet_installed),
+            StateSource::SystemdActive,
+        ));
+    }
+    if facts.quadlet_installed {
+        return Ok((ContainerState::Stopped, StateSource::QuadletFiles));
+    }
+    Ok((ContainerState::Missing, StateSource::Missing))
+}
+
 /// Query the state of a container.
 ///
 /// Checks `podman inspect` first.  If the container is unknown to podman,
-/// falls back to `systemctl --user is-active` (quadlet-managed containers)
-/// and returns `Stopped` when the unit exists but is inactive.
+/// falls back to `podman ps`, then `systemctl --user is-active`
+/// (quadlet-managed containers), and finally the Quadlet files. The
+/// derivation itself is [`derive_state`]; this function only gathers
+/// the facts, in the same short-circuit order, and logs which source
+/// answered at debug.
 pub fn query_state(name: &str) -> anyhow::Result<ContainerState> {
+    // The `json` form of StartedAt is a quoted RFC 3339 timestamp with no
+    // spaces, so it stays a single whitespace-delimited field. The plain
+    // Go time string (`2006-01-02 15:04:05 -0700 MST`) would shred into
+    // several fields and silently lose the tail that distinguishes
+    // restarts seconds apart.
     let output = Command::new("podman")
         .args([
             "inspect",
             "--type",
             "container",
             "--format",
-            "{{.State.Status}} {{.Id}}",
+            "{{.State.Status}} {{.Id}} {{json .State.StartedAt}}",
             name,
         ])
         .output()?;
 
+    // Gather facts in the fallback order `derive_state` encodes; each
+    // source is consulted only when every earlier one failed to answer,
+    // exactly as the inline chain behaved before SM1.
+    let mut facts = StateFacts::new(name);
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         if is_unknown_container_error(&stderr) {
             // A stuck removal can be listed by `ps` even when `inspect`
             // cannot load its metadata. Prefer that actionable state.
-            if let Some(state) = listed_container_state(name) {
-                tracing::debug!("podman: listed container '{name}' as {state:?}");
-                return Ok(state);
-            }
-            // Fallback: check systemd for Quadlet-managed containers
-            if let Ok(sys) = Command::new("systemctl")
-                .args(["--user", "is-active", &format!("{name}.service")])
-                .output()
-            {
-                let state = String::from_utf8_lossy(&sys.stdout).trim().to_string();
-                if state == "active" {
-                    // Systemd says active, but verify the podman container
-                    // actually exists. Quadlet's OnStop=remove can delete
-                    // the container while the unit is restarting. If the
-                    // container is truly gone, report Stopped so a later
-                    // start can recreate it.
-                    if let Ok(out) = Command::new("podman")
-                        .args(["ps", "-q", "--filter", &format!("name=^{name}$")])
-                        .output()
-                        && out.status.success()
-                        && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
-                    {
-                        return Ok(ContainerState::Running);
+            facts.ps_state = listed_container_state(name);
+            if facts.ps_state.is_none() {
+                // Fallback: check systemd for Quadlet-managed containers
+                if let Ok(sys) = Command::new("systemctl")
+                    .args(["--user", "is-active", &format!("{name}.service")])
+                    .output()
+                {
+                    let active = String::from_utf8_lossy(&sys.stdout).trim().to_string();
+                    if active == "active" {
+                        // Systemd says active, but verify the podman
+                        // container actually exists (see `derive_state`).
+                        facts.ps_quiet_nonempty = Command::new("podman")
+                            .args(["ps", "-q", "--filter", &format!("name=^{name}$")])
+                            .output()
+                            .is_ok_and(|out| {
+                                out.status.success()
+                                    && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+                            });
+                    } else {
+                        facts.quadlet_installed = crate::quadlet_install::is_installed(name);
                     }
-                    return Ok(ContainerState::Stopped);
+                    facts.systemd_active = Some(active);
+                } else {
+                    // systemctl not available — quadlet files are the last
+                    // resort (gathered here, decided in `derive_state`).
+                    facts.quadlet_installed = crate::quadlet_install::is_installed(name);
                 }
-                return Ok(ContainerState::from_systemd_active(
-                    &state,
-                    crate::quadlet_install::is_installed(name),
-                ));
             }
-            // systemctl not available — check quadlet files as last resort
-            if crate::quadlet_install::is_installed(name) {
-                return Ok(ContainerState::Stopped);
-            }
-            return Ok(ContainerState::Missing);
+        } else {
+            facts.inspect = InspectFact::Failed(stderr);
         }
-        return Err(PodboxError::PodmanInspectFailed {
-            name: name.into(),
-            stderr: stderr.to_string(),
-        }
-        .into());
+        let (state, source) = derive_state(&facts)?;
+        tracing::debug!("podman: state for '{name}' is {state:?} (source: {source:?})");
+        return Ok(state);
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .to_lowercase();
-    // `{{.State.Status}} {{.Id}}` — keep the id for `seen_container_id`.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // `{{.State.Status}} {{.Id}} {{json .State.StartedAt}}` — keep the id
+    // and start time for `seen_container_facts`. Only the status is
+    // lowercased: lowercasing the whole line would also mangle the
+    // timestamp's `T`/`Z` separators. The third field is optional —
+    // stubs written against the older two-field format emit no
+    // StartedAt, and a never-started container reports the zero time;
+    // both record `started_at: None` ("unknown", never "unchanged").
     let mut fields = stdout.split_whitespace();
-    let status = fields.next().unwrap_or_default().to_string();
-    if let Some(id) = fields.next() {
-        if !id.is_empty() && id != "unknown" {
-            record_container_id(name, id);
+    let status = fields.next().unwrap_or_default().to_ascii_lowercase();
+    let id = fields.next().unwrap_or_default();
+    if !id.is_empty() && id != "unknown" {
+        let started_at = fields
+            .next()
+            .map(|f| f.trim_matches('"'))
+            .filter(|f| !f.is_empty() && !f.starts_with("0001-01-01"))
+            .map(str::to_string);
+        record_container_facts(name, id, started_at);
+    }
+    facts.inspect = InspectFact::Ok(status.clone());
+    if ContainerState::from_podman_status(&status) == ContainerState::Stopped {
+        facts.unit_failed = crate::systemd::is_unit_failed(name);
+    }
+    let (state, source) = derive_state(&facts)?;
+    tracing::debug!("podman: state for '{name}' is {state:?} (source: {source:?})");
+    Ok(state)
+}
+
+/// Read the states of many containers with one `podman ps -a` call.
+///
+/// Returns one entry per requested name (duplicates collapse). This is
+/// the batch behind `list`/`watch`, which used to pay one
+/// [`query_state`] (inspect, plus systemd fallbacks) per box — N boxes
+/// cost N round-trips on every poll.
+///
+/// Semantics are `query_state`'s, batched:
+///
+/// - A name present in `ps` output maps through
+///   `ContainerState::from_podman_status`, and a `Stopped` result is
+///   upgraded to `Failed` when the unit is failed — by one batched
+///   `systemctl show` for all stopped candidates, not one call each.
+/// - A name absent from `ps` output has no container: `Stopped` when a
+///   Quadlet unit is installed (the common case is a stopped box whose
+///   container was removed on stop — still "stopped", not "unbuilt"),
+///   `Missing` otherwise.
+/// - Any failure of the batch itself (podman missing, non-zero exit,
+///   unparseable output) falls back to per-name [`query_state`], with a
+///   failed query reported as [`ContainerState::Unknown`] — exactly the
+///   degradation [`state_label`] applies today. Stubs that exit 0 with
+///   no output take this path, so their behaviour is unchanged.
+pub fn states_for(names: &[&str]) -> HashMap<String, ContainerState> {
+    let Some(mut states) = batched_states(names) else {
+        // Batch unavailable: degrade to today's per-name queries.
+        let mut fallback = HashMap::with_capacity(names.len());
+        for name in names {
+            fallback.insert(
+                (*name).to_string(),
+                query_state(name).unwrap_or(ContainerState::Unknown),
+            );
+        }
+        return fallback;
+    };
+    upgrade_failed_states(&mut states);
+    states
+}
+
+/// The one-`podman ps` fast path of [`states_for`], or `None` when the
+/// call failed or its output could not be parsed.
+fn batched_states(names: &[&str]) -> Option<HashMap<String, ContainerState>> {
+    if names.is_empty() {
+        return Some(HashMap::new());
+    }
+    // No label filter: codegen sets no podbox label on containers, so
+    // the whole list is parsed and matched by name in memory.
+    let output = Command::new("podman")
+        .args(["ps", "-a", "--format", "json"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let by_name = parse_ps_output(stdout.trim())?;
+    let mut states = HashMap::with_capacity(names.len());
+    for name in names {
+        let state = by_name.get(*name).copied().unwrap_or_else(|| {
+            // Absent from `ps`: no container exists. Preserve
+            // `query_state`'s systemd fallback without a fork per box —
+            // an installed-but-inactive unit reads as Stopped, no unit
+            // at all as Missing.
+            if crate::quadlet_install::is_installed(name) {
+                ContainerState::Stopped
+            } else {
+                ContainerState::Missing
+            }
+        });
+        states.insert((*name).to_string(), state);
+    }
+    Some(states)
+}
+
+/// Upgrade `Stopped` entries whose systemd unit is failed to `Failed`.
+///
+/// One `systemctl show` over all candidates. Best-effort like the rest
+/// of the batch: any failure leaves the `Stopped` labels untouched
+/// rather than failing the whole listing.
+fn upgrade_failed_states(states: &mut HashMap<String, ContainerState>) {
+    let candidates: Vec<&String> = states
+        .iter()
+        .filter(|(_, state)| **state == ContainerState::Stopped)
+        .map(|(name, _)| name)
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let mut args: Vec<String> = ["--user", "show", "--property=Id,ActiveState"]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    args.extend(candidates.iter().map(|name| format!("{name}.service")));
+    let Ok(output) = Command::new("systemctl").args(&args).output() else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    // `show` prints one `Id=`/`ActiveState=` block per unit.
+    let mut current: Option<String> = None;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if let Some(id) = line.strip_prefix("Id=") {
+            current = Some(id.trim().to_string());
+        } else if line.trim() == "ActiveState=failed"
+            && let Some(id) = &current
+            && let Some(name) = id.strip_suffix(".service")
+            && states.get(name) == Some(&ContainerState::Stopped)
+        {
+            states.insert(name.to_string(), ContainerState::Failed);
         }
     }
-    let mut state = ContainerState::from_podman_status(&status);
-    if state == ContainerState::Stopped && crate::systemd::is_unit_failed(name) {
-        state = ContainerState::Failed;
+}
+
+/// Parse `podman ps -a --format json` output into name → state.
+///
+/// Tolerates the two shapes podman versions emit: one JSON array, or
+/// one JSON object per line. Returns `None` only when neither parses
+/// (including empty output, which stubs produce), so [`states_for`]
+/// falls back to per-name queries instead of trusting an empty parse.
+fn parse_ps_output(stdout: &str) -> Option<HashMap<String, ContainerState>> {
+    if stdout.trim().is_empty() {
+        return None;
     }
-    Ok(state)
+    let rows: Vec<serde_json::Value> = match serde_json::from_str(stdout) {
+        Ok(rows) => rows,
+        Err(_) => stdout
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(serde_json::from_str::<serde_json::Value>)
+            .collect::<Result<_, _>>()
+            .ok()?,
+    };
+    let mut by_name = HashMap::new();
+    for row in &rows {
+        let state = row
+            .get("State")
+            .or_else(|| row.get("Status"))
+            .and_then(serde_json::Value::as_str)
+            .map_or(ContainerState::Unknown, ps_state_from_str);
+        for name in ps_row_names(row) {
+            by_name.insert(name, state);
+        }
+    }
+    Some(by_name)
+}
+
+/// Container names in one `ps --format json` row (`Names` array, or a
+/// lone `Name`/`Names` string on other podman versions), leading `/`
+/// stripped as docker-style output adds one.
+fn ps_row_names(row: &serde_json::Value) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(list) = row.get("Names").and_then(serde_json::Value::as_array) {
+        names.extend(
+            list.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(|n| n.trim_start_matches('/').to_string()),
+        );
+    }
+    for key in ["Name", "Names"] {
+        if let Some(name) = row.get(key).and_then(serde_json::Value::as_str) {
+            names.push(name.trim_start_matches('/').to_string());
+        }
+    }
+    names
+}
+
+/// Map a `ps` state string onto [`ContainerState`].
+///
+/// Podman's `State` field is the same vocabulary `inspect` reports, but
+/// a `Status` fallback carries docker-style text (`Up 2 hours`,
+/// `Exited (1) 3 days ago`); the prefix checks cover that shape.
+fn ps_state_from_str(raw: &str) -> ContainerState {
+    let lower = raw.trim().to_ascii_lowercase();
+    let state = ContainerState::from_podman_status(&lower);
+    if state != ContainerState::Unknown {
+        return state;
+    }
+    if lower.starts_with("up") {
+        ContainerState::Running
+    } else if lower.starts_with("exited") {
+        ContainerState::Stopped
+    } else {
+        ContainerState::Unknown
+    }
 }
 
 /// Get the digest of a built image.
@@ -750,6 +1316,83 @@ pub fn stats_sample(name: &str) -> Option<ContainerStats> {
     })
 }
 
+/// Cache of container-id → cgroup path, keyed by runtime name (spec
+/// 14/G5). The id is part of the value so a recreated container (new id,
+/// possibly new cgroup) never reads through a stale path: the entry is
+/// only trusted while `query_state`'s recorded id still matches.
+type CgroupPathCache =
+    std::sync::Mutex<std::collections::HashMap<String, (String, std::path::PathBuf)>>;
+
+static CGROUP_PATHS: std::sync::OnceLock<CgroupPathCache> = std::sync::OnceLock::new();
+
+fn cgroup_path_cache() -> &'static CgroupPathCache {
+    CGROUP_PATHS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The container's cgroup v2 directory, from one `podman inspect` of
+/// `.Id` + `.State.CgroupPath` (spec 14/G5).
+///
+/// Cached per process by (name, id): a later call returns the cached
+/// path while the id recorded by [`query_state`] still matches, so
+/// repeated samples in one command cost no extra forks. `None` when
+/// podman cannot inspect the container or reports no path — callers fall
+/// back to [`stats_sample`].
+pub fn cgroup_path(name: &str) -> Option<std::path::PathBuf> {
+    if let Some(seen_id) = seen_container_id(name)
+        && let Ok(map) = cgroup_path_cache().lock()
+        && let Some((id, path)) = map.get(name)
+        && *id == seen_id
+    {
+        return Some(path.clone());
+    }
+    let args = crate::process::args(&[
+        "inspect",
+        "--type",
+        "container",
+        "--format",
+        "{{.Id}} {{.State.CgroupPath}}",
+        name,
+    ]);
+    let output =
+        crate::process::run_piped_timeout("podman", &args, std::time::Duration::from_secs(10))
+            .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut fields = stdout.split_whitespace();
+    let id = fields.next().unwrap_or_default().to_string();
+    let raw = fields.next().unwrap_or_default();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = resolve_cgroup_path(raw);
+    if !id.is_empty()
+        && let Ok(mut map) = cgroup_path_cache().lock()
+    {
+        map.insert(name.to_string(), (id, path.clone()));
+    }
+    Some(path)
+}
+
+/// Make a podman-reported `CgroupPath` readable: the systemd cgroup
+/// driver reports paths relative to `/sys/fs/cgroup` (or absolute
+/// spellings of them), so prefer whichever spelling actually exists.
+fn resolve_cgroup_path(raw: &str) -> std::path::PathBuf {
+    let relative = raw.trim_start_matches('/');
+    let joined = std::path::Path::new("/sys/fs/cgroup").join(relative);
+    let absolute = std::path::PathBuf::from(raw);
+    if absolute.is_absolute() && absolute.exists() {
+        absolute
+    } else if joined.exists() {
+        joined
+    } else if absolute.is_absolute() {
+        absolute
+    } else {
+        joined
+    }
+}
+
 /// Split podman's `MemUsage` (`"12.3MiB / 2GiB"`) into used/limit bytes.
 fn split_mem_usage(s: &str) -> Option<(u64, u64)> {
     let (used, limit) = s.split_once('/')?;
@@ -776,6 +1419,10 @@ fn parse_size_bytes(s: &str) -> Option<u64> {
         _ => return None,
     };
     // Podman sizes are non-negative magnitudes; saturate the float fallbacks.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "podman sizes are non-negative magnitudes and the cast saturates; see comment above"
+    )]
     Some((num * mult) as u64)
 }
