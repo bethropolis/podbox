@@ -28,21 +28,19 @@ pub(super) fn emit_service_section(
 fn emit_service_credentials(lines: &mut Vec<String>, config: &Config, warnings: &mut Vec<String>) {
     use crate::config::{SecretEntry, SecretSource};
     for secret in &config.security.secrets {
-        let (name, path, encrypted) = match secret {
-            SecretEntry::Simple(_) => continue,
-            SecretEntry::Detailed {
-                name,
-                source,
-                path,
-                encrypted,
-                ..
-            } => {
-                if *source != SecretSource::Systemd {
-                    continue;
-                }
-                (name, path, encrypted)
-            }
+        let SecretEntry::Detailed {
+            name,
+            source,
+            path,
+            encrypted,
+            ..
+        } = secret
+        else {
+            continue;
         };
+        if *source != SecretSource::Systemd {
+            continue;
+        }
         match (value::raw(name), path.as_deref().map(value::raw)) {
             (Ok(name_escaped), Some(Ok(path_escaped))) => {
                 let key = if *encrypted {

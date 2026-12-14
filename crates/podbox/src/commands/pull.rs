@@ -23,15 +23,13 @@ pub fn run_pull(config: &Config, image: &Option<String>, dry_run: bool) -> Resul
     // percentages are invented between start and completion.
     podbox::ui::osc_progress(0, "pull");
     println!("Pulling {image_ref}...");
-    let status = std::process::Command::new("podman")
-        .args(["pull", &image_ref])
-        .stdin(std::process::Stdio::inherit())
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
-        .status()
-        .map_err(|_| PodboxError::PullFailed {
-            image: image_ref.clone(),
-        })?;
+    let status = podbox::process::spawn_interactive(
+        "podman",
+        &podbox::process::args(&["pull", image_ref.as_str()]),
+    )
+    .map_err(|_| PodboxError::PullFailed {
+        image: image_ref.clone(),
+    })?;
     if !status.success() {
         return Err(PodboxError::PullFailed {
             image: image_ref.clone(),
@@ -39,12 +37,13 @@ pub fn run_pull(config: &Config, image: &Option<String>, dry_run: bool) -> Resul
         .into());
     }
     println!("Tagging {image_ref} as {local_tag}...");
-    let tag_status = std::process::Command::new("podman")
-        .args(["tag", &image_ref, &local_tag])
-        .status()
-        .map_err(|_| PodboxError::TagFailed {
-            image: image_ref.clone(),
-        })?;
+    let tag_status = podbox::process::spawn_interactive(
+        "podman",
+        &podbox::process::args(&["tag", image_ref.as_str(), local_tag.as_str()]),
+    )
+    .map_err(|_| PodboxError::TagFailed {
+        image: image_ref.clone(),
+    })?;
     if !tag_status.success() {
         return Err(PodboxError::TagFailed {
             image: image_ref.clone(),

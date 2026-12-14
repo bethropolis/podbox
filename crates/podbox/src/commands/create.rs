@@ -155,8 +155,9 @@ pub fn run_create(
     // A bare name that resolves to an on-disk config but no known profile
     // stops here: without `--name` there is nothing to derive. (The `--name`
     // case is handled in-branch below, reusing the existing config.)
-    if name.is_none() && config::find_config_path(image).is_some() {
-        let existing_path = config::find_config_path(image).unwrap();
+    if name.is_none()
+        && let Some(existing_path) = config::find_config_path(image)
+    {
         let stem = existing_path
             .file_stem()
             .unwrap_or_default()
@@ -180,15 +181,11 @@ pub fn run_create(
     }
 
     println!("Pulling image...");
-    let status = std::process::Command::new("podman")
-        .args(["pull", image])
-        .stdin(std::process::Stdio::inherit())
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
-        .status()
-        .map_err(|_| PodboxError::PullFailed {
-            image: image.into(),
-        })?;
+    let status =
+        podbox::process::spawn_interactive("podman", &podbox::process::args(&["pull", image]))
+            .map_err(|_| PodboxError::PullFailed {
+                image: image.into(),
+            })?;
 
     if !status.success() {
         return Err(PodboxError::PullFailed {

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "cli")]
 use anyhow::Result;
 #[cfg(feature = "cli")]
-use nix::unistd::{getgid, getuid};
+use rustix::process::{getgid, getuid};
 
 /// Resolved host environment for socket and path detection.
 pub struct HostEnv {
@@ -174,13 +174,7 @@ pub fn resolve() -> Result<HostEnv> {
         .or_else(|_| env::var("LOGNAME"))
         .ok()
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(uid))
-                .ok()
-                .flatten()
-                .map(|u| u.name)
-                .unwrap_or_else(|| "user".into())
-        });
+        .unwrap_or_else(|| username_for_uid(uid).unwrap_or_else(|| "user".into()));
 
     let xdg_runtime_dir = crate::protocol::sysutil::xdg_runtime_dir();
 
@@ -274,6 +268,37 @@ pub fn resolve() -> Result<HostEnv> {
         ssh_agent_socket,
         host_cache_dirs: Some(probe_host_cache_dirs(&home)),
     })
+}
+
+/// Username for `uid` from `/etc/passwd`, or `None`.
+///
+/// This is only the fallback for when neither `$USER` nor `$LOGNAME` is
+/// set. rustix has no passwd-database lookup and the previous nix
+/// `getpwuid` additionally consulted NSS (sssd/ldap): a local-only parse
+/// misses NSS-only accounts, which then fall back to the literal `"user"`
+/// at the call site — the same default used when no account was found at
+/// all. Every interactive host session sets `$USER`/`$LOGNAME` first, so
+/// this path is a corner case either way.
+#[cfg(feature = "cli")]
+fn username_for_uid(uid: u32) -> Option<String> {
+    let content = std::fs::read_to_string("/etc/passwd").ok()?;
+    username_for_uid_in(&content, uid)
+}
+
+/// Pure core of [`username_for_uid`]: the name field of the `/etc/passwd`
+/// line whose uid field matches, if any.
+#[cfg(feature = "cli")]
+fn username_for_uid_in(passwd: &str, uid: u32) -> Option<String> {
+    for line in passwd.lines() {
+        let mut fields = line.split(':');
+        let name = fields.next()?;
+        let _passwd = fields.next();
+        let line_uid: u32 = fields.next()?.parse().ok()?;
+        if line_uid == uid && !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    None
 }
 
 /// Pick a host terminfo directory to expose read-only in containers.
@@ -540,19 +565,18 @@ fn selinux_mode() -> Option<String> {
 /// Whether podman runs rootless, via one `podman info` probe.
 #[cfg(feature = "cli")]
 fn podman_rootless() -> bool {
-    std::process::Command::new("podman")
-        .args(["info", "--format", "{{.Host.Security.Rootless}}"])
-        .output()
-        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "true")
+    crate::process::run_piped(
+        "podman",
+        &crate::process::args(&["info", "--format", "{{.Host.Security.Rootless}}"]),
+    )
+    .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "true")
 }
 
 /// Whether `git` has both a `user.name` and a `user.email` on this host.
 #[cfg(feature = "cli")]
 fn git_identity_present() -> bool {
     let configured = |key: &str| {
-        std::process::Command::new("git")
-            .args(["config", "--get", key])
-            .output()
+        crate::process::run_piped("git", &crate::process::args(&["config", "--get", key]))
             .is_ok_and(|out| {
                 out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
             })
@@ -610,6 +634,23 @@ mod tests {
         assert_eq!(
             build_context_dir_for(&env, "myenv"),
             PathBuf::from("/home/testuser/.local/share/podbox/myenv")
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "cli")]
+    fn username_lookup_reads_the_passwd_name_for_a_uid() {
+        let passwd =
+            "root:x:0:0:root:/root:/bin/bash\nbet:x:1000:1000:Bet:/home/bet:/usr/bin/fish\n";
+        assert_eq!(
+            username_for_uid_in(passwd, 1000).as_deref(),
+            Some("bet"),
+            "uid 1000 is the second line"
+        );
+        assert_eq!(
+            username_for_uid_in(passwd, 4242),
+            None,
+            "unknown uid misses"
         );
     }
 

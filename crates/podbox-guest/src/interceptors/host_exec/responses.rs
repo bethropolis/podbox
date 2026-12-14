@@ -222,8 +222,7 @@ mod tests {
     /// then reports `done_code`, mimicking how the host relays a
     /// forwarded signal to the child and relays its death back.
     fn wait_scripted(want_sig: i32, done_code: i32) -> i32 {
-        use nix::sys::signal::{Signal, kill};
-        use nix::unistd::Pid;
+        use rustix::process::{Signal, getpid, kill_process};
 
         let (mut client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
         std::thread::spawn(move || {
@@ -263,7 +262,7 @@ mod tests {
                 if signal_stop.load(std::sync::atomic::Ordering::Relaxed) {
                     return;
                 }
-                let _ = kill(Pid::this(), Signal::SIGWINCH); // best effort: nudge our own tty to re-read its winsize
+                let _ = kill_process(getpid(), Signal::WINCH); // best effort: nudge our own tty to re-read its winsize
             }
         });
         let code = wait_for_done_with_signals(&mut client);

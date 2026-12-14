@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::os::fd::OwnedFd;
 use std::sync::OnceLock;
 
-use nix::poll::PollFlags;
+use rustix::event::PollFlags;
 
 use super::services;
 
@@ -113,12 +113,11 @@ pub(super) fn track_processes(pids: &[i32]) -> Vec<TrackedProcess> {
 
 /// Check whether any poll events indicate fd readiness.
 pub(super) fn has_event(revents: PollFlags) -> bool {
-    revents.contains(PollFlags::POLLIN)
-        || revents.contains(PollFlags::POLLHUP)
-        || revents.contains(PollFlags::POLLERR)
+    revents.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR)
 }
 
-/// Max poll interval in ms (`PollTimeout` caps at `u16::MAX` = 65535).
+/// Max poll interval in ms (the conversion back to a poll timeout goes
+/// through a `u16`, capping at `u16::MAX` = 65535).
 pub(super) const MAX_POLL_MS: u64 = 60_000;
 
 /// Grace period between the final idle scan and firing `IdleTimeout`. A task

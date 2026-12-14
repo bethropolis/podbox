@@ -177,6 +177,10 @@ fn sanitize_branch(name: &str) -> String {
 }
 
 /// OCI tag grammar: `^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "invariant: emptiness is rejected above, so a first char exists"
+)]
 fn validate_tag_literal(literal: &str) -> Result<(), TagError> {
     if literal.is_empty() {
         return Err(TagError::InvalidLiteral {

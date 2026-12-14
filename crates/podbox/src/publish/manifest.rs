@@ -111,6 +111,10 @@ impl Manifest {
         Self::from_value(value)
     }
 
+    #[expect(
+        clippy::manual_let_else,
+        reason = "wildcard arm returns the typed ManifestError; a let-else cannot name the root-key error as cleanly (publish wave owns this code)"
+    )]
     fn from_value(value: toml::Value) -> Result<Self, ManifestError> {
         let table = match &value {
             toml::Value::Table(t) => t,

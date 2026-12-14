@@ -2,8 +2,7 @@ use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
+use rustix::process::{Pid, Signal, kill_process};
 
 use crate::config::IntegrationConfig;
 use crate::protocol::{ExecStream, HostMessage, write_frame};
@@ -31,6 +30,10 @@ const EXEC_CHUNK_LEN: usize = 16 * 1024;
 /// than a frame (or not valid UTF-8) survives. Otherwise the whole output
 /// is buffered and sent as one frame per pipe, exactly as before, for
 /// guests that predate streaming.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "host-exec child spawn with inherited/piped guest stdio; no process helper shapes this spawn"
+)]
 pub(in crate::socket_host) fn handle_host_exec(
     stream: &mut UnixStream,
     config: &IntegrationConfig,
@@ -126,11 +129,11 @@ pub(in crate::socket_host) fn stream_child_output(
 
     // Same killer as the buffered path: SIGKILL past the timeout. The done
     // signal disarms it once the child has been reaped.
-    let pid = Pid::from_raw(child.id().cast_signed());
+    let pid = Pid::from_child(&child);
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         if done_rx.recv_timeout(timeout).is_err() {
-            let _ignored = kill(pid, Signal::SIGKILL); // best effort: teardown kill; the child may already have exited and wait() reaps it
+            let _ignored = kill_process(pid, Signal::KILL); // best effort: teardown kill; the child may already have exited and wait() reaps it
         }
     });
 
@@ -151,7 +154,7 @@ pub(in crate::socket_host) fn stream_child_output(
         total = total.saturating_add(payload.len() as u64);
         if total > max_bytes {
             tracing::warn!("host-exec: output exceeded {max_bytes} bytes, killing child");
-            let _ignored = kill(Pid::from_raw(child.id().cast_signed()), Signal::SIGKILL); // best effort: teardown kill; the child may already have exited and wait() reaps it
+            let _ignored = kill_process(pid, Signal::KILL); // best effort: teardown kill; the child may already have exited and wait() reaps it
             write_frame(
                 stream,
                 &HostMessage::HostExecStderr {

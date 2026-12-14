@@ -58,8 +58,7 @@ fn relay_tty(
     output: &OwnedFd,
     stderr: &mut dyn Write,
 ) -> i32 {
-    use nix::errno::Errno;
-    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::termios::{
         OptionalActions, SpecialCodeIndex, tcgetattr, tcgetwinsize, tcsetattr, tcsetwinsize,
     };
@@ -96,7 +95,10 @@ fn relay_tty(
         return 1;
     }
 
-    let poll_timeout = PollTimeout::from(SIGNAL_RELAY_POLL_MS);
+    let poll_timeout = Timespec {
+        tv_sec: i64::from(SIGNAL_RELAY_POLL_MS) / 1000,
+        tv_nsec: i64::from(SIGNAL_RELAY_POLL_MS) % 1000 * 1_000_000,
+    };
     let mut reader = FrameReader::new();
     let mut input_open = true;
     let mut master_open = true;
@@ -111,26 +113,27 @@ fn relay_tty(
         let (input_ready, master_ready, stream_ready) = {
             let mut pollfds = [
                 PollFd::new(
-                    input.as_fd(),
+                    &input,
                     if input_open {
-                        PollFlags::POLLIN
+                        PollFlags::IN
                     } else {
                         PollFlags::empty()
                     },
                 ),
                 PollFd::new(
-                    master.as_fd(),
+                    &master,
                     if master_open {
-                        PollFlags::POLLIN
+                        PollFlags::IN
                     } else {
                         PollFlags::empty()
                     },
                 ),
-                PollFd::new(stream.as_fd(), PollFlags::POLLIN),
+                PollFd::new(&stream, PollFlags::IN),
             ];
-            match poll(&mut pollfds, poll_timeout) {
-                Ok(_) | Err(Errno::EINTR) => {}
-                Err(e) => poll_error = Some(e),
+            match poll(&mut pollfds, Some(&poll_timeout)) {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => poll_error = Some(std::io::Error::from(e)),
             }
             (
                 poll_ready(&pollfds[0]),
@@ -276,8 +279,7 @@ impl Drop for TerminalRestore<'_> {
 /// exit only after reaping the child, so the slave copies are closed and
 /// this reaches EIO once the kernel buffer is empty.
 fn drain_master(master: &OwnedFd, output: &OwnedFd, output_open: bool) {
-    use nix::errno::Errno;
-    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
     let deadline = std::time::Instant::now() + TTY_DRAIN_TIMEOUT;
     loop {
@@ -285,13 +287,17 @@ fn drain_master(master: &OwnedFd, output: &OwnedFd, output_open: bool) {
         if remaining.is_zero() {
             return;
         }
-        let mut pollfds = [PollFd::new(master.as_fd(), PollFlags::POLLIN)];
-        match poll(
-            &mut pollfds,
-            PollTimeout::try_from(remaining).unwrap_or(PollTimeout::ZERO),
-        ) {
+        let mut pollfds = [PollFd::new(master, PollFlags::IN)];
+        // A conversion failure can only mean an absurd remaining time;
+        // the zero timeout then just re-checks readiness once.
+        let timeout = Timespec::try_from(remaining).unwrap_or(Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        });
+        match poll(&mut pollfds, Some(&timeout)) {
             Ok(0) => return,
-            Ok(_) | Err(Errno::EINTR) => {}
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return,
         }
         if !poll_ready(&pollfds[0]) {
@@ -312,21 +318,21 @@ fn drain_master(master: &OwnedFd, output: &OwnedFd, output_open: bool) {
 }
 
 /// True when a polled descriptor has data or a terminal hangup to read.
-fn poll_ready(fd: &nix::poll::PollFd<'_>) -> bool {
-    use nix::poll::PollFlags;
-    fd.revents().is_some_and(|events| {
-        events.intersects(
-            PollFlags::POLLIN | PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL,
-        )
-    })
+fn poll_ready(fd: &rustix::event::PollFd<'_>) -> bool {
+    fd.revents().intersects(
+        rustix::event::PollFlags::IN
+            | rustix::event::PollFlags::HUP
+            | rustix::event::PollFlags::ERR
+            | rustix::event::PollFlags::NVAL,
+    )
 }
 
 /// Read once, retrying the signal-interrupted case.
 fn read_fd(fd: &OwnedFd, buf: &mut [u8]) -> std::io::Result<usize> {
     loop {
-        match nix::unistd::read(fd.as_fd(), buf) {
+        match rustix::io::read(fd.as_fd(), &mut *buf) {
             Ok(n) => return Ok(n),
-            Err(nix::errno::Errno::EINTR) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err(std::io::Error::from(e)),
         }
     }
@@ -336,10 +342,10 @@ fn read_fd(fd: &OwnedFd, buf: &mut [u8]) -> std::io::Result<usize> {
 fn write_all_fd(fd: &OwnedFd, data: &[u8]) -> std::io::Result<()> {
     let mut rest = data;
     while !rest.is_empty() {
-        match nix::unistd::write(fd.as_fd(), rest) {
+        match rustix::io::write(fd.as_fd(), rest) {
             Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::WriteZero)),
             Ok(n) => rest = &rest[n..],
-            Err(nix::errno::Errno::EINTR) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err(std::io::Error::from(e)),
         }
     }
@@ -364,18 +370,22 @@ mod tests {
     /// Read a pty until `want` appears, polling so a broken relay fails
     /// the test instead of hanging it.
     fn read_until(fd: &OwnedFd, want: &[u8]) {
-        use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let mut got = Vec::new();
         while std::time::Instant::now() < deadline {
-            let mut pollfds = [PollFd::new(fd.as_fd(), PollFlags::POLLIN)];
-            let ready = poll(&mut pollfds, PollTimeout::from(50_u16)).unwrap();
+            let mut pollfds = [PollFd::new(fd, PollFlags::IN)];
+            let tick = Timespec {
+                tv_sec: 0,
+                tv_nsec: 50_000_000,
+            };
+            let ready = poll(&mut pollfds, Some(&tick)).unwrap();
             if ready == 0 || !poll_ready(&pollfds[0]) {
                 continue;
             }
             let mut buf = [0u8; 128];
-            match nix::unistd::read(fd.as_fd(), &mut buf) {
+            match rustix::io::read(fd.as_fd(), &mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
                     got.extend_from_slice(&buf[..n]);
@@ -383,7 +393,11 @@ mod tests {
                         return;
                     }
                 }
-                Err(nix::errno::Errno::EINTR | nix::errno::Errno::EAGAIN) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
+                    ) => {}
                 Err(e) => panic!("pty read failed: {e}"),
             }
         }
@@ -402,8 +416,8 @@ mod tests {
         let (local_master, local_slave) = test_pty();
         let before = rustix::termios::tcgetattr(&local_slave).unwrap();
 
-        let input = nix::unistd::dup(&local_slave).unwrap();
-        let output = nix::unistd::dup(&local_slave).unwrap();
+        let input = rustix::io::dup(&local_slave).unwrap();
+        let output = rustix::io::dup(&local_slave).unwrap();
         let (child_master, child_slave) = test_pty();
         let mut child_termios = rustix::termios::tcgetattr(&child_slave).unwrap();
         child_termios.make_raw();

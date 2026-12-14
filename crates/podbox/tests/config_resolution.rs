@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Which config a command acts on. A wrong pick here can delete the wrong
 //! box, so these tests pin the resolution rules with an isolated XDG tree.
 

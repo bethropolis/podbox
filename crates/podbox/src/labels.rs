@@ -9,9 +9,10 @@ pub type LabelMap = HashMap<String, String>;
 
 /// Fetch the OCI labels for a local image tag.
 pub fn fetch(image_ref: &str) -> anyhow::Result<LabelMap> {
-    let output = std::process::Command::new("podman")
-        .args(["inspect", "--format", "{{json .Labels}}", image_ref])
-        .output()?;
+    let output = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&["inspect", "--format", "{{json .Labels}}", image_ref]),
+    )?;
 
     if !output.status.success() {
         return Ok(LabelMap::new());

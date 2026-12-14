@@ -18,7 +18,7 @@ thiserror   = "2.0"
 nix         = { version = "0.31.3", features = [
     "process", "signal", "fs", "poll", "user", "socket", "uio",
 ] }
-rustix      = { version = "1.1", features = ["process", "termios", "pty", "net", "event", "pipe"] }
+rustix      = { version = "1.1", features = ["process", "termios", "pty", "net", "event", "pipe", "fs"] }
 signal-hook = "0.4"
 usage-rs        = { version = "7.5.0" }
 toml            = "0.8"
@@ -83,6 +83,16 @@ must_use_candidate      = "allow"
 print_stdout          = "warn"
 print_stderr          = "warn"
 let_underscore_must_use = "warn"
+# Panic-shaped result handling (R7): production code converts with
+# `?`/`ok_or` or carries a scoped expect for a true invariant; tests
+# are exempt via clippy.toml (`allow-*-in-tests`) plus crate-level
+# allows in integration test roots (clippy 1.100 misses member
+# `tests/` dirs, rust-clippy#13981).
+unwrap_used  = "warn"
+expect_used  = "warn"
+# Shelling out goes through `process/` helpers (R6, AGENTS.md);
+# `disallowed-methods` paths live in the root clippy.toml.
+disallowed_methods = "warn"
 # NOTE: podbox-guest and podbox-protocol duplicate their lint tables
 # manually and intentionally do not inherit these three: guest prints
 # are functional stdout for interceptors, and protocol is pure.
@@ -107,7 +117,8 @@ manual_string_new          = "allow"
 semicolon_if_nothing_returned = "allow"
 match_wildcard_for_single_variants = "allow"
 trivially_copy_pass_by_ref = "allow"
-manual_let_else            = "allow"
+# `manual_let_else` re-enabled (R10): the found match/if-let sites are
+# converted to let-else; excluded-area sites carry scoped expects.
 struct_excessive_bools     = "allow"
 needless_raw_string_hashes = "allow"
 unreadable_literal         = "allow"

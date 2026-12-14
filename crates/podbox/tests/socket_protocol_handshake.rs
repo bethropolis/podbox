@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Handshake, capability negotiation, and real-guest acceptance tests.
 
 #[path = "support/socket_protocol.rs"]

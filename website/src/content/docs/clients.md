@@ -314,6 +314,17 @@ prints the human plan):
 A failure terminates the stream with the compact error object instead of
 `done`. A no-op rebuild ends immediately with `"cached": true`.
 
+`podbox publish --output ndjson` streams the same way: one
+`{"schema":1,"event":"image",...}` per planned image (never one per
+platform), then a `done` line. The image event always carries
+`key`, `ref`, `tags`, `pushed` and `skipped`; `digest` appears on pushed
+images — the manifest-list digest when several platforms were published —
+and on skipped images (the digest the remote already had); `first_push`
+appears on pushed images and is `true` only when no image existed at the
+ref before the run. A failed image carries `error` and `error_code` on
+its event instead of a terminal error, so one bad image does not hide
+the rest. Unknown fields are additive and ignorable, as everywhere.
+
 ## Version and capability checks
 
 `podbox info --output json` needs no config and never fails for a missing

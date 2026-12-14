@@ -8,9 +8,10 @@ pub(crate) fn check_secrets(config: &Config) -> Vec<Check> {
     let mut out = Vec::new();
     // ── secrets: verify podman secrets exist ──
     if !config.security.secrets.is_empty() {
-        let output = std::process::Command::new("podman")
-            .args(["secret", "ls", "--format", "{{.Name}}"])
-            .output();
+        let output = podbox::process::run_piped(
+            "podman",
+            &podbox::process::args(&["secret", "ls", "--format", "{{.Name}}"]),
+        );
         let available: std::collections::HashSet<String> = match output {
             Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
                 .lines()

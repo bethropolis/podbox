@@ -34,8 +34,27 @@ pub trait Engine: Send + Sync {
     /// Push a single tag. Engines that pushed during `build` treat this as a
     /// no-op.
     fn push(&self, image: &PlanImage, tag: &str, context_dir: &Path) -> Result<(), PodboxError>;
+    /// Create and push an OCI manifest list at `tag` (a full `ref:tag`)
+    /// referencing each per-platform manifest by digest.
+    ///
+    /// Only called for multi-platform pushes, once per planned tag,
+    /// after every platform's image has been pushed under that tag (so
+    /// each digest is resolvable in the registry). The default reports
+    /// the engine unavailable: test doubles that never exercise
+    /// multi-platform pushes need no implementation, and a real engine
+    /// without the operation fails as a per-image push error instead of
+    /// silently publishing the last platform under every tag.
+    fn create_manifest_list(&self, _tag: &str, _digests: &[String]) -> Result<(), PodboxError> {
+        Err(PodboxError::EngineUnavailable {
+            engine: self.name().into(),
+        })
+    }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "publish engine probe kept raw behind the Engine seam (publish wave owns this spawn)"
+)]
 fn podman_available() -> bool {
     Command::new("podman")
         .arg("--version")
@@ -105,6 +124,11 @@ impl Engine for PodmanEngine {
             &[OsString::from("push"), OsString::from(tag)],
         )
     }
+
+    fn create_manifest_list(&self, tag: &str, digests: &[String]) -> Result<(), PodboxError> {
+        run_manifest_checked("podman", &podman_manifest_create_args(tag, digests), tag)?;
+        run_manifest_checked("podman", &podman_manifest_push_args(tag), tag)
+    }
 }
 
 /// buildx engine: `docker buildx build ... --push` or `--load`.
@@ -133,6 +157,12 @@ impl Engine for BuildxEngine {
     fn push(&self, _image: &PlanImage, _tag: &str, _context_dir: &Path) -> Result<(), PodboxError> {
         // Folded into `build --push`.
         Ok(())
+    }
+
+    fn create_manifest_list(&self, tag: &str, digests: &[String]) -> Result<(), PodboxError> {
+        // `imagetools create` assembles and pushes the list in one step;
+        // sources are the per-platform manifests by digest ref.
+        run_manifest_checked("docker", &buildx_imagetools_create_args(tag, digests), tag)
     }
 }
 
@@ -183,6 +213,66 @@ fn buildx_build_args(
     args
 }
 
+/// `podman manifest create <tag> <digest...>` argv: assemble a local
+/// manifest list at `tag` from the per-platform digests.
+fn podman_manifest_create_args(tag: &str, digests: &[String]) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["manifest".into(), "create".into(), tag.into()];
+    args.extend(digests.iter().map(OsString::from));
+    args
+}
+
+/// `podman manifest push <tag>` argv: publish the assembled list.
+fn podman_manifest_push_args(tag: &str) -> Vec<OsString> {
+    vec!["manifest".into(), "push".into(), tag.into()]
+}
+
+/// `docker buildx imagetools create -t <tag> <ref@digest...>` argv: the
+/// sources are the per-platform manifests addressed by digest ref
+/// (`<repo>@<digest>`), the same tagging convention `buildx build -t`
+/// uses for its targets.
+fn buildx_imagetools_create_args(tag: &str, digests: &[String]) -> Vec<OsString> {
+    // The tag separator is the last `:`, which also keeps a registry
+    // port (`ghcr.io:443/o/env:latest`) on the repository side.
+    let repo = tag.rsplit_once(':').map_or(tag, |(repo, _)| repo);
+    let mut args: Vec<OsString> = vec![
+        "buildx".into(),
+        "imagetools".into(),
+        "create".into(),
+        "-t".into(),
+        tag.into(),
+    ];
+    args.extend(
+        digests
+            .iter()
+            .map(|d| OsString::from(format!("{repo}@{d}"))),
+    );
+    args
+}
+
+/// Run a manifest-list command; a failure is a push failure for `tag`,
+/// not a build failure.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "stdout nulled / stderr inherited with PodboxError mapping; process helpers do not shape this spawn (publish wave owns this spawn)"
+)]
+fn run_manifest_checked(bin: &str, args: &[OsString], tag: &str) -> Result<(), PodboxError> {
+    let status = Command::new(bin)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .status()
+        .map_err(|_e| PodboxError::EngineUnavailable { engine: bin.into() })?;
+    if status.success() {
+        Ok(())
+    } else {
+        let code = status.code().unwrap_or(1);
+        Err(PodboxError::PublishPushFailed {
+            key: tag.into(),
+            details: format!("{bin} manifest exited {code}"),
+        })
+    }
+}
+
 /// One `-t` per planned tag, so a single build produces every tag.
 fn push_tags(args: &mut Vec<OsString>, tags: &[String]) {
     for tag in tags {
@@ -198,6 +288,10 @@ fn push_labels(args: &mut Vec<OsString>, labels: &BTreeMap<String, String>) {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "stdout nulled / stderr inherited with PodboxError mapping; process helpers do not shape this spawn (publish wave owns this spawn)"
+)]
 fn run_checked_push(bin: &str, tag: &str, args: &[OsString]) -> Result<(), PodboxError> {
     let status = Command::new(bin)
         .args(args)
@@ -216,6 +310,10 @@ fn run_checked_push(bin: &str, tag: &str, args: &[OsString]) -> Result<(), Podbo
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "stdout nulled / stderr inherited with PodboxError mapping; process helpers do not shape this spawn (publish wave owns this spawn)"
+)]
 fn run_checked(bin: &str, args: &[OsString], file: Option<&Path>) -> Result<(), PodboxError> {
     let status = Command::new(bin)
         .args(args)
@@ -255,9 +353,8 @@ mod tests {
 
     #[test]
     fn unknown_explicit_engine_is_rejected() {
-        let err = match select_engine(false, Some("nerdctl")) {
-            Ok(_) => panic!("unknown engine must be rejected"),
-            Err(err) => err,
+        let Err(err) = select_engine(false, Some("nerdctl")) else {
+            panic!("unknown engine must be rejected");
         };
         assert!(matches!(err, PodboxError::EngineUnavailable { .. }));
     }
@@ -317,5 +414,93 @@ mod tests {
             assert!(args.contains(&if push { "--push" } else { "--load" }.to_string()));
             assert_eq!(args.last().unwrap(), "/ctx");
         }
+    }
+
+    #[test]
+    fn podman_manifest_args_create_then_push_by_digest() {
+        let digests = vec!["sha256:aaa".to_string(), "sha256:bbb".to_string()];
+        assert_eq!(
+            rendered(&podman_manifest_create_args(
+                "ghcr.io/o/env:latest",
+                &digests
+            )),
+            [
+                "manifest",
+                "create",
+                "ghcr.io/o/env:latest",
+                "sha256:aaa",
+                "sha256:bbb"
+            ]
+        );
+        assert_eq!(
+            rendered(&podman_manifest_push_args("ghcr.io/o/env:latest")),
+            ["manifest", "push", "ghcr.io/o/env:latest"]
+        );
+    }
+
+    #[test]
+    fn buildx_imagetools_args_tag_the_list_and_ref_sources_by_digest() {
+        let digests = vec!["sha256:aaa".to_string(), "sha256:bbb".to_string()];
+        assert_eq!(
+            rendered(&buildx_imagetools_create_args(
+                "ghcr.io/o/env:latest",
+                &digests
+            )),
+            [
+                "buildx",
+                "imagetools",
+                "create",
+                "-t",
+                "ghcr.io/o/env:latest",
+                "ghcr.io/o/env@sha256:aaa",
+                "ghcr.io/o/env@sha256:bbb",
+            ]
+        );
+        // A registry port stays with the repository: only the last `:`
+        // separates the tag.
+        let args = rendered(&buildx_imagetools_create_args(
+            "ghcr.io:443/o/env:latest",
+            &digests[..1],
+        ));
+        assert_eq!(args.last().unwrap(), "ghcr.io:443/o/env@sha256:aaa");
+    }
+
+    /// Minimal engine relying on the trait default for manifest lists.
+    struct MinimalEngine;
+
+    impl Engine for MinimalEngine {
+        fn name(&self) -> &'static str {
+            "minimal"
+        }
+
+        fn build(
+            &self,
+            _image: &PlanImage,
+            _tags: &[String],
+            _platform: &str,
+            _context_dir: &Path,
+            _containerfile: &Path,
+            _labels: &BTreeMap<String, String>,
+            _push: bool,
+        ) -> Result<(), PodboxError> {
+            Ok(())
+        }
+
+        fn push(
+            &self,
+            _image: &PlanImage,
+            _tag: &str,
+            _context_dir: &Path,
+        ) -> Result<(), PodboxError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn manifest_list_defaults_to_engine_unavailable() {
+        let err = MinimalEngine
+            .create_manifest_list("ghcr.io/o/env:latest", &["sha256:aaa".to_string()])
+            .unwrap_err();
+        assert!(matches!(err, PodboxError::EngineUnavailable { .. }));
     }
 }

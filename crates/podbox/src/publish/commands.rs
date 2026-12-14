@@ -58,6 +58,10 @@ pub struct PublishOpts {
 }
 
 /// Run `podbox publish`.
+#[expect(
+    clippy::expect_used,
+    reason = "invariant: plan images come from the validated manifest built above"
+)]
 pub fn run(opts: PublishOpts) -> Result<()> {
     let output = opts.output;
 

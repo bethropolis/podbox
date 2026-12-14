@@ -164,8 +164,11 @@ export function LifecyclePanel({ st, errorMap }: { st: LifecyclePanelProps; erro
     ))}
   </datalist>
 
-  {/* [systemd] sysAfter has no FIELDS entry yet, so it stays a direct
-      StudioInput below the schema-driven grid. */}
+  {/* [systemd] sysAfter has no FIELDS entry: schema_defs.rs serves no
+      default for systemd.after, and the TOML value is a Vec<String>
+      while the Studio state is one comma-joined string (split by
+      configShape, joined by parseImport), so no FIELDS kind describes
+      it honestly — it stays a direct StudioInput below the grid. */}
   <div className="pt-2 border-t border-[var(--border)]">
     <StudioInput
       label={

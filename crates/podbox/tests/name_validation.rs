@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Container names reach file paths and podman arguments, so unsafe names
 //! must be refused before any command runs.
 

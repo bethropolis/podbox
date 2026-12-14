@@ -15,7 +15,7 @@ use crate::publish::plan::Plan;
 use crate::publish::registry::Registry;
 
 use super::artifacts::{emit_context, generate_containerfile};
-use super::probe::{Action, probe_decision, resolve_base_digest};
+use super::probe::{Action, ProbeOutcome, probe_decision, resolve_base_digest};
 use super::{OutputFormat, PublishOpts};
 
 pub(super) struct PipelineInput<'a> {
@@ -91,6 +91,10 @@ fn select_guest_for_platform<'a>(
     })
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "invariant: definitions/tags were validated against the plan in the prepare step"
+)]
 pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
     let PipelineInput {
         plan,
@@ -184,12 +188,42 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
             })
             .cloned();
 
-        // Decide.
-        let (action, retagged) = if opts.force {
-            (Action::Build, Vec::new())
+        // Decide. `--force` skips the probe entirely (and with it the
+        // remote-digest/existence facts below).
+        let outcome = if opts.force {
+            ProbeOutcome {
+                action: Action::Build,
+                retagged: Vec::new(),
+                remote_digest: None,
+                remote_exists: None,
+            }
         } else {
             probe_decision(registry, &image.ref_str, probe_tag.clone(), &build_key)?
         };
+        let ProbeOutcome {
+            action,
+            retagged,
+            remote_digest,
+            remote_exists,
+        } = outcome;
+
+        // A pushing run needs to know whether anything existed at the
+        // probe ref before it overwrites it — that is what `first_push`
+        // reports. When the probe already answered, reuse it; otherwise
+        // (`--force`, or no probe tag) ask once, before any build.
+        let mut prior_remote = remote_exists;
+        if push && prior_remote.is_none() {
+            let probe_ref = match (&probe_tag, image.tags.first()) {
+                (Some(tag), _) => format!("{}:{tag}", image.ref_str),
+                (None, Some(tag)) => format!("{}:{tag}", image.ref_str),
+                (None, None) => unreachable!("plan images have at least one tag"),
+            };
+            prior_remote = Some(registry.inspect(&probe_ref)?.is_some());
+        }
+        // Multi-platform images report their platforms on every event;
+        // single-platform events keep their historical shape.
+        let platforms_field: Option<Vec<String>> =
+            (image.platforms.len() > 1).then(|| image.platforms.clone());
 
         match action {
             Action::Skip => {
@@ -200,10 +234,13 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
                     tags: image.tags.clone(),
                     pushed: false,
                     skipped: true,
-                    digest: None,
+                    // The probe already fetched the remote manifest; a
+                    // skipped image reports the digest it has.
+                    digest: remote_digest,
                     build_key: Some(build_key.clone()),
                     retagged: Some(retagged),
                     first_push: None,
+                    platforms: platforms_field,
                     error: None,
                     error_code: None,
                 });
@@ -218,6 +255,16 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
         // Build.
         if dry_run {
             eprintln!("  would: build '{}' -> {}", image.key, image.ref_str);
+            if push && image.platforms.len() > 1 {
+                for tag in &image.tags {
+                    eprintln!(
+                        "  would: create manifest list '{}:{}' from {} platform digests",
+                        image.ref_str,
+                        tag,
+                        image.platforms.len()
+                    );
+                }
+            }
             events.push(ImageEvent {
                 key: image.key.clone(),
                 ref_str: image.ref_str.clone(),
@@ -228,6 +275,7 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
                 build_key: Some(build_key),
                 retagged: None,
                 first_push: None,
+                platforms: platforms_field,
                 error: None,
                 error_code: None,
             });
@@ -253,58 +301,136 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
         );
         let mut contexts = Vec::new();
         let mut image_failed = false;
-        for (platform, guest_bytes) in &guests {
-            let ctx = emit_context(
-                &containerfile,
-                &containerfile_names[&image.key],
-                guest_bytes,
-            )?;
-            let build_result = engine.build(
-                image,
-                &tags,
-                platform,
-                ctx.dir.path(),
-                &ctx.containerfile,
-                &labels.map,
-                push,
-            );
-            contexts.push(ctx);
-            if let Err(e) = build_result {
-                image_failed = true;
-                failed += 1;
-                events.push(ImageEvent {
-                    key: image.key.clone(),
-                    ref_str: image.ref_str.clone(),
-                    tags: image.tags.clone(),
-                    pushed: false,
-                    skipped: false,
-                    digest: None,
-                    build_key: Some(build_key.clone()),
-                    retagged: None,
-                    first_push: None,
-                    error: Some(e.to_string()),
-                    error_code: Some("build_failed".into()),
-                });
-                break;
-            }
-        }
-
-        if image_failed {
-            continue;
-        }
-
-        // Push, then report the digest the registry now answers with.
-        // Engines push by tag (podman) or not at all (buildx folded the
-        // push into the build), so any platform's context dir serves;
-        // `contexts` merely keeps them alive until the pushes are done.
-        let push_context_dir: PathBuf = contexts
-            .first()
-            .map_or_else(PathBuf::new, |ctx| ctx.dir.path().to_path_buf());
         let mut pushed_digest: Option<String> = None;
-        if push {
-            for tag in &image.tags {
-                let full_tag = format!("{}:{}", image.ref_str, tag);
-                if let Err(e) = engine.push(image, &full_tag, &push_context_dir) {
+
+        if push && image.platforms.len() > 1 {
+            // Multi-platform push: build, push and digest-capture each
+            // platform in turn — the next platform overwrites the
+            // shared tags, so its digest must be captured before then —
+            // then point every tag at a manifest list over all digests.
+            // Pushing the platforms under the real tags first keeps
+            // every digest resolvable in the registry for the list.
+            let mut digests: Vec<String> = Vec::new();
+            for (platform, guest_bytes) in &guests {
+                let ctx = emit_context(
+                    &containerfile,
+                    &containerfile_names[&image.key],
+                    guest_bytes,
+                )?;
+                let step: Result<String, (PodboxError, &'static str)> = (|| {
+                    engine
+                        .build(
+                            image,
+                            &tags,
+                            platform,
+                            ctx.dir.path(),
+                            &ctx.containerfile,
+                            &labels.map,
+                            true,
+                        )
+                        .map_err(|e| (e, "build_failed"))?;
+                    for tag in &image.tags {
+                        let full_tag = format!("{}:{}", image.ref_str, tag);
+                        engine
+                            .push(image, &full_tag, ctx.dir.path())
+                            .map_err(|e| (e, "push_failed"))?;
+                    }
+                    let first = format!(
+                        "{}:{}",
+                        image.ref_str,
+                        image
+                            .tags
+                            .first()
+                            .expect("plan images have at least one tag")
+                    );
+                    let img = registry.inspect(&first).map_err(|e| (e, "push_failed"))?;
+                    img.map(|i| i.digest).ok_or_else(|| {
+                        (
+                            PodboxError::PublishPushFailed {
+                                key: image.key.clone(),
+                                details: format!(
+                                    "registry has no image at {first} after pushing '{platform}'"
+                                ),
+                            },
+                            "push_failed",
+                        )
+                    })
+                })();
+                contexts.push(ctx);
+                match step {
+                    Ok(digest) => digests.push(digest),
+                    Err((e, code)) => {
+                        image_failed = true;
+                        failed += 1;
+                        events.push(ImageEvent {
+                            key: image.key.clone(),
+                            ref_str: image.ref_str.clone(),
+                            tags: image.tags.clone(),
+                            pushed: false,
+                            skipped: false,
+                            digest: None,
+                            build_key: Some(build_key.clone()),
+                            retagged: None,
+                            first_push: None,
+                            platforms: platforms_field.clone(),
+                            error: Some(e.to_string()),
+                            error_code: Some(code.into()),
+                        });
+                        break;
+                    }
+                }
+            }
+            if !image_failed {
+                for tag in &image.tags {
+                    let full_tag = format!("{}:{}", image.ref_str, tag);
+                    if let Err(e) = engine.create_manifest_list(&full_tag, &digests) {
+                        image_failed = true;
+                        failed += 1;
+                        events.push(ImageEvent {
+                            key: image.key.clone(),
+                            ref_str: image.ref_str.clone(),
+                            tags: image.tags.clone(),
+                            pushed: false,
+                            skipped: false,
+                            digest: None,
+                            build_key: Some(build_key.clone()),
+                            retagged: None,
+                            first_push: None,
+                            platforms: platforms_field.clone(),
+                            error: Some(e.to_string()),
+                            error_code: Some("push_failed".into()),
+                        });
+                        break;
+                    }
+                }
+            }
+            if !image_failed
+                && let Some(first) = image.tags.first()
+                && let Ok(Some(img)) = registry.inspect(&format!("{}:{}", image.ref_str, first))
+            {
+                // The tags now resolve to the manifest list, so this
+                // is the list digest the event reports.
+                pushed_digest = Some(img.digest);
+            }
+        } else {
+            for (platform, guest_bytes) in &guests {
+                let ctx = emit_context(
+                    &containerfile,
+                    &containerfile_names[&image.key],
+                    guest_bytes,
+                )?;
+                let build_result = engine.build(
+                    image,
+                    &tags,
+                    platform,
+                    ctx.dir.path(),
+                    &ctx.containerfile,
+                    &labels.map,
+                    push,
+                );
+                contexts.push(ctx);
+                if let Err(e) = build_result {
+                    image_failed = true;
                     failed += 1;
                     events.push(ImageEvent {
                         key: image.key.clone(),
@@ -316,18 +442,54 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
                         build_key: Some(build_key.clone()),
                         retagged: None,
                         first_push: None,
+                        platforms: platforms_field.clone(),
                         error: Some(e.to_string()),
-                        error_code: Some("push_failed".into()),
+                        error_code: Some("build_failed".into()),
                     });
-                    image_failed = true;
                     break;
                 }
             }
-            if !image_failed
-                && let Some(first) = image.tags.first()
-                && let Ok(Some(img)) = registry.inspect(&format!("{}:{}", image.ref_str, first))
-            {
-                pushed_digest = Some(img.digest);
+
+            if !image_failed {
+                // Push, then report the digest the registry now answers
+                // with. Engines push by tag (podman) or not at all
+                // (buildx folded the push into the build), so any
+                // platform's context dir serves; `contexts` merely
+                // keeps them alive until the pushes are done.
+                let push_context_dir: PathBuf = contexts
+                    .first()
+                    .map_or_else(PathBuf::new, |ctx| ctx.dir.path().to_path_buf());
+                if push {
+                    for tag in &image.tags {
+                        let full_tag = format!("{}:{}", image.ref_str, tag);
+                        if let Err(e) = engine.push(image, &full_tag, &push_context_dir) {
+                            failed += 1;
+                            events.push(ImageEvent {
+                                key: image.key.clone(),
+                                ref_str: image.ref_str.clone(),
+                                tags: image.tags.clone(),
+                                pushed: false,
+                                skipped: false,
+                                digest: None,
+                                build_key: Some(build_key.clone()),
+                                retagged: None,
+                                first_push: None,
+                                platforms: platforms_field.clone(),
+                                error: Some(e.to_string()),
+                                error_code: Some("push_failed".into()),
+                            });
+                            image_failed = true;
+                            break;
+                        }
+                    }
+                    if !image_failed
+                        && let Some(first) = image.tags.first()
+                        && let Ok(Some(img)) =
+                            registry.inspect(&format!("{}:{}", image.ref_str, first))
+                    {
+                        pushed_digest = Some(img.digest);
+                    }
+                }
             }
         }
 
@@ -347,7 +509,10 @@ pub(super) fn execute(input: PipelineInput<'_>) -> Result<PublishSummary> {
             digest: pushed_digest,
             build_key: Some(build_key),
             retagged: None,
-            first_push: None,
+            // Only an actual push can be a first push, and only when
+            // nothing existed at the probe ref beforehand.
+            first_push: push.then(|| prior_remote.is_some_and(|existed| !existed)),
+            platforms: platforms_field,
             error: None,
             error_code: None,
         });
@@ -422,8 +587,11 @@ mod tests {
         pushes: AtomicUsize,
         fail_build: bool,
         fail_push: bool,
+        fail_manifest: bool,
         /// `podbox-guest` bytes seen in each build context, in build order.
         guest_bytes: Mutex<Vec<Vec<u8>>>,
+        /// `(tag, digests)` of every manifest-list call, in call order.
+        manifest_calls: Mutex<Vec<(String, Vec<String>)>>,
     }
 
     impl FakeEngine {
@@ -433,7 +601,9 @@ mod tests {
                 pushes: AtomicUsize::new(0),
                 fail_build: false,
                 fail_push: false,
+                fail_manifest: false,
                 guest_bytes: Mutex::new(Vec::new()),
+                manifest_calls: Mutex::new(Vec::new()),
             }
         }
     }
@@ -482,6 +652,66 @@ mod tests {
             } else {
                 Ok(())
             }
+        }
+
+        fn create_manifest_list(&self, tag: &str, digests: &[String]) -> Result<(), PodboxError> {
+            self.manifest_calls
+                .lock()
+                .unwrap()
+                .push((tag.to_string(), digests.to_vec()));
+            if self.fail_manifest {
+                Err(PodboxError::PublishPushFailed {
+                    key: "env".into(),
+                    details: "manifest exploded".into(),
+                })
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    /// Registry fake handing out a scripted sequence of answers for
+    /// `ghcr.io/o/env:latest` (prior-existence probe, per-platform
+    /// digest captures, post-list digest), so a test can tell the
+    /// calls apart even though they all read the same ref.
+    struct SequencedRegistry {
+        env_answers: Mutex<std::collections::VecDeque<Option<String>>>,
+    }
+
+    impl SequencedRegistry {
+        fn new(answers: Vec<Option<&str>>) -> Self {
+            Self {
+                env_answers: Mutex::new(
+                    answers.into_iter().map(|a| a.map(str::to_string)).collect(),
+                ),
+            }
+        }
+    }
+
+    impl Registry for SequencedRegistry {
+        fn name(&self) -> &'static str {
+            "fake"
+        }
+
+        fn inspect(&self, ref_str: &str) -> Result<Option<RemoteImage>, PodboxError> {
+            let found = |digest: String| {
+                Ok(Some(RemoteImage {
+                    ref_str: ref_str.into(),
+                    manifest_json: String::new(),
+                    digest,
+                    labels: BTreeMap::new(),
+                }))
+            };
+            if ref_str == "alpine:latest" {
+                return found("sha256:base".into());
+            }
+            if ref_str == "ghcr.io/o/env:latest" {
+                return match self.env_answers.lock().unwrap().pop_front() {
+                    Some(Some(digest)) => found(digest),
+                    _ => Ok(None),
+                };
+            }
+            Ok(None)
         }
     }
 
@@ -561,7 +791,7 @@ mod tests {
         plan: &Plan,
         guest_table: &[(&'static str, &'static [u8])],
         host_guest: Option<&'static [u8]>,
-        registry: &FakeRegistry,
+        registry: &dyn Registry,
         engine: &FakeEngine,
         opts: &PublishOpts,
     ) -> Result<PublishSummary> {
@@ -622,6 +852,9 @@ mod tests {
         let summary = run(&registry, &engine, &opts(true, false, false));
         assert_eq!(summary.skipped, 1);
         assert!(summary.events[0].skipped);
+        // The skipped image reports the digest the probe already saw.
+        assert_eq!(summary.events[0].digest.as_deref(), Some("sha256:existing"));
+        assert_eq!(summary.events[0].first_push, None);
         assert_eq!(engine.builds.load(Ordering::SeqCst), 0);
     }
 
@@ -671,6 +904,11 @@ mod tests {
         assert_eq!(summary.pushed, 1);
         assert_eq!(summary.events[0].digest.as_deref(), Some("sha256:pushed"));
         assert_eq!(engine.pushes.load(Ordering::SeqCst), 1);
+        // Single-platform pushes never assemble a manifest list, and
+        // the remote already had an image, so this is not a first push.
+        assert!(engine.manifest_calls.lock().unwrap().is_empty());
+        assert_eq!(summary.events[0].first_push, Some(false));
+        assert_eq!(summary.events[0].platforms, None);
     }
 
     fn multi_platform_plan() -> Plan {
@@ -739,6 +977,7 @@ mod tests {
         );
         assert!(message.contains("PODBOX_GUEST_ARCHES"), "{message}");
         assert_eq!(engine.builds.load(Ordering::SeqCst), 0);
+        assert!(engine.manifest_calls.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -774,5 +1013,189 @@ mod tests {
         // No guest anywhere keeps the typed unavailable error.
         let err = select_guest_for_platform("env", host_platform, &[], None).unwrap_err();
         assert!(matches!(err, PodboxError::GuestBinaryUnavailable));
+    }
+
+    const MULTI_GUEST_TABLE: &[(&str, &[u8])] =
+        &[("x86_64", b"amd64-guest"), ("aarch64", b"arm64-guest")];
+
+    fn multi_platform_two_tag_plan() -> Plan {
+        let mut image = plan().images.remove(0);
+        image.platforms = vec!["linux/amd64".into(), "linux/arm64".into()];
+        image.tags = vec!["latest".into(), "sha-abc1234".into()];
+        Plan {
+            images: vec![image],
+        }
+    }
+
+    #[test]
+    fn multi_platform_push_assembles_one_manifest_list_per_tag() {
+        // Inspect order for env:latest: prior-existence (nothing there
+        // yet), amd64 capture, arm64 capture, post-list digest.
+        let registry = SequencedRegistry::new(vec![
+            None,
+            Some("sha256:amd64-manifest"),
+            Some("sha256:arm64-manifest"),
+            Some("sha256:list-manifest"),
+        ]);
+        let engine = FakeEngine::new();
+        let summary = run_plan(
+            &multi_platform_two_tag_plan(),
+            MULTI_GUEST_TABLE,
+            Some(b"amd64-guest"),
+            &registry,
+            &engine,
+            &opts(false, true, true),
+        )
+        .unwrap();
+        assert_eq!(summary.failed, 0);
+        assert_eq!(summary.pushed, 1);
+        assert_eq!(engine.builds.load(Ordering::SeqCst), 2);
+        let expected = vec![
+            "sha256:amd64-manifest".to_string(),
+            "sha256:arm64-manifest".to_string(),
+        ];
+        assert_eq!(
+            *engine.manifest_calls.lock().unwrap(),
+            vec![
+                ("ghcr.io/o/env:latest".to_string(), expected.clone()),
+                ("ghcr.io/o/env:sha-abc1234".to_string(), expected),
+            ]
+        );
+        // One event per image: the list digest, first-push semantics
+        // preserved across platforms, platforms listed additively.
+        assert_eq!(summary.events.len(), 1);
+        let event = &summary.events[0];
+        assert!(event.pushed);
+        assert_eq!(event.digest.as_deref(), Some("sha256:list-manifest"));
+        assert_eq!(event.first_push, Some(true));
+        assert_eq!(
+            event.platforms,
+            Some(vec!["linux/amd64".to_string(), "linux/arm64".to_string()])
+        );
+    }
+
+    #[test]
+    fn multi_platform_push_with_prior_remote_is_not_a_first_push() {
+        let registry = SequencedRegistry::new(vec![
+            Some("sha256:prior"),
+            Some("sha256:amd64-manifest"),
+            Some("sha256:arm64-manifest"),
+            Some("sha256:list-manifest"),
+        ]);
+        let engine = FakeEngine::new();
+        let summary = run_plan(
+            &multi_platform_plan(),
+            MULTI_GUEST_TABLE,
+            Some(b"amd64-guest"),
+            &registry,
+            &engine,
+            &opts(false, true, true),
+        )
+        .unwrap();
+        assert_eq!(summary.failed, 0);
+        assert_eq!(summary.events[0].first_push, Some(false));
+        assert_eq!(engine.manifest_calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn multi_platform_no_push_never_calls_the_manifest_op() {
+        let registry = FakeRegistry {
+            probe_key: None,
+            pushed: false,
+        };
+        let engine = FakeEngine::new();
+        let summary = run_plan(
+            &multi_platform_plan(),
+            MULTI_GUEST_TABLE,
+            Some(b"amd64-guest"),
+            &registry,
+            &engine,
+            &opts(false, true, false),
+        )
+        .unwrap();
+        assert_eq!(summary.failed, 0);
+        assert_eq!(engine.builds.load(Ordering::SeqCst), 2);
+        assert!(engine.manifest_calls.lock().unwrap().is_empty());
+        let event = &summary.events[0];
+        assert!(!event.pushed);
+        // Nothing was pushed, so no first-push claim and no digest.
+        assert_eq!(event.first_push, None);
+        assert_eq!(event.digest, None);
+    }
+
+    #[test]
+    fn manifest_list_failure_is_a_per_image_push_error() {
+        let registry = SequencedRegistry::new(vec![
+            None,
+            Some("sha256:amd64-manifest"),
+            Some("sha256:arm64-manifest"),
+        ]);
+        let engine = FakeEngine {
+            fail_manifest: true,
+            ..FakeEngine::new()
+        };
+        let summary = run_plan(
+            &multi_platform_plan(),
+            MULTI_GUEST_TABLE,
+            Some(b"amd64-guest"),
+            &registry,
+            &engine,
+            &opts(false, true, true),
+        )
+        .unwrap();
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.pushed, 0);
+        assert_eq!(summary.events.len(), 1);
+        assert_eq!(summary.events[0].error_code.as_deref(), Some("push_failed"));
+        assert!(!summary.events[0].pushed);
+    }
+
+    #[test]
+    fn dry_run_multi_platform_push_calls_no_engine_ops() {
+        let registry = FakeRegistry {
+            probe_key: None,
+            pushed: false,
+        };
+        let engine = FakeEngine::new();
+        let summary = run_plan(
+            &multi_platform_plan(),
+            MULTI_GUEST_TABLE,
+            Some(b"amd64-guest"),
+            &registry,
+            &engine,
+            &opts(true, true, true),
+        )
+        .unwrap();
+        assert_eq!(summary.failed, 0);
+        assert_eq!(engine.builds.load(Ordering::SeqCst), 0);
+        assert_eq!(engine.pushes.load(Ordering::SeqCst), 0);
+        assert!(engine.manifest_calls.lock().unwrap().is_empty());
+        assert!(!summary.events[0].pushed);
+        assert_eq!(summary.events[0].first_push, None);
+        assert_eq!(
+            summary.events[0].platforms,
+            Some(vec!["linux/amd64".to_string(), "linux/arm64".to_string()])
+        );
+    }
+
+    #[test]
+    fn single_platform_first_push_when_no_prior_remote() {
+        // Prior-existence probe finds nothing; the post-push inspect
+        // then answers with the pushed digest.
+        let registry = SequencedRegistry::new(vec![None, Some("sha256:pushed")]);
+        let engine = FakeEngine::new();
+        let summary = run_plan(
+            &plan(),
+            FAKE_GUEST_TABLE,
+            Some(FAKE_GUEST),
+            &registry,
+            &engine,
+            &opts(false, true, true),
+        )
+        .unwrap();
+        assert_eq!(summary.failed, 0);
+        assert_eq!(summary.events[0].first_push, Some(true));
+        assert_eq!(summary.events[0].digest.as_deref(), Some("sha256:pushed"));
+        assert!(engine.manifest_calls.lock().unwrap().is_empty());
     }
 }

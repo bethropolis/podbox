@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Quadlet companion units: socket, build, D-Bus proxy, host service
 //! Split out of the former monolithic `codegen_tests.rs`.
 

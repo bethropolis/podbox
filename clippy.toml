@@ -1,0 +1,21 @@
+# Clippy configuration for the workspace (read from the root for every
+# crate compiled from here; crates with manual lint tables — guest,
+# protocol — never enable these lints, so they are unaffected).
+
+# `unwrap_used` / `expect_used` are warn in workspace lints; tests stay
+# exempt. Note: this only covers `#[cfg(test)]` code — clippy 1.100's
+# integration-test detection misses workspace-member `tests/` dirs
+# (rust-clippy#13981), so integration test crates carry a crate-level
+# `allow` instead.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+# Raw spawning/mutating the process environment must go through the
+# sanctioned helpers in `crates/podbox/src/process/` (AGENTS.md).
+# Sites that genuinely need a pre-built `Command` carry a scoped
+# `#[expect(clippy::disallowed_methods, reason = "...")]`.
+disallowed-methods = [
+    "std::process::Command::new",
+    "std::env::set_var",
+    "std::env::remove_var",
+]

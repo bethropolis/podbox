@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Regression tests for spec 14/G1: interactive CLI tracing goes to stderr.
 //!
 //! Previously the journald layer was installed whenever the journal socket

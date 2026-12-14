@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! User profile precedence, import, and export contracts.
 
 mod support;

@@ -8,5 +8,8 @@ pub use command::{
     spawn_interactive_timeout, spawn_interactive_timeout_with_stdio, spawn_total_ms,
     timing_enabled, wait_child_timeout,
 };
-pub use fds::{FdCapturingReader, open_pidfd, recv_bytes_with_fds, recv_fd, send_fd, set_cloexec};
+pub use fds::{
+    FdCapturingReader, adopt_listen_fd, open_pidfd, recv_bytes_with_fds, recv_fd, send_fd,
+    set_cloexec,
+};
 pub use podman_exec::PodmanExec;

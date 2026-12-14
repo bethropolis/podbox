@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Wizard flow tests driven by `ScriptedPrompter` (no TTY, no podman).
 //!
 //! The lib-level flows run the whole wizard against a fake profile with

@@ -153,6 +153,61 @@ fn watchdog_parent_pid(args: &[OsString]) -> Option<u32> {
     pid.to_str()?.parse().ok()
 }
 
+/// Hidden subcommand the tty host-exec helper is spawned with (see
+/// `socket_host::handlers::host_exec::v2`): the daemon re-execs this binary
+/// already carrying the guest pty as stdio, the helper claims it as the
+/// controlling terminal, then execs the real target in the same pid.
+const TTY_EXEC_COMMAND: &str = "internal-tty-exec";
+
+/// Pure recogniser for the tty-exec fast path: `Some((target, rest))` only
+/// for the exact spawned shape `[TTY_EXEC_COMMAND, "--", target, args...]`.
+/// Anything else (missing separator/target, another command) is `None` and
+/// falls through to the normal handling in [`main`].
+fn tty_exec_target(args: &[OsString]) -> Option<(&OsString, &[OsString])> {
+    let [command, sep, target, rest @ ..] = args else {
+        return None;
+    };
+    if command.to_str() != Some(TTY_EXEC_COMMAND) || sep.to_str() != Some("--") {
+        return None;
+    }
+    Some((target, rest))
+}
+
+/// Body of the `internal-tty-exec` helper: become a session leader, claim
+/// stdin (the guest pty slave the daemon handed us as stdio) as the
+/// controlling terminal, then exec the target. On success this never
+/// returns (same pid, so the daemon's wait/signal relay is unchanged);
+/// setup failures report on stderr — which is the child's own stderr,
+/// wired to that same pty — and exit nonzero.
+#[expect(
+    clippy::print_stderr,
+    reason = "helper setup failures go to the child's stderr (the guest pty) by design"
+)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the tty-exec helper must exec the target directly (CommandExt::exec); process helpers spawn and wait, which would break session-leader identity"
+)]
+fn exec_tty_target(target: &OsString, rest: &[OsString]) -> ExitCode {
+    use std::os::fd::AsFd;
+    use std::os::unix::process::CommandExt as _;
+
+    if let Err(e) = rustix::process::setsid() {
+        eprintln!("podbox: internal-tty-exec: setsid failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    let stdin = std::io::stdin();
+    if let Err(e) = rustix::process::ioctl_tiocsctty(stdin.as_fd()) {
+        eprintln!("podbox: internal-tty-exec: setting the controlling terminal failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    let err = std::process::Command::new(target).args(rest).exec();
+    eprintln!(
+        "podbox: internal-tty-exec: failed to exec {}: {err}",
+        target.to_string_lossy()
+    );
+    ExitCode::from(127)
+}
+
 /// Panic hook (spec 14/G6): a panic is a podbox bug, so say so, point at
 /// the debug bundle + issue tracker, and leave the panic with a forced
 /// backtrace in `last-error.log` (the same writer the error path uses).
@@ -238,6 +293,22 @@ fn main() -> ExitCode {
         // of falling through to the full parser — the watchdog is only
         // ever spawned by us with a valid pid, so this can only be a
         // manual/mangled invocation, and the parser adds nothing here.
+        return ExitCode::from(2);
+    }
+    // Fast path (U2): the tty host-exec helper is a fresh exec of this
+    // binary (see `TTY_EXEC_COMMAND`), dispatched before the full CLI
+    // parse like the watchdog: it only claims the controlling terminal
+    // and execs the real target.
+    if let Some((target, rest)) = tty_exec_target(&argv) {
+        return exec_tty_target(target, rest);
+    }
+    if argv
+        .first()
+        .is_some_and(|arg| arg.to_str() == Some(TTY_EXEC_COMMAND))
+    {
+        // Flag present but not in the exact spawned shape: a malformed
+        // internal invocation (only the host-exec tty path spawns this,
+        // always with "--" and a target). Exit 2 like the watchdog.
         return ExitCode::from(2);
     }
     match Cli::embedded_outcome_paletted(&argv, podbox::cli::help_palette()) {
@@ -710,6 +781,31 @@ mod tests {
             "extra".into(),
         ];
         assert_eq!(watchdog_parent_pid(&extra), None);
+    }
+
+    #[test]
+    fn tty_exec_target_accepts_the_exact_spawned_shape() {
+        let args: Vec<OsString> = vec![
+            "internal-tty-exec".into(),
+            "--".into(),
+            "/bin/bash".into(),
+            "-l".into(),
+        ];
+        let (target, rest) = tty_exec_target(&args).expect("spawned shape recognised");
+        assert_eq!(target.to_str(), Some("/bin/bash"));
+        assert_eq!(rest, &[OsString::from("-l")]);
+    }
+
+    #[test]
+    fn tty_exec_target_rejects_malformed_shapes() {
+        // Missing separator, missing target, and unrelated commands.
+        let no_sep: Vec<OsString> = vec!["internal-tty-exec".into(), "/bin/bash".into()];
+        assert_eq!(tty_exec_target(&no_sep), None);
+        let no_target: Vec<OsString> = vec!["internal-tty-exec".into(), "--".into()];
+        assert_eq!(tty_exec_target(&no_target), None);
+        let unrelated: Vec<OsString> = vec!["--".into(), "/bin/bash".into()];
+        assert_eq!(tty_exec_target(&unrelated), None);
+        assert_eq!(tty_exec_target(&[]), None);
     }
 
     #[test]

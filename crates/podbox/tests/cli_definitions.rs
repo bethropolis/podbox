@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Definition discovery, non-TTY resolution, and shell completion contracts.
 
 mod support;

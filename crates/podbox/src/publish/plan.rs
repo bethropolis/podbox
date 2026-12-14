@@ -35,6 +35,10 @@ impl Plan {
 ///
 /// `selected` keys filter the images; empty means all. Unknown keys are an
 /// error (image_missing).
+#[expect(
+    clippy::unwrap_used,
+    reason = "invariant: keys are validated against the manifest immediately above this loop"
+)]
 pub fn build_plan(
     manifest: &ValidatedManifest,
     context: &PublishContext,

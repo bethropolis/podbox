@@ -19,7 +19,6 @@ pub use status::StatusRow;
 pub use status::status;
 
 use anyhow::{Context, Result};
-use nix::fcntl::{Flock, FlockArg};
 use podbox::config::Config;
 use podbox::env::HostEnv;
 
@@ -27,12 +26,15 @@ use runner::{execute, orphan_names, prune_orphans, run_step};
 
 /// Serialize provisioning runs for one home. The kernel releases the lock on
 /// crash, so an interrupted `running` stamp is safe to retry on the next sync.
-fn runner_lock(config: &Config) -> Result<Flock<std::fs::File>> {
+/// Holding the returned locked `File` keeps the lock; dropping it (close)
+/// releases it.
+fn runner_lock(config: &Config) -> Result<std::fs::File> {
     let dir = state::provision_dir(config);
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("failed to create provision dir '{}'", dir.display()))?;
     let file = std::fs::File::create(dir.join(".runner.lock"))?;
-    Flock::lock(file, FlockArg::LockExclusive).map_err(|(_, e)| e.into())
+    file.lock()?;
+    Ok(file)
 }
 
 /// `provision sync`: ensure running, then run incomplete (or forced) steps.

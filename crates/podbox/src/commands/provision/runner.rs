@@ -99,6 +99,10 @@ pub(super) fn step_timeout(step: &ProvisionStep) -> std::time::Duration {
 ///
 /// stdin is `/dev/null`, no TTY; stdout/stderr are inherited so output
 /// streams as it happens. Returns Err on a non-zero exit or expiry.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "spawn_interactive_timeout_with_stdio takes a pre-built Command so stdin can be nulled for one-shot exec"
+)]
 pub(super) fn exec_script(args: &[std::ffi::OsString], timeout: std::time::Duration) -> Result<()> {
     let mut cmd = std::process::Command::new("podman");
     cmd.args(args);

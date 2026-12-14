@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use nix::fcntl::{Flock, FlockArg};
 use sha2::{Digest, Sha256};
 
 use crate::cli::OutputFormat;
@@ -263,11 +262,13 @@ fn run_build(
     let containerfile_path = context_dir.join("Containerfile");
     let lock_path = context_dir.join(".podbox.lock");
 
-    // Acquire exclusive build lock (auto-releases on panic/crash via kernel flock)
+    // Acquire exclusive build lock (auto-releases on panic/crash via kernel flock);
+    // holding the locked `File` in `_build_lock` keeps the lock for the scope.
     let _build_lock = if !dry_run {
         std::fs::create_dir_all(&context_dir)?;
         let file = std::fs::File::create(context_dir.join(".build.lock"))?;
-        Some(Flock::lock(file, FlockArg::LockExclusive).map_err(|(_, e)| e)?)
+        file.lock()?;
+        Some(file)
     } else {
         None
     };

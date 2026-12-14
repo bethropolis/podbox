@@ -349,7 +349,7 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
         return Ok(());
     }
 
-    if image.is_none() {
+    let Some(base) = image else {
         let profiles = podbox::profiles::all();
         println!("Available profiles:");
         for p in &profiles {
@@ -361,9 +361,8 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
         println!("  podbox init --profile <name>  Create from a prebuilt profile");
         println!("  podbox init -i               Interactive wizard");
         anyhow::bail!("Specify a base image or use --profile.");
-    }
+    };
 
-    let base = image.unwrap();
     let container_name = derive_container_name(base, name);
 
     let mut cfg = Config::embedded();

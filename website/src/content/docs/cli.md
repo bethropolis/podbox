@@ -273,6 +273,13 @@ Read commands take `--output json` and print nothing else on stdout:
   [Debugging and stats](#debugging-and-stats))
 - `publish`: `{"ok":true,"images":[...],"pushed":N,"skipped":N,"failed":N}` (`--output json`)
   or one compact `{"event":"image",...}` per line plus `{"event":"done",...}` (`--output ndjson`).
+  One image event per planned image carries `key`, `ref`, `tags` (bare tag
+  names), `pushed` and `skipped`; `digest` is present on pushed images (the
+  manifest-list digest for multi-platform pushes) and on skipped images
+  (the digest the remote already had), and `first_push` is present on
+  pushed images (`true` when nothing existed at the ref before this run).
+  Multi-platform pushes add a `platforms` array; per-image failures carry
+  `error`/`error_code` on the same event.
 
 Status values: `running | stopped | failed | unbuilt`. `installed` says
 whether Quadlet files exist for an unbuilt container.

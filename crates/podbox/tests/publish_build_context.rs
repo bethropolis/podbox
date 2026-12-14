@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! `podbox publish` build-context naming.
 //!
 //! Offline: the invalid-name path must fail before any registry probe, so

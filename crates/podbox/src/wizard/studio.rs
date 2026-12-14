@@ -109,6 +109,10 @@ pub fn offer_studio(toml: &str, print_only: bool) {
 }
 
 /// Try the common Linux URL openers in order. Returns whether one succeeded.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "spawn_interactive_timeout_with_stdio takes a pre-built Command so opener stdio can be nulled"
+)]
 fn open_in_browser(url: &str) -> bool {
     const OPENERS: &[(&str, &[&str])] = &[
         ("xdg-open", &[]),

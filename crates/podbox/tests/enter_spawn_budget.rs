@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Spawn-budget regression tests (spec 01/P0).
 //!
 //! Every podman invocation costs roughly 0.1–0.45 s of fork/exec latency,

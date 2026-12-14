@@ -66,7 +66,9 @@ pub fn resolve_extends_chain(initial_path: &Path, initial_toml: &str) -> Result<
     }
 
     // Merge from base (last in chain) down to leaf child (first).
-    let mut merged = chain.pop().expect("chain has at least initial");
+    let mut merged = chain
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("extends chain is empty"))?;
     while let Some(child) = chain.pop() {
         merge_toml_values(&mut merged, child);
     }

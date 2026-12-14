@@ -48,6 +48,10 @@ pub fn derive_ref(
 /// component, optionally preceded by a namespace. We enforce a simpler,
 /// stricter rule: lowercase alphanumerics, `.`, `_`, `-`, `/`, starting
 /// with a letter or digit.
+#[expect(
+    clippy::unwrap_used,
+    reason = "invariant: emptiness is rejected above, so a first char exists"
+)]
 fn validate_ref(ref_str: &str) -> Result<(), PodboxError> {
     if ref_str.is_empty() {
         return Err(PodboxError::InvalidName {

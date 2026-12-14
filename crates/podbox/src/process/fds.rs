@@ -1,9 +1,8 @@
 use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 
-use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
@@ -51,9 +50,74 @@ pub fn send_fd(stream: &UnixStream, fd: BorrowedFd<'_>) -> io::Result<()> {
 /// such as systemd's socket-activation fd 3: without the flag a
 /// long-running child would hold the listening socket open.
 pub fn set_cloexec(fd: BorrowedFd) -> io::Result<()> {
-    fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))
-        .map(|_| ())
-        .map_err(io::Error::from)
+    rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC).map_err(io::Error::from)
+}
+
+/// Adopt a systemd socket-activation listener descriptor as a
+/// [`UnixListener`], validating it first (U1 hardening).
+///
+/// `fd` is expected to be the descriptor `listen_fd()` selected from the
+/// activation protocol (fd 3 when `LISTEN_PID` matches this process).
+/// Before ownership is taken, the descriptor must pass three checks:
+///
+/// - `fd >= 3` (0/1/2 are stdio and never activation sockets);
+/// - `LISTEN_PID` in the environment names this process, as the
+///   activation protocol requires — a stale socket handed to an
+///   unrelated process is refused rather than adopted;
+/// - `fstat` shows a socket and `SO_ACCEPTCONN` reports listening.
+///
+/// `LISTEN_PID` is re-read here (rather than trusting the caller) so the
+/// validation travels with the adoption: any future caller gets the
+/// checks whether or not it remembered them.
+#[expect(
+    unsafe_code,
+    reason = "adopting an externally-sourced systemd listener fd; see SAFETY below"
+)]
+pub fn adopt_listen_fd(fd: std::os::fd::RawFd) -> io::Result<UnixListener> {
+    use std::os::fd::FromRawFd;
+    if fd < 3 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "socket-activation fd must be >= 3",
+        ));
+    }
+    let pid_ok = std::env::var("LISTEN_PID")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .is_some_and(|pid| pid == std::process::id());
+    if !pid_ok {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "LISTEN_PID does not match this process",
+        ));
+    }
+    // SAFETY: `fd` comes from systemd's `LISTEN_FDS` activation protocol:
+    // the user manager hands over ownership of a valid listening socket
+    // fd, which this process must adopt exactly once. The `LISTEN_PID`
+    // check above ties the handover to this process, `fd >= 3` keeps
+    // stdio out of it, and the `fstat`/`SO_ACCEPTCONN` checks below run
+    // on the non-owning borrow before the single ownership transfer.
+    // No safe wrapper exists for externally-sourced fds.
+    let owned = unsafe {
+        let borrowed = BorrowedFd::borrow_raw(fd);
+        let stat = rustix::fs::fstat(borrowed).map_err(io::Error::from)?;
+        if !rustix::fs::FileType::from_raw_mode(stat.st_mode).is_socket() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "socket-activation fd is not a socket",
+            ));
+        }
+        if !rustix::net::sockopt::socket_acceptconn(borrowed).map_err(io::Error::from)? {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "socket-activation fd is not a listening socket",
+            ));
+        }
+        // The one ownership transfer: `borrowed` is never used again,
+        // and dropping it does not close the descriptor.
+        std::os::fd::OwnedFd::from_raw_fd(fd)
+    };
+    Ok(UnixListener::from(owned))
 }
 
 /// Receive a file descriptor from a connected Unix stream via `SCM_RIGHTS`.
@@ -193,7 +257,7 @@ impl std::io::Read for FdCapturingReader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::fd::{AsFd, AsRawFd, RawFd};
+    use std::os::fd::AsFd;
 
     fn fd_targets() -> Vec<std::path::PathBuf> {
         std::fs::read_dir("/proc/self/fd")
@@ -204,14 +268,28 @@ mod tests {
     }
 
     fn has_cloexec(fd: BorrowedFd) -> bool {
-        let flags = fcntl(fd, FcntlArg::F_GETFD).unwrap();
-        FdFlag::from_bits_retain(flags).contains(FdFlag::FD_CLOEXEC)
+        rustix::io::fcntl_getfd(fd)
+            .unwrap()
+            .contains(rustix::io::FdFlags::CLOEXEC)
+    }
+
+    #[test]
+    fn adopt_listen_fd_refuses_stdio_descriptors() {
+        // 0/1/2 are stdio, never activation sockets: refused before any
+        // environment or descriptor check runs.
+        for fd in [0, 1, 2] {
+            assert_eq!(
+                adopt_listen_fd(fd).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput,
+                "fd {fd} must be refused"
+            );
+        }
     }
 
     #[test]
     fn set_cloexec_marks_the_descriptor_close_on_exec() {
         let (a, _b) = UnixStream::pair().unwrap();
-        fcntl(a.as_fd(), FcntlArg::F_SETFD(FdFlag::empty())).unwrap();
+        rustix::io::fcntl_setfd(a.as_fd(), rustix::io::FdFlags::empty()).unwrap();
         assert!(!has_cloexec(a.as_fd()));
         set_cloexec(a.as_fd()).unwrap();
         assert!(has_cloexec(a.as_fd()));
@@ -262,7 +340,7 @@ mod tests {
         let (mut tx, rx) = UnixStream::pair().unwrap();
         let tmp = tempfile::NamedTempFile::new().unwrap();
         let spares: Vec<std::fs::File> = (0..3).map(|_| tmp.reopen().unwrap()).collect();
-        let raws: Vec<RawFd> = spares.iter().map(|f| f.as_raw_fd()).collect();
+        let borrowed: Vec<BorrowedFd<'_>> = spares.iter().map(|f| f.as_fd()).collect();
 
         let v2 = |cmd: &str| GuestMessage::HostExecV2 {
             cmd: cmd.into(),
@@ -273,7 +351,7 @@ mod tests {
         };
         let mut wire = Vec::new();
         write_frame(&mut wire, &v2("cat")).unwrap();
-        crate::protocol::sysutil::send_bytes_with_fds(&tx, &[&wire], &raws).unwrap();
+        crate::protocol::sysutil::send_bytes_with_fds(&tx, &[&wire], &borrowed).unwrap();
 
         let mut pending: Vec<OwnedFd> = Vec::new();
         let mut reader = FrameReader::new();

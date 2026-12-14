@@ -1,11 +1,10 @@
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::CommandExt as _;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use nix::sys::signal::{Signal, kill, killpg};
-use nix::unistd::Pid;
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 use crate::config::{Config, HostExecCwd};
 use crate::process::FdCapturingReader;
@@ -122,9 +121,38 @@ fn resolve_guest_cwd(
     }
 }
 
+/// Executable that carries the `internal-tty-exec` helper (see `main`).
+///
+/// Production re-execs *this* binary, so the slot stays empty. The socket
+/// host's tests drive connections in-process, where `current_exe` is the
+/// libtest harness and does not recognise the helper argv; they point this
+/// at the real `podbox` binary instead.
+static TTY_HELPER_EXE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Name the binary that provides the `internal-tty-exec` helper. The first
+/// call wins; production never calls this.
+pub(crate) fn set_tty_helper_exe(exe: std::path::PathBuf) {
+    // First call wins; a later call is a harmless no-op.
+    drop(TTY_HELPER_EXE.set(exe));
+}
+
+/// The executable to re-exec as the tty helper: the override when set,
+/// otherwise this process.
+fn tty_helper_exe() -> std::io::Result<std::path::PathBuf> {
+    match TTY_HELPER_EXE.get() {
+        Some(exe) => Ok(exe.clone()),
+        None => std::env::current_exe(),
+    }
+}
+
 /// Handle a `HostExecV2` message: run the allowlisted command with the
 /// guest's descriptors as the child's stdio, relay signals to it while it
 /// runs, and report its exit.
+#[expect(
+    clippy::disallowed_methods,
+    clippy::manual_let_else,
+    reason = "host-exec child spawn with guest fd stdio (no helper shapes this spawn); match arms return guest-facing refusal frames a let-else would obscure"
+)]
 pub(in crate::socket_host) fn handle_host_exec_v2(
     stream: &mut UnixStream,
     config: &Config,
@@ -213,19 +241,17 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     // the descriptor across the exec (its `/proc/self/fd` then resolves
     // to the same open file); it is restored right after `spawn`, and
     // fork copies the descriptor table, so restoring in the parent
-    // cannot race the child's exec. The tty path keeps spawning by path:
-    // its `pre_exec` session/controlling-tty setup makes the fd dance
-    // unsafe to combine, and a tty session is interactive by definition.
+    // cannot race the child's exec. The tty path keeps spawning by path
+    // through a re-exec helper (below): its session/controlling-tty
+    // setup makes the fd dance unsafe to combine, and a tty session is
+    // interactive by definition.
     let mut exec_file: Option<std::fs::File> = None;
     let program_path: std::path::PathBuf = if tty {
         canonical_path
     } else {
         match std::fs::File::open(&canonical_path) {
             Ok(file) => {
-                let cleared = nix::fcntl::fcntl(
-                    file.as_fd(),
-                    nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::empty()),
-                );
+                let cleared = rustix::io::fcntl_setfd(file.as_fd(), rustix::io::FdFlags::empty());
                 if let Err(e) = cleared {
                     return host_exec_failed(
                         stream,
@@ -250,8 +276,36 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     // `refuse_home` guard decide where the child starts: `map` uses the
     // matching host directory, while `home` and map-fallback outcomes are
     // reachable only when the guard is explicitly disabled.
-    let mut command = Command::new(&program_path);
-    command.args(&args);
+    // A tty child needs its own session with the guest pty as controlling
+    // terminal (U2): instead of an unsafe `pre_exec` closure in this
+    // process, spawn a fresh copy of this binary as the `internal-tty-exec`
+    // helper (dispatched at the top of `main`, next to the watchdog fast
+    // path). The helper runs `setsid` + `TIOCSCTTY` with safe rustix calls,
+    // then `exec`s the target — same pid, so the wait/signal-relay
+    // semantics below are unchanged. Env and cwd set on the helper command
+    // are inherited across its exec.
+    let mut command = if tty {
+        match tty_helper_exe() {
+            Ok(exe) => {
+                let mut c = Command::new(exe);
+                c.arg("internal-tty-exec")
+                    .arg("--")
+                    .arg(&program_path)
+                    .args(&args);
+                c
+            }
+            Err(e) => {
+                return host_exec_failed(
+                    stream,
+                    &format!("host-exec: failed to locate the tty helper copy of podbox: {e}"),
+                );
+            }
+        }
+    } else {
+        let mut c = Command::new(&program_path);
+        c.args(&args);
+        c
+    };
     for (key, value) in allowlisted_exec_env(&env) {
         command.env(key, value);
     }
@@ -265,9 +319,7 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
             // descriptor, before any child output: no protocol frame is
             // needed and both the pipe and pty session shapes deliver it.
             if let Some(text) = warn {
-                // Writing through nix keeps the fd semantics explicit and
-                // avoids depending on `OwnedFd`'s io traits age.
-                nix::unistd::write(&child_stderr, text.as_bytes()).ok();
+                rustix::io::write(&child_stderr, text.as_bytes()).ok();
             }
             command.current_dir(cwd_map.host_home());
         }
@@ -279,10 +331,8 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     // the child and nothing above it, unlike a child sharing the daemon's
     // group. A tty child gets its own session instead (ties the terminal
     // to it and gives it a group of its pid anyway), and must NOT be made
-    // a group leader here, or the session creation fails.
-    if tty {
-        give_the_child_its_tty(&mut command, &child_stdin);
-    } else {
+    // a group leader here, or the helper's `setsid` would fail.
+    if !tty {
         command.process_group(0);
     }
     let child = command
@@ -328,42 +378,6 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     run_child_with_signal_relay(stream, &mut child, timeout)
 }
 
-/// Register the tty child's session setup on the command: `setsid` makes
-/// the child a session leader — its own process group, so the relay's
-/// `killpg` target is exactly this child — and `TIOCSCTTY` on the stdin
-/// it inherits makes the guest's pty its controlling terminal, so the
-/// kernel exercises the terminal's own Ctrl-C, job control and
-/// window-size accounting directly on the child.
-///
-/// Must not be combined with `process_group(0)`: a group leader cannot
-/// `setsid`, and the session creation would fail before the exec.
-fn give_the_child_its_tty(command: &mut Command, ctty: &OwnedFd) {
-    let ctty_fd = ctty.as_raw_fd();
-    // SAFETY: `pre_exec` runs the closure between fork and exec, where
-    // only async-signal-safe code may touch the world. `setsid` and
-    // `ioctl` are raw syscalls (nix and libc wrap them in direct calls,
-    // no allocation, no locks), the descriptor used is the slave the
-    // child inherits as stdin, and a failure aborts the spawn with an
-    // error instead of leaving a half-configured child behind.
-    //
-    // The workspace denies `unsafe` wholesale; this session-leader
-    // kernel setup has no safe wrapper, as documented above.
-    #[expect(
-        unsafe_code,
-        reason = "session-leader and controlling-tty setup in pre_exec has no safe wrapper; see SAFETY above"
-    )]
-    // SAFETY: see above.
-    unsafe {
-        command.pre_exec(move || {
-            nix::unistd::setsid().map_err(std::io::Error::from)?;
-            if nix::libc::ioctl(ctty_fd, nix::libc::TIOCSCTTY, 0) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-}
-
 /// Refuse a `HostExecV2` request before anything runs: a typed `Error`
 /// frame, with the request's descriptors (if any) dropped by the caller of
 /// this handler not being run.
@@ -388,12 +402,16 @@ fn host_exec_v2_refused(stream: &mut UnixStream, reason: &str, code: &str) -> an
 /// it expires the child's process group is SIGKILLed and the death is
 /// reported like any signal death (`128 + 9`, signal 9). `None` — the
 /// default for entries without `timeout` — never time-limits the child.
+#[expect(
+    clippy::unwrap_used,
+    reason = "invariant: `exited` is set before this point on every loop exit path"
+)]
 fn run_child_with_signal_relay(
     stream: &mut UnixStream,
     child: &mut std::process::Child,
     timeout: Option<Duration>,
 ) -> anyhow::Result<()> {
-    let pgid = Pid::from_raw(child.id().cast_signed());
+    let pgid = Pid::from_child(child);
     let mut reader = FrameReader::new();
     stream.set_read_timeout(Some(SIGNAL_RELAY_POLL))?;
     let deadline = timeout.map(|t| std::time::Instant::now() + t);
@@ -420,7 +438,7 @@ fn run_child_with_signal_relay(
                 // The shim died without reporting: nothing is left to
                 // write output to, so the child should not keep running.
                 tracing::warn!("host-exec: peer closed the connection; killing the child");
-                let _ignored = kill(pgid, Signal::SIGKILL); // best effort: teardown kill; the child may already have exited
+                let _ignored = kill_process(pgid, Signal::KILL); // best effort: teardown kill; the child may already have exited
                 child.wait()?;
                 stream.set_read_timeout(Some(PING_INTERVAL))?;
                 return Ok(());
@@ -440,7 +458,7 @@ fn run_child_with_signal_relay(
                             tracing::warn!(
                                 "host-exec: allowlist entry timeout expired; killing the child"
                             );
-                            let _ignored = killpg(pgid, Signal::SIGKILL); // best effort: teardown kill of the child's group; it may already have exited
+                            let _ignored = kill_process_group(pgid, Signal::KILL); // best effort: teardown kill of the child's group; it may already have exited
                         }
                     }
                     // A reap failure means the child is gone and unknown:
@@ -453,7 +471,7 @@ fn run_child_with_signal_relay(
             }
             Err(e) => {
                 tracing::warn!("host-exec: relay read failed: {e}");
-                let _ignored = kill(pgid, Signal::SIGKILL); // best effort: teardown kill; the child may already have exited
+                let _ignored = kill_process(pgid, Signal::KILL); // best effort: teardown kill; the child may already have exited
                 drop(child.wait()); // best effort: reap after kill; the failure path is already being reported
                 stream.set_read_timeout(Some(PING_INTERVAL))?;
                 return Err(anyhow::Error::from(e));
@@ -475,27 +493,28 @@ fn run_child_with_signal_relay(
 /// late `HostExecSignal` with an unavoidable `ESRCH`.
 fn relay_signal(pgid: Pid, sig: i32) {
     let signal = match sig {
-        1 => Signal::SIGHUP,
-        2 => Signal::SIGINT,
-        15 => Signal::SIGTERM,
-        28 => Signal::SIGWINCH,
+        1 => Signal::HUP,
+        2 => Signal::INT,
+        15 => Signal::TERM,
+        28 => Signal::WINCH,
         other => {
             tracing::debug!("host-exec: ignoring unforwardable signal {other}");
             return;
         }
     };
-    // The child leads its own process group (`process_group(0)` at
-    // spawn), so the relay reaches only it — not the daemon's group —
-    // however the guest shim was itself signalled.
-    match killpg(pgid, signal) {
-        Err(nix::errno::Errno::ESRCH) => {}
+    // The child leads its own process group (`process_group(0)` at spawn
+    // for pipe sessions, the helper's `setsid` for tty sessions), so the
+    // relay reaches only it — not the daemon's group — however the guest
+    // shim was itself signalled.
+    match kill_process_group(pgid, signal) {
+        Err(e) if e.raw_os_error() == rustix::io::Errno::SRCH.raw_os_error() => {}
         Err(e) => {
-            tracing::debug!("host-exec: relay of signal {} failed: {e}", signal as i32)
+            tracing::debug!("host-exec: relay of signal {} failed: {e}", signal.as_raw())
         }
         Ok(()) => {
             tracing::debug!(
                 "host-exec: relayed signal {} to the child's group",
-                signal as i32
+                signal.as_raw()
             )
         }
     }

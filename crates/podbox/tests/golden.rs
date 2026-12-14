@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Golden shape tests for the client contract (`docs/clients.md`).
 //!
 //! Every JSON reader's output shape is pinned against a fixture in

@@ -46,15 +46,34 @@ pub(super) enum Action {
     Skip,
 }
 
+/// Outcome of probing the remote probe tag before building.
+pub(super) struct ProbeOutcome {
+    pub(super) action: Action,
+    pub(super) retagged: Vec<String>,
+    /// Digest of the remote image at the probe tag, when one exists.
+    /// Carried into the image event so a skipped image still reports the
+    /// digest it already has (the action's summary renders it).
+    pub(super) remote_digest: Option<String>,
+    /// Whether the probe ref existed remotely; `None` when no probe ran
+    /// (no probe tag), leaving the caller to decide whether it needs to
+    /// know (only a pushing run needs it, for `first_push`).
+    pub(super) remote_exists: Option<bool>,
+}
+
 /// Probe decision: skip / build.
 pub(super) fn probe_decision(
     registry: &dyn Registry,
     ref_str: &str,
     probe_tag: Option<String>,
     build_key: &str,
-) -> Result<(Action, Vec<String>), PodboxError> {
+) -> Result<ProbeOutcome, PodboxError> {
     let Some(probe) = probe_tag else {
-        return Ok((Action::Build, Vec::new()));
+        return Ok(ProbeOutcome {
+            action: Action::Build,
+            retagged: Vec::new(),
+            remote_digest: None,
+            remote_exists: None,
+        });
     };
     let probe_ref = format!("{ref_str}:{probe}");
 
@@ -64,15 +83,26 @@ pub(super) fn probe_decision(
             .get("podbox.build-key")
             .cloned()
             .unwrap_or_default();
-        if remote_key == build_key {
+        let action = if remote_key == build_key {
             // Up to date: the image at the probe tag is identical.
             // Conservatively treat all planned tags as present (skip).
-            Ok((Action::Skip, Vec::new()))
+            Action::Skip
         } else {
-            Ok((Action::Build, Vec::new()))
-        }
+            Action::Build
+        };
+        Ok(ProbeOutcome {
+            action,
+            retagged: Vec::new(),
+            remote_digest: Some(img.digest),
+            remote_exists: Some(true),
+        })
     } else {
-        Ok((Action::Build, Vec::new()))
+        Ok(ProbeOutcome {
+            action: Action::Build,
+            retagged: Vec::new(),
+            remote_digest: None,
+            remote_exists: Some(false),
+        })
     }
 }
 
@@ -192,9 +222,11 @@ mod tests {
                 labels: &[("podbox.build-key", "key-1")],
             },
         };
-        let (action, _) = probe_decision(&registry, "ghcr.io/o/r", Some("latest".into()), "key-1")
+        let outcome = probe_decision(&registry, "ghcr.io/o/r", Some("latest".into()), "key-1")
             .expect("probe succeeds");
-        assert!(matches!(action, Action::Skip));
+        assert!(matches!(outcome.action, Action::Skip));
+        assert_eq!(outcome.remote_digest.as_deref(), Some("sha256:abc"));
+        assert_eq!(outcome.remote_exists, Some(true));
     }
 
     #[test]
@@ -205,9 +237,11 @@ mod tests {
                 labels: &[("podbox.build-key", "key-1")],
             },
         };
-        let (action, _) = probe_decision(&registry, "ghcr.io/o/r", Some("latest".into()), "key-2")
+        let outcome = probe_decision(&registry, "ghcr.io/o/r", Some("latest".into()), "key-2")
             .expect("probe succeeds");
-        assert!(matches!(action, Action::Build));
+        assert!(matches!(outcome.action, Action::Build));
+        assert_eq!(outcome.remote_digest.as_deref(), Some("sha256:abc"));
+        assert_eq!(outcome.remote_exists, Some(true));
     }
 
     #[test]
@@ -218,9 +252,11 @@ mod tests {
                 labels: &[],
             },
         };
-        let (action, _) = probe_decision(&registry, "ghcr.io/o/r", Some("latest".into()), "key-1")
+        let outcome = probe_decision(&registry, "ghcr.io/o/r", Some("latest".into()), "key-1")
             .expect("probe succeeds");
-        assert!(matches!(action, Action::Build));
+        assert!(matches!(outcome.action, Action::Build));
+        assert_eq!(outcome.remote_digest.as_deref(), Some("sha256:abc"));
+        assert_eq!(outcome.remote_exists, Some(true));
     }
 
     #[test]
@@ -228,13 +264,18 @@ mod tests {
         let registry = FakeRegistry {
             reply: FakeReply::Missing,
         };
-        let (action, _) = probe_decision(&registry, "ghcr.io/o/r", Some("latest".into()), "key-1")
+        let outcome = probe_decision(&registry, "ghcr.io/o/r", Some("latest".into()), "key-1")
             .expect("probe succeeds");
-        assert!(matches!(action, Action::Build));
+        assert!(matches!(outcome.action, Action::Build));
+        assert_eq!(outcome.remote_digest, None);
+        assert_eq!(outcome.remote_exists, Some(false));
 
-        let (action, _) =
+        let outcome =
             probe_decision(&registry, "ghcr.io/o/r", None, "key-1").expect("no tag means no probe");
-        assert!(matches!(action, Action::Build));
+        assert!(matches!(outcome.action, Action::Build));
+        assert_eq!(outcome.remote_digest, None);
+        // No probe tag ran, so existence stays unknown for the caller.
+        assert_eq!(outcome.remote_exists, None);
     }
 
     #[test]

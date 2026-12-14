@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Legacy buffered host-exec protocol and allowlist tests.
 
 #[path = "support/socket_protocol.rs"]

@@ -18,15 +18,11 @@ pub fn enable_linger() -> Result<()> {
     if whoami.is_empty() || which::which("loginctl").is_err() {
         return Ok(());
     }
-    let mut cmd = Command::new("loginctl");
-    cmd.args(["enable-linger", &whoami]);
-    let output = cmd
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .context("failed to spawn loginctl")?
-        .wait_with_output()
-        .context("loginctl command failed")?;
+    let output = crate::process::run_piped(
+        "loginctl",
+        &crate::process::args(&["enable-linger", whoami.as_str()]),
+    )
+    .context("failed to spawn loginctl")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         eprintln!("Warning: enable-linger failed: {stderr}");
@@ -43,15 +39,11 @@ pub fn daemon_reload() -> Result<()> {
     if !is_available() {
         return Ok(());
     }
-    let mut cmd = Command::new("systemctl");
-    cmd.args(["--user", "daemon-reload"]);
-    let output = cmd
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .context("failed to spawn systemctl daemon-reload")?
-        .wait_with_output()
-        .context("systemctl daemon-reload failed")?;
+    let output = crate::process::run_piped(
+        "systemctl",
+        &crate::process::args(&["--user", "daemon-reload"]),
+    )
+    .context("failed to spawn systemctl daemon-reload")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         // Raw systemctl text belongs in `detail` (debug tier /
@@ -119,6 +111,10 @@ fn best_effort_status(mut cmd: Command, units: &[String]) {
 }
 
 /// Run `systemctl --user reset-failed` for a container's units.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "best_effort_status consumes a pre-built Command (stdout null, stderr piped for refusal warnings)"
+)]
 pub fn reset_failed(name: &str) -> Result<()> {
     if !is_available() {
         return Ok(());
@@ -150,11 +146,11 @@ pub fn enable_now_socket(name: &str) -> Result<()> {
     if !is_available() {
         return Ok(());
     }
-    let mut cmd = Command::new("systemctl");
-    cmd.args(["--user", "enable", "--now", &format!("{name}.socket")]);
-    let status = cmd
-        .status()
-        .context("failed to spawn systemctl enable --now")?;
+    let status = crate::process::spawn_interactive(
+        "systemctl",
+        &crate::process::args(&["--user", "enable", "--now", &format!("{name}.socket")]),
+    )
+    .context("failed to spawn systemctl enable --now")?;
     if !status.success() {
         anyhow::bail!("systemctl --user enable --now {name}.socket failed");
     }
@@ -162,6 +158,10 @@ pub fn enable_now_socket(name: &str) -> Result<()> {
 }
 
 /// Stop socket and host service units.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "best_effort_status consumes a pre-built Command (stderr piped for refusal warnings)"
+)]
 pub fn stop_socket_and_host(name: &str) -> Result<()> {
     if !is_available() {
         return Ok(());
@@ -184,13 +184,18 @@ pub fn stop_compositor(name: &str) -> Result<()> {
     if !is_available() {
         return Ok(());
     }
-    let mut cmd = Command::new("systemctl");
-    cmd.args(["--user", "stop", &format!("{name}-compositor.service")]);
-    drop(cmd.status()); // best effort: stopping an optional unit that may not be loaded
+    drop(crate::process::spawn_interactive(
+        "systemctl",
+        &crate::process::args(&["--user", "stop", &format!("{name}-compositor.service")]),
+    )); // best effort: stopping an optional unit that may not be loaded
     Ok(())
 }
 
 /// Stop the optional X11 bridge service if it exists.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "stdout/stderr are nulled; spawn_interactive inherits stdio, so this stop needs a raw Command"
+)]
 pub fn stop_x11(name: &str) -> Result<()> {
     if !is_available() {
         return Ok(());
@@ -217,9 +222,11 @@ pub(crate) fn guest_socket_path(name: &str) -> std::path::PathBuf {
 /// orphaned fd while the path is gone. A container bind-mounting that path
 /// then fails at create time with `statfs ...: no such file or directory`.
 fn rebind_guest_socket(name: &str) -> Result<()> {
-    let mut cmd = Command::new("systemctl");
-    cmd.args(["--user", "restart", &format!("{name}.socket")]);
-    let status = cmd.status().context("failed to spawn systemctl restart")?;
+    let status = crate::process::spawn_interactive(
+        "systemctl",
+        &crate::process::args(&["--user", "restart", &format!("{name}.socket")]),
+    )
+    .context("failed to spawn systemctl restart")?;
     if !status.success() {
         anyhow::bail!("systemctl --user restart {name}.socket failed");
     }
@@ -249,10 +256,11 @@ pub(crate) fn heal_missing_guest_socket(name: &str) -> Result<bool> {
 /// as an error instead of a silent success.
 fn unit_action(verb: &str, name: &str) -> Result<()> {
     let unit = format!("{name}.service");
-    let status = Command::new("systemctl")
-        .args(["--user", verb, &unit])
-        .status()
-        .with_context(|| format!("failed to spawn systemctl {verb}"))?;
+    let status = crate::process::spawn_interactive(
+        "systemctl",
+        &crate::process::args(&["--user", verb, unit.as_str()]),
+    )
+    .with_context(|| format!("failed to spawn systemctl {verb}"))?;
     if !status.success() {
         anyhow::bail!("systemctl --user {verb} {unit} failed ({status})");
     }
@@ -279,16 +287,17 @@ pub fn is_unit_enabled(name: &str) -> bool {
     if !is_available() {
         return false;
     }
-    Command::new("systemctl")
-        .args([
+    crate::process::spawn_interactive(
+        "systemctl",
+        &crate::process::args(&[
             "--user",
             "--quiet",
             "is-enabled",
             &format!("{name}.service"),
-        ])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        ]),
+    )
+    .map(|s| s.success())
+    .unwrap_or(false)
 }
 
 /// Check whether a unit is in the failed state.
@@ -296,10 +305,11 @@ pub fn is_unit_failed(name: &str) -> bool {
     if !is_available() {
         return false;
     }
-    Command::new("systemctl")
-        .args(["--user", "is-failed", &format!("{name}.service")])
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "failed")
-        .unwrap_or(false)
+    crate::process::run_piped(
+        "systemctl",
+        &crate::process::args(&["--user", "is-failed", &format!("{name}.service")]),
+    )
+    .ok()
+    .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "failed")
+    .unwrap_or(false)
 }

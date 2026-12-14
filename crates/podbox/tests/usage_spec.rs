@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Usage-RS metadata and help-tree coverage.
 
 use std::ffi::OsStr;

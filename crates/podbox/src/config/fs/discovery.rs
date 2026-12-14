@@ -42,7 +42,7 @@ pub fn find_definition() -> Option<PathBuf> {
                 configs[0].display()
             ));
         }
-        return Some(configs.into_iter().next().unwrap());
+        return configs.into_iter().next();
     }
 
     None

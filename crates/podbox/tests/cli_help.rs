@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! PR 1 (CLI experience): help ordering/grouping, aliases, hidden internals.
 //!
 //! These tests exercise only parser/help behavior (`--help`, subcommand

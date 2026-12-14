@@ -134,8 +134,8 @@ export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; 
   // Entry order within each array is the panel's long-standing visual order
   // for that section; bespoke sections (xdg-dir cycler, allowed_schemes tag
   // input, host-exec allowlist editor and the host-exec enabled switch —
-  // the latter two keys have no FIELDS entry and the engine serves no
-  // default for them in schema_defs.rs) stay hand-written in place below.
+  // allowed_schemes and host_exec.enabled have no FIELDS entries and
+  // schema_defs.rs serves no default for either) stay hand-written below.
   const mainFields: SchemaFieldProps[] = [
     {
       field: fieldByPath('integration.wayland'),
@@ -622,9 +622,11 @@ export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; 
         <SchemaField key={entry.field.stateKey} {...entry} />
       ))}
     </div>
-    {/* integration.xdg_open.allowed_schemes has no FIELDS entry (it is the
-        table-form sibling of the boolean xdg_open, and the engine serves no
-        default for it in schema_defs.rs), so this tag input stays direct. */}
+    {/* integration.xdg_open.allowed_schemes has no FIELDS entry: it is the
+        table-form sibling of the boolean xdg_open (XdgOpenConfig is a
+        bool-or-table shape), configShape emits the table only for a
+        non-default scheme list, and schema_defs.rs serves no default or
+        variants for it — so this tag input stays direct. */}
     {intXdgOpen && (
       <StudioTagInput
         label="Allowed URI Schemes"
@@ -704,9 +706,11 @@ export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; 
     </div>
   </div>
 
-  {/* Host exec — integration.host_exec.enabled has no FIELDS entry and the
-      engine serves no default for it in schema_defs.rs (only host_exec.cwd),
-      so its switch stays direct; the allowlist editor below stays bespoke too. */}
+  {/* Host exec — integration.host_exec.enabled has no FIELDS entry:
+      schema_defs.rs serves a default (and variants) only for
+      host_exec.cwd, not for enabled, and configShape emits the whole
+      [integration.host_exec] table only when enabled — so its switch
+      stays direct; the allowlist editor below stays bespoke too. */}
   <div className="pt-2 border-t border-[var(--border)] space-y-3">
     <StudioSwitch
       id="host-exec-enabled"

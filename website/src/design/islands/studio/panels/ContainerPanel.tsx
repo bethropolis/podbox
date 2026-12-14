@@ -281,8 +281,12 @@ export function ContainerPanel({ st, errorMap }: { st: ContainerPanelProps; erro
       )}
     </div>
 
-    {/* container.env.forward has no FIELDS entry (the engine serves no
-        default for it in schema_defs.rs), so this tag input stays direct. */}
+    {/* container.env.forward has no FIELDS entry: schema_defs.rs serves
+        no default for it, and the Rust type is a `forward: Vec<String>`
+        beside the flattened [container.env] value map
+        (ContainerEnvConfig), emitted by configShape only when non-empty
+        and imported by parseImport's bespoke env pass — so this tag
+        input stays direct. */}
     <StudioTagInput
       label={
         <div className="flex items-center">

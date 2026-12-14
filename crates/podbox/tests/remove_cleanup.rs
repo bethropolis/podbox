@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! `podbox remove` must keep working on definitions that no longer
 //! validate, and must not spray config diagnostics while scanning (`list`,
 //! `stop --all`). Removal deletes state known by name; a legacy definition

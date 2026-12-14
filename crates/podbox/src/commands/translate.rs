@@ -72,10 +72,7 @@ fn translate_prefix<'a>(
             }
         }
     }
-    let (_, (prefix, replacement)) = match best {
-        Some((d, p, r)) => (d, (p, r)),
-        None => return None,
-    };
+    let (_, prefix, replacement) = best?;
     match path.strip_prefix(prefix) {
         Ok(rel) if !rel.as_os_str().is_empty() => {
             Some(replacement.join(rel).to_string_lossy().into_owned())

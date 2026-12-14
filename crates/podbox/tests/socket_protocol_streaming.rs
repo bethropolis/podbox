@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Streaming host-exec capability, output framing, and compatibility tests.
 
 #[path = "support/socket_protocol.rs"]

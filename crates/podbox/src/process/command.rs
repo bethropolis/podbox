@@ -5,8 +5,7 @@ use std::process::{Command, ExitStatus, Output};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
+use rustix::process::{Pid, Signal, kill_process};
 
 /// Number of child spawns observed while timing is enabled
 /// (`PODBOX_TIMING=1`, see [`set_timing_enabled`]). Zero-cost when timing
@@ -103,6 +102,10 @@ pub fn args<S: AsRef<str>>(items: &[S]) -> Vec<OsString> {
 ///
 /// Uses `CommandExt::exec()` so the shell gets a real TTY.
 /// On success this function never returns; on failure it returns an error.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "process/ is the sanctioned spawn home (AGENTS.md); raw Command::new is confined to this module"
+)]
 pub fn exec_replace(bin: &str, args: &[OsString]) -> anyhow::Error {
     let mut cmd = Command::new(bin);
     cmd.args(args);
@@ -111,6 +114,10 @@ pub fn exec_replace(bin: &str, args: &[OsString]) -> anyhow::Error {
 }
 
 /// Run a command, capturing stdout and stderr.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "process/ is the sanctioned spawn home (AGENTS.md); raw Command::new is confined to this module"
+)]
 pub fn run_piped(bin: &str, args: &[OsString]) -> anyhow::Result<Output> {
     let started = Instant::now();
     let output = Command::new(bin)
@@ -128,6 +135,10 @@ pub fn run_piped(bin: &str, args: &[OsString]) -> anyhow::Result<Output> {
 /// Returns the exit status without judging it. Mutating callers should use
 /// [`spawn_interactive_checked`]; this stays for callers that pass the status
 /// on (for example `enter`, which forwards the shell's exit code).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "process/ is the sanctioned spawn home (AGENTS.md); raw Command::new is confined to this module"
+)]
 pub fn spawn_interactive(bin: &str, args: &[OsString]) -> anyhow::Result<ExitStatus> {
     let started = Instant::now();
     let status = Command::new(bin).args(args).status()?;
@@ -209,6 +220,10 @@ fn status_text(status: ExitStatus) -> String {
 /// (verbose mode) lines are also echoed to our stdout so long operations
 /// stream live; otherwise output is captured silently and the caller shows a
 /// tail from the log on failure.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "process/ is the sanctioned spawn home (AGENTS.md); raw Command::new is confined to this module"
+)]
 pub fn run_with_log(
     bin: &str,
     args: &[OsString],
@@ -223,8 +238,14 @@ pub fn run_with_log(
         .spawn()
         .map_err(|e| anyhow::Error::new(e).context(format!("failed to execute {bin}")))?;
 
-    let mut out = child.stdout.take().expect("stdout piped");
-    let mut err = child.stderr.take().expect("stderr piped");
+    let mut out = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("stdout was not piped"))?;
+    let mut err = child
+        .stderr
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("stderr was not piped"))?;
     let mut log_out = log.try_clone()?;
     let mut log_err = log.try_clone()?;
 
@@ -267,6 +288,10 @@ fn tee_stream<R: io::Read, W: io::Write>(src: &mut R, dst: &mut W, to_stderr: bo
 /// Run a command with a timeout, capturing stdout and stderr.
 ///
 /// The child process receives SIGKILL after `timeout` if it has not exited.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "process/ is the sanctioned spawn home (AGENTS.md); raw Command::new is confined to this module"
+)]
 pub fn run_piped_timeout(
     bin: &str,
     args: &[OsString],
@@ -288,6 +313,10 @@ pub fn run_piped_timeout(
 /// Unlike `run_piped_timeout`, this sends SIGTERM first with a 5-second
 /// grace period before SIGKILL, giving well-behaved processes a chance
 /// to clean up.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "process/ is the sanctioned spawn home (AGENTS.md); raw Command::new is confined to this module"
+)]
 pub fn spawn_interactive_timeout(
     bin: &str,
     args: &[OsString],
@@ -321,13 +350,13 @@ fn spawn_interactive_timeout_cmd(
     };
     let started = Instant::now();
     let mut child = cmd.spawn()?;
-    let pid = Pid::from_raw(child.id().cast_signed());
+    let pid = Pid::from_child(&child);
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         if rx.recv_timeout(timeout).is_err() {
-            let _ignored = kill(pid, Signal::SIGTERM); // best effort: escalating teardown; the child may already have exited
+            let _ignored = kill_process(pid, Signal::TERM); // best effort: escalating teardown; the child may already have exited
             std::thread::sleep(Duration::from_secs(5));
-            let _ignored = kill(pid, Signal::SIGKILL); // best effort: teardown kill; the child may already have exited and wait() reaps it
+            let _ignored = kill_process(pid, Signal::KILL); // best effort: teardown kill; the child may already have exited and wait() reaps it
         }
     });
     let status = child.wait()?;
@@ -385,10 +414,7 @@ mod tests {
 
     #[test]
     fn signal_exit_maps_to_shell_convention() {
-        let status = Command::new("sh")
-            .args(["-c", "kill -TERM $$"])
-            .status()
-            .unwrap();
+        let status = spawn_interactive("sh", &args(&["-c", "kill -TERM $$"])).unwrap();
         assert_eq!(exit_code_of(status), 143);
     }
 

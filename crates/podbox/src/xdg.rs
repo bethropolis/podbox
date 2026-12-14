@@ -1,9 +1,6 @@
 use std::path::PathBuf;
 
 #[cfg(feature = "cli")]
-use std::process::Command;
-
-#[cfg(feature = "cli")]
 use anyhow::Result;
 
 #[cfg(feature = "cli")]
@@ -71,7 +68,9 @@ fn resolve_dir(value: &XdgDirValue, xdg_name: &str, fallback_name: &str) -> Opti
     let read_write = value.is_read_write();
 
     // Try xdg-user-dir
-    if let Ok(output) = Command::new("xdg-user-dir").arg(xdg_name).output() {
+    if let Ok(output) =
+        crate::process::run_piped("xdg-user-dir", &crate::process::args(&[xdg_name]))
+    {
         let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
         if !path.is_empty() && path != home_dir_str() {
             let p = PathBuf::from(path);

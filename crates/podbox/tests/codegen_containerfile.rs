@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Containerfile codegen (the `podbox build` layer)
 //! Split out of the former monolithic `codegen_tests.rs`.
 

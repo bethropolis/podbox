@@ -1,9 +1,10 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! V2 fd-passing and TTY host-exec protocol tests.
 
 #[path = "support/socket_protocol.rs"]
 mod socket_protocol;
 
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,13 +18,21 @@ fn hello_fds() -> GuestMessage {
     hello(&[CAP_HOST_EXEC, CAP_HOST_EXEC_FDS])
 }
 
+/// The connection handler runs in-process under libtest, where
+/// `current_exe` is this test binary rather than the `podbox` binary that
+/// carries the `internal-tty-exec` helper; point the tty path at the real
+/// one.
+fn use_real_tty_helper() {
+    podbox::socket_host::set_tty_helper_exe(env!("CARGO_BIN_EXE_podbox").into());
+}
+
 /// Serialize a `HostExecV2` frame and send it with descriptors attached,
 /// exactly the way the guest shim does.
 fn send_v2_with_fds(c: &mut UnixStream, msg: &GuestMessage, fds: &[OwnedFd]) {
     let mut wire = Vec::new();
     write_frame(&mut wire, msg).unwrap();
-    let raws: Vec<RawFd> = fds.iter().map(AsRawFd::as_raw_fd).collect();
-    podbox::protocol::sysutil::send_bytes_with_fds(c, &[&wire], &raws).unwrap();
+    let borrowed: Vec<BorrowedFd<'_>> = fds.iter().map(AsFd::as_fd).collect();
+    podbox::protocol::sysutil::send_bytes_with_fds(c, &[&wire], &borrowed).unwrap();
 }
 
 /// A `HostExecV2` request with plain bodies.
@@ -89,8 +98,8 @@ fn pty_pair() -> (OwnedFd, [OwnedFd; 3]) {
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
     unlockpt(&master).unwrap();
     let slave = ioctl_tiocgptpeer(&master, OpenptFlags::RDWR).unwrap();
-    let slave2 = nix::unistd::dup(&slave).unwrap();
-    let slave3 = nix::unistd::dup(&slave).unwrap();
+    let slave2 = rustix::io::dup(&slave).unwrap();
+    let slave3 = rustix::io::dup(&slave).unwrap();
     (master, [slave, slave2, slave3])
 }
 
@@ -100,11 +109,7 @@ fn pty_pair() -> (OwnedFd, [OwnedFd; 3]) {
 fn drain_master(master: OwnedFd) -> String {
     use std::fs::File;
     use std::io::Read;
-    nix::fcntl::fcntl(
-        &master,
-        nix::fcntl::FcntlArg::F_SETFL(nix::fcntl::OFlag::O_NONBLOCK),
-    )
-    .unwrap();
+    rustix::fs::fcntl_setfl(&master, rustix::fs::OFlags::NONBLOCK).unwrap();
     let mut master_file = File::from(master);
     let mut out = Vec::new();
     let mut chunk = [0u8; 256];
@@ -445,6 +450,7 @@ fn vfs_refused_without_the_fds_capability() {
 /// the child's output flows out of the master — no protocol copy.
 #[test]
 fn host_exec_v2_tty_runs_the_child_on_a_pty() {
+    use_real_tty_helper();
     let mut cfg = fds_config();
     cfg.integration
         .host_exec
@@ -483,6 +489,7 @@ fn host_exec_v2_tty_runs_the_child_on_a_pty() {
 #[test]
 fn host_exec_v2_tty_sessions_are_never_time_limited() {
     use std::os::unix::fs::PermissionsExt;
+    use_real_tty_helper();
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("linger.sh");
     std::fs::write(&script, "#!/bin/sh\nsleep 2\n").unwrap();

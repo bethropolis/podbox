@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Phase-1 spike for the Usage-RS 7.5.0 migration.
 //!
 //! This is deliberately independent of Podbox's production `Cli`. It pins

@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Runtime recovery contracts for containers left in Podman's `removing`
 //! state after systemd kills a stop before cleanup finishes.
 

@@ -1,3 +1,8 @@
+//! Build scripts panic on setup failure by design (cargo surfaces the
+//! failure message); the workspace unwrap/expect/command lints would
+//! only obscure that, so they are allowed here.
+#![allow(clippy::disallowed_methods, clippy::unwrap_used, clippy::expect_used)]
+
 fn main() {
     let version = std::env::var("PODBOX_VERSION")
         .ok()

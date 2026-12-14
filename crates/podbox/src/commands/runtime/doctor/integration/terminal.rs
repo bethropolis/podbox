@@ -70,15 +70,12 @@ pub(crate) fn check_terminal(config: &Config) -> Vec<Check> {
 
 fn check_terminfo(config: &Config) -> Check {
     let name = config.container.name.as_str();
-    let term = match std::env::var("TERM") {
-        Ok(term) if !term.is_empty() => term,
-        _ => {
-            return Check::new(
-                "TERM terminfo",
-                "warn",
-                "host TERM is not set — cannot verify the container terminfo entry",
-            );
-        }
+    let Some(term) = std::env::var("TERM").ok().filter(|term| !term.is_empty()) else {
+        return Check::new(
+            "TERM terminfo",
+            "warn",
+            "host TERM is not set — cannot verify the container terminfo entry",
+        );
     };
     if term == "dumb" {
         return Check::new(

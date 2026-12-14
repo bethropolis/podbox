@@ -395,8 +395,10 @@ pub(crate) fn handle_connection(
                     // always has its handler on this path.
                     if state.was_socket_activated {
                         audit_event(&state.container_name, cap, action, "ok", started, &cmd_name);
-                        let pid = nix::unistd::Pid::this();
-                        if nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM).is_err() {
+                        let pid = rustix::process::getpid();
+                        if rustix::process::kill_process(pid, rustix::process::Signal::TERM)
+                            .is_err()
+                        {
                             tracing::warn!(
                                 "idle shutdown: SIGTERM delivery failed; exiting directly"
                             );

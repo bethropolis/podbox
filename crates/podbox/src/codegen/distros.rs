@@ -274,10 +274,11 @@ pub fn family_for_config(config: &crate::config::Config) -> DistroFamily {
 }
 
 /// True when stdin is a TTY. Always false off-host (wasm): there is no
-/// controlling terminal, and the `nix` dependency is `cli`-gated.
+/// controlling terminal, and the `rustix` dependency is `cli`-gated.
 #[cfg(feature = "cli")]
 pub fn is_tty() -> bool {
-    nix::unistd::isatty(std::io::stdin()).unwrap_or(false)
+    use std::os::fd::AsFd;
+    rustix::termios::isatty(std::io::stdin().as_fd())
 }
 
 #[cfg(not(feature = "cli"))]

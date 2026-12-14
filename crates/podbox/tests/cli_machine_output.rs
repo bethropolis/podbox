@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Machine-readable JSON/NDJSON output and structured error contracts.
 
 mod support;

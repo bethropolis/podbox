@@ -95,6 +95,10 @@ pub struct Config {
 }
 
 impl Config {
+    #[expect(
+        clippy::expect_used,
+        reason = "invariant: EMBEDDED_DEFAULT is this crate's own shipped default config; a parse failure here is a build-time bug, not user input"
+    )]
     pub fn embedded() -> Config {
         Self::parse(EMBEDDED_DEFAULT).expect("embedded default is valid TOML")
     }
@@ -109,6 +113,10 @@ impl Config {
     ///
     /// Not the config's file name: `work.toml` may set `name = "dev"`, and the
     /// runtime name is the one that must be used everywhere after load.
+    #[expect(
+        clippy::expect_used,
+        reason = "invariant: container.name is validated when a Config is loaded (see comment in body)"
+    )]
     pub fn runtime_name(&self) -> ContainerName {
         // `container.name` is validated when a `Config` is loaded
         // (`Config::parse`/`load` run validation, and derived project

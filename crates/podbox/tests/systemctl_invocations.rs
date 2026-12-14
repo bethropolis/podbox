@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! `systemctl` invocation-count contracts.
 //!
 //! `reset_failed` used to spawn one `systemctl` process per unit (six

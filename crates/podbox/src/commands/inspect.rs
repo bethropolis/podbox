@@ -40,12 +40,12 @@ pub fn run_inspect(
                     let display = env.wayland_display.as_deref().ok_or_else(|| {
                         anyhow::anyhow!("x11 requires an active WAYLAND_DISPLAY on the host")
                     })?;
+                    let deps = deps.ok_or_else(|| {
+                        anyhow::anyhow!("x11 dependency resolution returned no dependencies")
+                    })?;
                     Some(quadlet::generate_x11_service(
                         config,
-                        &deps
-                            .expect("x11 dependency resolution returned no dependencies")
-                            .satellite
-                            .to_string_lossy(),
+                        &deps.satellite.to_string_lossy(),
                         &quadlet::wayland_socket_path(config, display, &config.container.name),
                     ))
                 } else {
@@ -127,14 +127,14 @@ pub fn run_inspect(
                     })?;
                     println!();
                     println!("--- Quadlet ({}-x11.service) ---", config.container.name);
+                    let deps = deps.ok_or_else(|| {
+                        anyhow::anyhow!("x11 dependency resolution returned no dependencies")
+                    })?;
                     println!(
                         "{}",
                         quadlet::generate_x11_service(
                             config,
-                            &deps
-                                .expect("x11 dependency resolution returned no dependencies")
-                                .satellite
-                                .to_string_lossy(),
+                            &deps.satellite.to_string_lossy(),
                             &quadlet::wayland_socket_path(config, display, &config.container.name),
                         )
                     );

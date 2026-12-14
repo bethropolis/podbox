@@ -19,14 +19,16 @@
 //!
 //! Extracted from `runtime.rs` alongside the exec paths that spawn it.
 
-use std::os::fd::AsFd;
-
 use anyhow::Result;
 
 use podbox::codegen::distros;
 
 /// Spawn a background watchdog that terminates the `podman exec` client when the
 /// user's terminal hangs up.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "detached self-spawn with custom stdio (stdin inherited, stdout/stderr null); no process helper spawns detached"
+)]
 pub(super) fn spawn_stdin_watchdog() {
     if !distros::is_tty() {
         return;
@@ -60,9 +62,8 @@ pub(super) fn spawn_stdin_watchdog() {
 ///
 /// Public because `main` dispatches the hidden subcommand to it directly.
 pub fn run_stdin_watchdog(parent_pid: u32) -> Result<()> {
-    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-    use nix::sys::signal::{Signal, kill};
-    use nix::unistd::Pid;
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::process::{Pid, Signal, kill_process};
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
@@ -83,40 +84,43 @@ pub fn run_stdin_watchdog(parent_pid: u32) -> Result<()> {
     let Ok(raw_pid) = i32::try_from(parent_pid) else {
         std::process::exit(1);
     };
-    let parent_pid = Pid::from_raw(raw_pid);
+    let Some(parent_pid) = Pid::from_raw(raw_pid) else {
+        std::process::exit(1);
+    };
 
-    let Ok(parent_fd) = podbox::process::open_pidfd(parent_pid.as_raw()) else {
+    let Ok(parent_fd) = podbox::process::open_pidfd(parent_pid.as_raw_pid()) else {
         std::process::exit(1);
     };
 
     let stdin = std::io::stdin();
     let mut fds = [
-        nix::poll::PollFd::new(stdin.as_fd(), PollFlags::POLLHUP | PollFlags::POLLERR),
-        PollFd::new(parent_fd.as_fd(), PollFlags::POLLIN),
+        PollFd::new(&stdin, PollFlags::HUP | PollFlags::ERR),
+        PollFd::new(&parent_fd, PollFlags::IN),
     ];
+    // 30 s tick: long enough to idle cheaply, short enough that a missed
+    // wakeup cannot strand the session open-endedly.
+    let tick = Timespec {
+        tv_sec: 30,
+        tv_nsec: 0,
+    };
 
     loop {
-        match poll(&mut fds, PollTimeout::from(Some(30_000u16))) {
+        match poll(&mut fds, Some(&tick)) {
             Ok(0) => {}
-            Err(nix::errno::Errno::EINTR) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => std::process::exit(1),
             Ok(_) => {
-                let parent_events = fds[1].revents().unwrap_or(PollFlags::empty());
-                if parent_events.contains(PollFlags::POLLIN)
-                    || parent_events.contains(PollFlags::POLLHUP)
-                    || parent_events.contains(PollFlags::POLLERR)
-                {
+                let parent_events = fds[1].revents();
+                if parent_events.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR) {
                     // Parent exited — nothing left to watch.
                     std::process::exit(0);
                 }
 
-                let stdin_events = fds[0].revents().unwrap_or(PollFlags::empty());
-                if stdin_events.contains(PollFlags::POLLHUP)
-                    || stdin_events.contains(PollFlags::POLLERR)
-                {
-                    let _ignored = kill(parent_pid, Signal::SIGTERM); // best effort: escalating teardown of the parent; it may already have exited
+                let stdin_events = fds[0].revents();
+                if stdin_events.intersects(PollFlags::HUP | PollFlags::ERR) {
+                    let _ignored = kill_process(parent_pid, Signal::TERM); // best effort: escalating teardown of the parent; it may already have exited
                     std::thread::sleep(std::time::Duration::from_secs(2));
-                    let _ignored = kill(parent_pid, Signal::SIGKILL); // best effort: escalating teardown of the parent; it may already have exited
+                    let _ignored = kill_process(parent_pid, Signal::KILL); // best effort: escalating teardown of the parent; it may already have exited
                     std::process::exit(0);
                 }
             }

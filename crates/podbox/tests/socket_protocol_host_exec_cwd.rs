@@ -1,9 +1,10 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! V2 host-exec working-directory mapping, fallback, and refusal tests.
 
 #[path = "support/socket_protocol.rs"]
 mod socket_protocol;
 
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
@@ -25,8 +26,8 @@ fn hello_fds() -> GuestMessage {
 fn send_v2_with_fds(c: &mut UnixStream, msg: &GuestMessage, fds: &[OwnedFd]) {
     let mut wire = Vec::new();
     write_frame(&mut wire, msg).unwrap();
-    let raws: Vec<RawFd> = fds.iter().map(AsRawFd::as_raw_fd).collect();
-    podbox::protocol::sysutil::send_bytes_with_fds(c, &[&wire], &raws).unwrap();
+    let borrowed: Vec<BorrowedFd<'_>> = fds.iter().map(AsFd::as_fd).collect();
+    podbox::protocol::sysutil::send_bytes_with_fds(c, &[&wire], &borrowed).unwrap();
 }
 
 /// A pipe whose read end the child will take as one of its stdio fds.

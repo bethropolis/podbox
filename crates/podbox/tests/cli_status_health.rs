@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Container inventory formatting and doctor health-report contracts.
 
 mod support;

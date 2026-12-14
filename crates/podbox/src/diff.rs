@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::process::Command;
 
 use anyhow::Result;
 use serde::Serialize;
@@ -86,14 +85,9 @@ fn query_cmd(manager: PackageManager) -> (&'static str, &'static [&'static str])
 
 fn query_packages(name: &str, username: &str, manager: PackageManager) -> Result<String> {
     let (cmd, args) = query_cmd(manager);
-    let output = Command::new("podman")
-        .arg("exec")
-        .arg("-u")
-        .arg(username)
-        .arg(name)
-        .arg(cmd)
-        .args(args)
-        .output()?;
+    let mut exec_argv = crate::process::args(&["exec", "-u", username, name, cmd]);
+    exec_argv.extend(crate::process::args(args));
+    let output = crate::process::run_piped("podman", &exec_argv)?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

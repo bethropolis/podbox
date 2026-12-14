@@ -1,4 +1,4 @@
-use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
@@ -25,6 +25,18 @@ pub use cwd_map::CwdMap;
 use conn::handle_connection;
 use monitor::listen_fd;
 use sessions::peer_is_in_host_userns;
+
+/// Name the binary that provides the `internal-tty-exec` helper used for
+/// tty host-exec children.
+///
+/// The daemon normally re-execs its own binary. In-process tests run the
+/// connection handler inside the libtest harness, where `current_exe` has
+/// no helper entry point, so they point this at the real `podbox` binary.
+/// The first call wins; production never calls this.
+#[doc(hidden)]
+pub fn set_tty_helper_exe(exe: std::path::PathBuf) {
+    handlers::set_tty_helper_exe(exe);
+}
 
 /// Maximum consecutive failed negotiations (bad hello, unauthenticated
 /// privileged message, malformed frame) before the connection is dropped.
@@ -358,14 +370,12 @@ pub fn run(socket_path: &Path, config: &Config, container_name: &str) -> anyhow:
     let was_socket_activated = activation_fd.is_some();
     let listener = match activation_fd {
         Some(fd) => {
-            // SAFETY: `fd` comes from systemd's `LISTEN_FDS` activation
-            // protocol: the user manager hands over ownership of a valid
-            // listening socket fd, which this process must adopt exactly
-            // once. No safe wrapper exists for externally-sourced fds.
+            // `adopt_listen_fd` validates the activation fd (fd >= 3,
+            // `LISTEN_PID` naming this process, socket + listening) before
+            // taking ownership; see its SAFETY note in `process::fds`.
+            let listener = crate::process::adopt_listen_fd(fd)?;
             // `set_cloexec` runs before any child is spawned, so host-exec
             // commands, `xdg-open` and `wl-copy` never inherit the listener.
-            #[expect(unsafe_code, reason = "adopting systemd listener fd; see SAFETY above")]
-            let listener = unsafe { UnixListener::from_raw_fd(fd) };
             crate::process::set_cloexec(listener.as_fd())?;
             listener
         }
@@ -956,6 +966,10 @@ mod tests {
     // ── streaming host-exec helper tests ──
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test spawns real sh children to observe signal exits; assert_cmd cannot produce a signal-killed child status"
+    )]
     fn signal_death_maps_to_the_shell_convention() {
         use super::handlers::exit_code_and_signal;
         let killed = std::process::Command::new("sh")
@@ -974,6 +988,10 @@ mod tests {
     /// passes the cap, and the guest gets a truncation note plus a failure
     /// status instead of unbounded frames.
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test needs a live chatty child (`yes`) handed to stream_child_output; no process helper returns an unwaited Child"
+    )]
     fn output_cap_kills_a_chatty_child_and_reports_truncation() {
         use super::handlers::stream_child_output;
         let (mut server, mut client) = socket_pair();

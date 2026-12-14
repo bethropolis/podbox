@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Desktop notification, URI-opening, and clipboard integration tests.
 
 #[path = "support/socket_protocol.rs"]

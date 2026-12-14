@@ -3,8 +3,6 @@
 //!
 //! Extracted verbatim from `systemd.rs`.
 
-use std::process::Command;
-
 use anyhow::{Context, Result};
 
 /// Parsed status of a systemd unit.
@@ -19,20 +17,16 @@ pub struct UnitStatus {
 
 /// Query systemd unit properties via `systemctl --user show`.
 pub(crate) fn query_unit_status(name: &str) -> Result<UnitStatus> {
-    let mut cmd = Command::new("systemctl");
-    cmd.args([
-        "--user",
-        "show",
-        &format!("{name}.service"),
-        "--property=LoadState,ActiveState,SubState,LoadError,NeedDaemonReload",
-    ]);
-    let output = cmd
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .context("failed to spawn systemctl show")?
-        .wait_with_output()
-        .context("systemctl show failed")?;
+    let output = crate::process::run_piped(
+        "systemctl",
+        &crate::process::args(&[
+            "--user",
+            "show",
+            &format!("{name}.service"),
+            "--property=LoadState,ActiveState,SubState,LoadError,NeedDaemonReload",
+        ]),
+    )
+    .context("failed to spawn systemctl show")?;
 
     if !output.status.success() && output.stdout.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -45,9 +39,8 @@ pub(crate) fn query_unit_status(name: &str) -> Result<UnitStatus> {
 fn parse_unit_show(raw: &str) -> UnitStatus {
     let mut status = UnitStatus::default();
     for line in raw.lines() {
-        let (key, value) = match line.split_once('=') {
-            Some(kv) => kv,
-            None => continue,
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
         };
         match key {
             "LoadState" => status.load_state = value.to_string(),
@@ -66,23 +59,19 @@ pub(crate) fn journal_tail(name: &str, n: u32) -> Result<String> {
     if which::which("journalctl").is_err() {
         anyhow::bail!("journalctl not available");
     }
-    let mut cmd = Command::new("journalctl");
-    cmd.args([
-        "--user",
-        "-u",
-        &format!("{name}.service"),
-        "-n",
-        &n.to_string(),
-        "--no-pager",
-        "--output=short",
-    ]);
-    let output = cmd
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .context("failed to spawn journalctl")?
-        .wait_with_output()
-        .context("journalctl failed")?;
+    let output = crate::process::run_piped(
+        "journalctl",
+        &crate::process::args(&[
+            "--user",
+            "-u",
+            &format!("{name}.service"),
+            "-n",
+            &n.to_string(),
+            "--no-pager",
+            "--output=short",
+        ]),
+    )
+    .context("failed to spawn journalctl")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

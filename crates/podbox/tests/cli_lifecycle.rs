@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Lifecycle planning, entry guards, and watch stream contracts.
 
 mod support;

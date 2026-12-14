@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::process::Command;
 use std::sync::Mutex;
 
 use crate::error::PodboxError;
@@ -34,23 +33,25 @@ fn parse_version_string(s: &str) -> PodmanVersion {
 }
 
 pub fn podman_version() -> anyhow::Result<PodmanVersion> {
-    let mut cache = PODMAN_VERSION.lock().unwrap();
+    let mut cache = PODMAN_VERSION.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref ver) = *cache {
         return Ok(ver.clone());
     }
 
     // Prefer structured output from `podman version -f` (more reliable
     // across distro packaging, e.g. Debian epoch suffixes).
-    let structured = Command::new("podman")
-        .args(["version", "-f", "{{.Client.Version}}"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success());
+    let structured = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&["version", "-f", "{{.Client.Version}}"]),
+    )
+    .ok()
+    .filter(|o| o.status.success());
     let version_str = match structured {
         Some(ref output) => String::from_utf8_lossy(&output.stdout).trim().to_string(),
         None => {
             // Fallback: parse `podman --version` (e.g. "podman version 5.3.0")
-            let output = Command::new("podman").args(["--version"]).output()?;
+            let output =
+                crate::process::run_piped("podman", &crate::process::args(&["--version"]))?;
             let stdout = String::from_utf8_lossy(&output.stdout);
             stdout.split_whitespace().last().unwrap_or("").to_string()
         }
@@ -66,7 +67,7 @@ pub fn podman_version() -> anyhow::Result<PodmanVersion> {
     reason = "test-only stub for unit tests that need a fixed podman version"
 )]
 pub(crate) fn set_test_version(ver: PodmanVersion) {
-    let mut cache = PODMAN_VERSION.lock().unwrap();
+    let mut cache = PODMAN_VERSION.lock().unwrap_or_else(|e| e.into_inner());
     *cache = Some(ver);
 }
 
@@ -692,24 +693,24 @@ fn record_container_facts(name: &str, id: &str, started_at: Option<String>) {
 
 /// Check whether a local image tag exists.
 pub fn image_exists(tag: &str) -> anyhow::Result<bool> {
-    let output = std::process::Command::new("podman")
-        .args(["image", "exists", tag])
-        .output()?;
+    let output =
+        crate::process::run_piped("podman", &crate::process::args(&["image", "exists", tag]))?;
     Ok(output.status.success())
 }
 
 /// Fetch OCI labels for a local image.
 pub fn image_labels(tag: &str) -> anyhow::Result<std::collections::HashMap<String, String>> {
-    let output = std::process::Command::new("podman")
-        .args([
+    let output = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&[
             "inspect",
             "--type",
             "image",
             "--format",
             "{{json .Labels}}",
             tag,
-        ])
-        .output()?;
+        ]),
+    )?;
     if !output.status.success() {
         return Ok(std::collections::HashMap::new());
     }
@@ -742,17 +743,18 @@ fn is_unknown_container_error(stderr: &str) -> bool {
 /// Read the state from `podman ps -a`, which can still see a container whose
 /// libpod metadata is too damaged for `podman inspect`.
 fn listed_container_state(name: &str) -> Option<ContainerState> {
-    let output = Command::new("podman")
-        .args([
+    let output = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&[
             "ps",
             "-a",
             "--filter",
             &format!("name=^{name}$"),
             "--format",
             "{{.State}}",
-        ])
-        .output()
-        .ok()?;
+        ]),
+    )
+    .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -768,9 +770,10 @@ fn listed_container_state(name: &str) -> Option<ContainerState> {
 /// Used only for transient `removing`/`dead` states. The container is
 /// ephemeral; the home and definition are not touched.
 pub fn force_remove_container(name: &str) -> anyhow::Result<()> {
-    let output = Command::new("podman")
-        .args(["rm", "-f", "--ignore", name])
-        .output()?;
+    let output = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&["rm", "-f", "--ignore", name]),
+    )?;
     if output.status.success() {
         return Ok(());
     }
@@ -927,16 +930,17 @@ pub fn query_state(name: &str) -> anyhow::Result<ContainerState> {
     // Go time string (`2006-01-02 15:04:05 -0700 MST`) would shred into
     // several fields and silently lose the tail that distinguishes
     // restarts seconds apart.
-    let output = Command::new("podman")
-        .args([
+    let output = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&[
             "inspect",
             "--type",
             "container",
             "--format",
             "{{.State.Status}} {{.Id}} {{json .State.StartedAt}}",
             name,
-        ])
-        .output()?;
+        ]),
+    )?;
 
     // Gather facts in the fallback order `derive_state` encodes; each
     // source is consulted only when every earlier one failed to answer,
@@ -950,21 +954,27 @@ pub fn query_state(name: &str) -> anyhow::Result<ContainerState> {
             facts.ps_state = listed_container_state(name);
             if facts.ps_state.is_none() {
                 // Fallback: check systemd for Quadlet-managed containers
-                if let Ok(sys) = Command::new("systemctl")
-                    .args(["--user", "is-active", &format!("{name}.service")])
-                    .output()
-                {
+                if let Ok(sys) = crate::process::run_piped(
+                    "systemctl",
+                    &crate::process::args(&["--user", "is-active", &format!("{name}.service")]),
+                ) {
                     let active = String::from_utf8_lossy(&sys.stdout).trim().to_string();
                     if active == "active" {
                         // Systemd says active, but verify the podman
                         // container actually exists (see `derive_state`).
-                        facts.ps_quiet_nonempty = Command::new("podman")
-                            .args(["ps", "-q", "--filter", &format!("name=^{name}$")])
-                            .output()
-                            .is_ok_and(|out| {
-                                out.status.success()
-                                    && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
-                            });
+                        facts.ps_quiet_nonempty = crate::process::run_piped(
+                            "podman",
+                            &crate::process::args(&[
+                                "ps",
+                                "-q",
+                                "--filter",
+                                &format!("name=^{name}$"),
+                            ]),
+                        )
+                        .is_ok_and(|out| {
+                            out.status.success()
+                                && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+                        });
                     } else {
                         facts.quadlet_installed = crate::quadlet_install::is_installed(name);
                     }
@@ -1057,10 +1067,11 @@ fn batched_states(names: &[&str]) -> Option<HashMap<String, ContainerState>> {
     }
     // No label filter: codegen sets no podbox label on containers, so
     // the whole list is parsed and matched by name in memory.
-    let output = Command::new("podman")
-        .args(["ps", "-a", "--format", "json"])
-        .output()
-        .ok()?;
+    let output = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&["ps", "-a", "--format", "json"]),
+    )
+    .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -1103,7 +1114,7 @@ fn upgrade_failed_states(states: &mut HashMap<String, ContainerState>) {
         .map(ToString::to_string)
         .collect();
     args.extend(candidates.iter().map(|name| format!("{name}.service")));
-    let Ok(output) = Command::new("systemctl").args(&args).output() else {
+    let Ok(output) = crate::process::run_piped("systemctl", &crate::process::args(&args)) else {
         return;
     };
     if !output.status.success() {
@@ -1199,9 +1210,10 @@ fn ps_state_from_str(raw: &str) -> ContainerState {
 
 /// Get the digest of a built image.
 pub fn image_digest(tag: &str) -> anyhow::Result<String> {
-    let output = Command::new("podman")
-        .args(["inspect", "--format", "{{.Digest}}", tag])
-        .output()?;
+    let output = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&["inspect", "--format", "{{.Digest}}", tag]),
+    )?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1219,9 +1231,10 @@ pub fn image_digest(tag: &str) -> anyhow::Result<String> {
 
     // Locally built images often have no registry digest. Their content
     // address is the next best identity and still detects a replaced tag.
-    let output = Command::new("podman")
-        .args(["inspect", "--format", "{{.Id}}", tag])
-        .output()?;
+    let output = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&["inspect", "--format", "{{.Id}}", tag]),
+    )?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(PodboxError::PodmanInspectFailed {

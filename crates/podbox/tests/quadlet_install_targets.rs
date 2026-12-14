@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Pre-creation of bind-mount targets inside the container home.
 //!
 //! Podman creates a missing bind target as root (host uid 100000 under

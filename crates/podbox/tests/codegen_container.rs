@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Quadlet `.container` unit: core directives
 //! Split out of the former monolithic `codegen_tests.rs`.
 

@@ -1,9 +1,12 @@
 //! Guest sandbox entrypoint: spawn the daemon, drop privileges, and exec.
 
 use std::ffi::CString;
+use std::os::fd::AsFd as _;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
+// The privilege-drop setters stay on nix: rustix 1.1 exposes the getters
+// (`getuid` etc., used below) but no `setuid`/`setgid`/`initgroups`.
 use nix::unistd::{Gid, Uid, initgroups, setgid, setuid};
 
 mod user_setup;
@@ -36,7 +39,7 @@ pub fn run(cmd: &[String]) -> ! {
 
     // If running as root and host info is available, create the user and drop privileges.
     let drop = if let (Some(user), Some(uid), Some(gid)) = (&host_user, host_uid, host_gid) {
-        let is_root = nix::unistd::getuid().is_root();
+        let is_root = rustix::process::getuid().is_root();
         if is_root {
             setup_user(user, uid, gid);
             Some((uid, gid, user.clone()))
@@ -72,7 +75,7 @@ pub fn run(cmd: &[String]) -> ! {
         std::process::exit(1);
     }
 
-    let is_tty = nix::unistd::isatty(std::io::stdin()).unwrap_or(false);
+    let is_tty = rustix::termios::isatty(std::io::stdin().as_fd());
 
     // Environment for the exec'd shell/command. Applied via the spawned
     // process instead of process-global `env::set_var`, which is unsafe
@@ -141,9 +144,9 @@ fn drop_privileges(user: &str, uid: u32, gid: u32) -> Result<(), String> {
     setgid(Gid::from_raw(gid)).map_err(|e| format!("setgid({gid}): {e}"))?;
     setuid(Uid::from_raw(uid)).map_err(|e| format!("setuid({uid}): {e}"))?;
     let have = (
-        nix::unistd::getuid().as_raw(),
-        nix::unistd::geteuid().as_raw(),
-        nix::unistd::getgid().as_raw(),
+        rustix::process::getuid().as_raw(),
+        rustix::process::geteuid().as_raw(),
+        rustix::process::getgid().as_raw(),
     );
     if have != (uid, uid, gid) {
         return Err(format!(
@@ -160,7 +163,7 @@ mod tests {
 
     #[test]
     fn failed_privilege_drop_is_an_error_not_a_silent_shell() {
-        if nix::unistd::getuid().is_root() {
+        if rustix::process::getuid().is_root() {
             // As root the drop would succeed and shed our own privileges.
             return;
         }

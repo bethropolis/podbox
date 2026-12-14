@@ -173,11 +173,14 @@ pub fn generate_x11_service(config: &Config, satellite_path: &str, wayland_socke
     } else {
         String::new()
     };
-    let satellite_path = value::word(satellite_path).expect("resolved satellite path is valid");
+    // Codegen is pure and must not panic (it also runs on wasm): a path
+    // `value::word`/`value::raw` rejects (control characters) falls back
+    // to the unescaped string instead of panicking the generator.
+    let satellite_path = value::word(satellite_path).unwrap_or_else(|_| satellite_path.to_string());
     // `%t` is an intentional systemd specifier in the derived socket path;
     // preserve it after escaping any other user-controlled characters.
     let wayland_socket = value::raw(wayland_socket)
-        .expect("resolved Wayland socket is valid")
+        .unwrap_or_else(|_| wayland_socket.to_string())
         .replace("%%t", "%t");
 
     format!(

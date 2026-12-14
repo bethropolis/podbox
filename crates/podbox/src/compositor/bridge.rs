@@ -41,6 +41,11 @@ use super::firewall::{
 /// message of the iteration, which reproduces the old behavior for
 /// unrecognized traffic; leftovers with no carrier stay queued instead of
 /// leaking.
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "invariant: header slices are exactly 4 bytes (guarded by the loop condition) and fd batches are checked non-empty before pop/front"
+)]
 pub(super) fn bridge_loop(
     in_socket: UnixStream,
     out_socket: UnixStream,
@@ -199,6 +204,10 @@ pub(super) fn bridge_loop(
 /// Pop up to `n` descriptors from the earliest non-empty batches,
 /// preserving stream order. Bearers take exactly their declared count;
 /// leftovers stay queued for later bearers or the end-of-read fallback.
+#[expect(
+    clippy::expect_used,
+    reason = "invariant: front batch was just checked to exist and be non-empty"
+)]
 fn pop_n_fd<T>(fd_batches: &mut VecDeque<(usize, Vec<T>)>, n: usize) -> Vec<T> {
     let mut out = Vec::with_capacity(n);
     while out.len() < n {

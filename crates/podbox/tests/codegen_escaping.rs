@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Unit-value escaping: injection resistance and specifier handling.
 //!
 //! Values reaching generated units go through a single writer that rejects

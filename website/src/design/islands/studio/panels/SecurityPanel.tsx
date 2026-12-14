@@ -6,7 +6,6 @@ import {
 } from 'lucide-react';
 import {
   SchemaField,
-  StudioInput,
   StudioSelect,
   STUDIO_FIELD,
   type SchemaFieldProps,
@@ -121,6 +120,28 @@ export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
       id: 'studio-input-security-apparmor',
     },
   ];
+  // 'default' is the Studio's no-token for seccomp (the engine leaves the
+  // key unset), so the entry maps it to the empty input at the SchemaField
+  // site only — state and emission keep the token.
+  const seccompFields: SchemaFieldProps[] = [
+    {
+      field: fieldByPath('security.seccomp'),
+      value: seccomp === 'default' ? '' : seccomp,
+      onChange: (v) => setSeccomp((v as string) || 'default'),
+      label: (
+        <div className="flex items-center">
+          <span>Seccomp Profile</span>
+          <StudioTooltip
+            section="[security]"
+            title="seccomp = &quot;...&quot;"
+            description="Seccomp profile path or unconfined. Empty = podman default."
+          />
+        </div>
+      ),
+      placeholder: 'podman default',
+      id: 'studio-input-security-seccomp',
+    },
+  ];
   const capFields: SchemaFieldProps[] = [
     {
       field: fieldByPath('security.cap_preset'),
@@ -181,24 +202,9 @@ export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
       <SchemaField key={entry.field.stateKey} {...entry} />
     ))}
 
-    {/* Seccomp stays bespoke: 'default' is the Studio's no-token, mapped to
-        an empty input below rather than a plain FIELDS string value. */}
-    <StudioInput
-      label={
-        <div className="flex items-center">
-          <span>Seccomp Profile</span>
-          <StudioTooltip
-            section="[security]"
-            title="seccomp = &quot;...&quot;"
-            description="Seccomp profile path or unconfined. Empty = podman default."
-          />
-        </div>
-      }
-      value={seccomp === 'default' ? '' : seccomp}
-      onChange={(e) => setSeccomp(e.target.value || 'default')}
-      placeholder="podman default"
-      id="studio-input-security-seccomp"
-    />
+    {seccompFields.map((entry) => (
+      <SchemaField key={entry.field.stateKey} {...entry} />
+    ))}
   </div>
 
   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[var(--border)]">

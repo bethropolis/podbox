@@ -1148,7 +1148,6 @@ dependencies = [
 name = "podbox-protocol"
 version = "0.10.0"
 dependencies = [
- "nix",
  "rustix 1.1.4",
  "serde",
  "serde_json",

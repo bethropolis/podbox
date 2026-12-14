@@ -117,6 +117,10 @@ impl HostActions for SystemActions {
         Ok(())
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "wl-copy takes the clipboard text on piped stdin; no process helper writes a child's stdin"
+    )]
     fn clipboard_set(&self, text: &str) -> anyhow::Result<()> {
         let mut child = std::process::Command::new("wl-copy")
             .stdin(std::process::Stdio::piped())
@@ -170,6 +174,10 @@ fn read_host_clipboard(paste_bin: &str) -> anyhow::Result<String> {
 
 /// Run `wl-paste` with the given extra arguments, killing it after
 /// `CLIPBOARD_GET_WAIT` so a wedged compositor cannot pin the connection.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "custom stdio (stdin/stderr null, stdout piped) feeding wait_child_timeout; no helper shapes this spawn"
+)]
 fn run_wl_paste(paste_bin: &str, extra_args: &[&str]) -> anyhow::Result<std::process::Output> {
     let child = std::process::Command::new(paste_bin)
         .args(extra_args)

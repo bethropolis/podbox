@@ -685,8 +685,8 @@ home = "~/x"
         .unwrap();
         cfg.container.home = home.path().to_path_buf();
         let mut env = HostEnv::mock_preview();
-        env.uid = nix::unistd::getuid().as_raw();
-        env.gid = nix::unistd::getgid().as_raw();
+        env.uid = rustix::process::getuid().as_raw();
+        env.gid = rustix::process::getgid().as_raw();
 
         let checks = check_home_ownership(&cfg, &env);
         assert_eq!(checks.len(), 1, "{checks:?}");

@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use nix::fcntl::{Flock, FlockArg};
 
 use crate::codegen::quadlet;
 use crate::config::Config;
@@ -119,14 +118,16 @@ pub fn install_with_ctx(
         );
     }
 
-    // Acquire exclusive install lock (auto-releases on panic/crash via kernel flock)
+    // Acquire exclusive install lock (auto-releases on panic/crash via kernel flock);
+    // holding the locked `File` in `_install_lock` keeps the lock for the scope.
     let _install_lock = {
         let lock_path = context_dir.join(".install.lock");
         drop(std::fs::create_dir_all(&context_dir)); // best effort: pre-create; the create/write that follows surfaces real errors with context
         let file = std::fs::File::create(&lock_path).with_context(|| {
             format!("failed to create install lock at '{}'", lock_path.display())
         })?;
-        Flock::lock(file, FlockArg::LockExclusive).map_err(|(_, e)| e)?
+        file.lock()?;
+        file
     };
 
     // Ensure .flatpak-info is written to the host build directory

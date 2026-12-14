@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! History log output and exported launcher/shim cleanup contracts.
 
 mod support;

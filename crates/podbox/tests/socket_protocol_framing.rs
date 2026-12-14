@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Frame validation, hello deadlines, and session error recovery tests.
 
 #[path = "support/socket_protocol.rs"]

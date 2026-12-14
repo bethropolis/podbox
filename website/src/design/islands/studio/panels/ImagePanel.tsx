@@ -30,9 +30,10 @@ export function ImagePanel({ st, errorMap }: { st: ImagePanelProps; errorMap?: R
   // The preset/custom base toggle, the preset select and the custom base
   // input stay bespoke: preset and custom share one image.base emission
   // (configShape.ts picks by imageType), customImageBase has no FIELDS
-  // entry (image.base is a required key the engine serves no default for
-  // in schema_defs.rs; the image.image FIELDS entry is imagePrebuiltRef,
-  // a different state key), and the RUN editor below is an ordered list.
+  // entry (image.base is a required key — schema_defs.rs deliberately
+  // serves no default for required keys such as image.base and
+  // container.name; the image.image FIELDS entry is imagePrebuiltRef, a
+  // different state key), and the RUN editor below is an ordered list.
   // Only plain FIELDS scalars migrate here.
   const installFields: SchemaFieldProps[] = [
     {

@@ -9,11 +9,16 @@ mod v2;
 pub(in crate::socket_host) use legacy::handle_host_exec;
 #[cfg(test)]
 pub(in crate::socket_host) use legacy::stream_child_output;
+pub(crate) use v2::set_tty_helper_exe;
 pub(in crate::socket_host) use v2::{HostExecV2Request, handle_host_exec_v2};
 
 /// Resolve a host-exec request into a canonical executable path, shared
 /// by the plain and fd-passing paths. `Err` is the guest-facing message,
 /// with the same wording on both paths.
+#[expect(
+    clippy::manual_let_else,
+    reason = "canonicalize failure logs and returns the guest-facing resolution message; a let-else would re-wrap the io error twice"
+)]
 pub(super) fn resolve_host_exec_request(
     config: &IntegrationConfig,
     cmd: &str,

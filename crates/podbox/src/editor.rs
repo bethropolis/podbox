@@ -81,6 +81,10 @@ fn editor_args(name: &str) -> Vec<String> {
 }
 
 /// Open the given file in the editor. Blocks until the editor exits.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "editor carries a resolved PathBuf binary plus shell-split args; spawn_interactive takes a &str program name"
+)]
 pub fn open(editor: &Editor, path: &Path) -> Result<()> {
     let status = std::process::Command::new(&editor.bin)
         .args(&editor.args)

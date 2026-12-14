@@ -1,4 +1,4 @@
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -129,8 +129,10 @@ fn run_with_fds(stream: &mut UnixStream, cmd: &str, args: &[String]) -> i32 {
     if write_frame(&mut wire, &msg).is_err() {
         return 1;
     }
-    let raws: Vec<i32> = triple.iter().map(AsRawFd::as_raw_fd).collect();
-    match crate::protocol::sysutil::send_bytes_with_fds(stream, &[&wire], &raws) {
+    // Borrowed views of the owned triple, held through the send: the
+    // descriptors stay open in `triple` until the drop below.
+    let borrowed: Vec<BorrowedFd<'_>> = triple.iter().map(AsFd::as_fd).collect();
+    match crate::protocol::sysutil::send_bytes_with_fds(stream, &[&wire], &borrowed) {
         Ok(()) => {}
         Err(e) => {
             eprintln!("host-exec: {e}");

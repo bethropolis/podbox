@@ -61,9 +61,16 @@ pub fn run_migrate(opts: MigrateOpts) -> Result<()> {
     let mut migrated_count = 0;
 
     for src in legacy_files {
-        let file_name = src.file_name().unwrap();
+        let file_name = src.file_name().ok_or_else(|| {
+            anyhow::anyhow!("legacy config path {} has no file name", src.display())
+        })?;
         let dst = target_dir.join(file_name);
-        let name_str = src.file_stem().unwrap().to_string_lossy();
+        let name_str = src
+            .file_stem()
+            .ok_or_else(|| {
+                anyhow::anyhow!("legacy config path {} has no file stem", src.display())
+            })?
+            .to_string_lossy();
 
         if dst.exists() && !opts.force {
             ui::warn(&format!(

@@ -4,12 +4,12 @@
 //! exactly once: the built-in guest cannot be rebuilt for users, but its
 //! behaviour tracks the host whenever the helpers agree. Keep this module
 //! free of podbox types — it only touches the standard library plus the
-//! `nix`/`rustix`/`signal-hook` shims, so the wire-pure core of the crate
+//! `rustix`/`signal-hook` shims, so the wire-pure core of the crate
 //! stays usable from wasm targets (this module is compiled out there).
 
 use std::ffi::OsString;
 use std::io::{self, IoSlice};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Child;
@@ -21,7 +21,10 @@ use std::time::Duration;
 /// uid's systemd user-runtime directory. Matches how systemd populates the
 /// variable for user sessions, so the fallback only ever fires outside one.
 pub fn xdg_runtime_dir() -> PathBuf {
-    xdg_runtime_dir_from(|key| std::env::var_os(key), nix::unistd::getuid().as_raw())
+    xdg_runtime_dir_from(
+        |key| std::env::var_os(key),
+        rustix::process::getuid().as_raw(),
+    )
 }
 
 /// Pure core of [`xdg_runtime_dir`]: `lookup("XDG_RUNTIME_DIR")` when set
@@ -66,11 +69,11 @@ pub fn wait_child_timeout(
     child: Child,
     timeout: Duration,
 ) -> std::io::Result<std::process::Output> {
-    let pid = nix::unistd::Pid::from_raw(child.id().cast_signed());
+    let pid = rustix::process::Pid::from_child(&child);
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         if rx.recv_timeout(timeout).is_err() {
-            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL); // best effort: timeout kill; the child may already have exited
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL); // best effort: timeout kill; the child may already have exited
         }
     });
     let output = child.wait_with_output()?;
@@ -86,19 +89,23 @@ pub fn wait_child_timeout(
 /// travel together: when a `HostExecV2` request arrives, the host has the
 /// stdio descriptors before it parses the frame. Retries on `EINTR`.
 ///
-/// The descriptors are `RawFd`s rather than rustix `BorrowedFd`s because
-/// the callers (the guest host-exec interceptor and the host integration
-/// tests) hand over raw values borrowed from owned handles; rustix's
+/// Callers pass borrowed descriptors (typically collected from their owned
+/// handles with `AsFd::as_fd` and held through the call): rustix's
 /// `ScmRights` needs `&[BorrowedFd]`, and minting those from a `RawFd`
-/// requires an unsafe borrow. Until those callers pass borrowed handles,
-/// the send stays on nix (the crate keeps its nix dependency for this and
-/// the uid/kill helpers below in any case).
-pub fn send_bytes_with_fds(stream: &UnixStream, data: &[&[u8]], fds: &[RawFd]) -> io::Result<()> {
-    use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
+/// would require an unsafe borrow at every call site.
+pub fn send_bytes_with_fds(
+    stream: &UnixStream,
+    data: &[&[u8]],
+    fds: &[BorrowedFd<'_>],
+) -> io::Result<()> {
+    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 
-    let raw_fd = stream.as_raw_fd();
-    let cmsg = ControlMessage::ScmRights(fds);
     let total: usize = data.iter().map(|chunk| chunk.len()).sum();
+    // Sized for exactly the descriptors being sent (bound before the
+    // loop, and `fds` outlives the calls below, so the temporary-slice
+    // borrow ScmRights wants stays valid through every sendmsg).
+    let mut space =
+        vec![std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
     let mut sent = 0usize;
     let mut first = true;
     loop {
@@ -114,12 +121,14 @@ pub fn send_bytes_with_fds(stream: &UnixStream, data: &[&[u8]], fds: &[RawFd]) -
             iov.push(IoSlice::new(&chunk[skip..]));
             skip = 0;
         }
-        let cmsgs: &[ControlMessage<'_>] = if first {
-            std::slice::from_ref(&cmsg)
-        } else {
-            &[]
-        };
-        match sendmsg::<()>(raw_fd, &iov, cmsgs, MsgFlags::empty(), None) {
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        if first && !fds.is_empty() && !control.push(SendAncillaryMessage::ScmRights(fds)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "ancillary buffer too small for the descriptors",
+            ));
+        }
+        match sendmsg(stream.as_fd(), &iov, &mut control, SendFlags::empty()) {
             Ok(n) => {
                 if n == 0 && sent == 0 {
                     // An empty frame still carries the descriptors.
@@ -137,7 +146,7 @@ pub fn send_bytes_with_fds(stream: &UnixStream, data: &[&[u8]], fds: &[RawFd]) -
                     return Ok(());
                 }
             }
-            Err(nix::errno::Errno::EINTR) => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(io::Error::from(e)),
         }
     }
@@ -149,7 +158,6 @@ mod tests {
     use std::io::IoSliceMut;
     use std::mem::MaybeUninit;
     use std::os::fd::AsFd;
-    use std::os::fd::AsRawFd;
     use std::os::fd::OwnedFd;
 
     #[test]
@@ -185,8 +193,7 @@ mod tests {
         let file = std::fs::File::open(tmp.path()).unwrap();
 
         let frame = b"proton frame bytes";
-        send_bytes_with_fds(&tx, &[&frame[..], b""], &[file.as_raw_fd()])
-            .expect("sendmsg with rights");
+        send_bytes_with_fds(&tx, &[&frame[..], b""], &[file.as_fd()]).expect("sendmsg with rights");
 
         let mut buf = [0u8; 64];
         let (n, owned) = {

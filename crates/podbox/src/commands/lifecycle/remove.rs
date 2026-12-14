@@ -103,10 +103,9 @@ pub fn run_remove(
                     return Ok(());
                 }
             }
-            let status = std::process::Command::new("podman")
-                .args(["unshare", "rm", "-rf"])
-                .arg(home)
-                .status()
+            let mut argv = podbox::process::args(&["unshare", "rm", "-rf"]);
+            argv.push(home.as_os_str().to_owned());
+            let status = podbox::process::spawn_interactive("podman", &argv)
                 .context("failed to run podman unshare")?;
             if !status.success() {
                 anyhow::bail!(

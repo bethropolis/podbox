@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Parser contract kept stable across the Usage-RS migration.
 
 use std::path::PathBuf;

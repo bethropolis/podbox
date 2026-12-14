@@ -1,13 +1,12 @@
 //! Guest-side daemon lifecycle: startup, reconnect, and the poll event loop.
 
 use std::collections::HashSet;
-use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::error::GuestError;
 use crate::protocol::{GuestMessage, HostMessage, write_frame};
@@ -374,22 +373,25 @@ fn event_loop(host_stream: &mut UnixStream, idle_timeout_secs: u64, shutdown: &A
 
         {
             let mut fds: Vec<PollFd> = Vec::with_capacity(1 + tracked.len());
-            fds.push(PollFd::new(host_stream.as_fd(), PollFlags::POLLIN));
+            fds.push(PollFd::new(host_stream, PollFlags::IN));
             for proc in &tracked {
-                fds.push(PollFd::new(proc.fd.as_fd(), PollFlags::POLLIN));
+                fds.push(PollFd::new(&proc.fd, PollFlags::IN));
             }
 
-            let timeout = match idle_poll_ms(
+            // `idle_poll_ms` caps at 60 s, so the ms->timespec split
+            // cannot overflow.
+            let timeout = idle_poll_ms(
                 idle_timeout_secs > 0,
                 tracked.is_empty(),
                 idle_deadline,
                 std::time::Instant::now(),
-            ) {
-                Some(ms) => PollTimeout::from(Some(ms)),
-                None => PollTimeout::from(None::<u16>),
-            };
+            )
+            .map(|ms| Timespec {
+                tv_sec: i64::from(ms) / 1000,
+                tv_nsec: i64::from(ms) % 1000 * 1_000_000,
+            });
 
-            match poll(&mut fds, timeout) {
+            match poll(&mut fds, timeout.as_ref()) {
                 Ok(0) => {
                     if tracked.is_empty() {
                         let mut active = scan_user_processes();
@@ -414,13 +416,10 @@ fn event_loop(host_stream: &mut UnixStream, idle_timeout_secs: u64, shutdown: &A
                     continue;
                 }
                 Ok(_) => {
-                    host_revents = fds[0].revents().unwrap_or(PollFlags::empty());
-                    pid_revents = fds[1..]
-                        .iter()
-                        .map(|f| f.revents().unwrap_or(PollFlags::empty()))
-                        .collect();
+                    host_revents = fds[0].revents();
+                    pid_revents = fds[1..].iter().map(PollFd::revents).collect();
                 }
-                Err(nix::errno::Errno::EINTR) => {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
                     if shutdown.load(Ordering::Relaxed) {
                         tracing::info!("guest: received shutdown signal, exiting.");
                         return Exit::Shutdown;
@@ -435,7 +434,7 @@ fn event_loop(host_stream: &mut UnixStream, idle_timeout_secs: u64, shutdown: &A
         // POLLIN first: a peer that writes and then closes delivers its
         // last message alongside POLLHUP. That message (e.g. `Shutdown`)
         // must be processed, not discarded as a hangup.
-        if host_revents.contains(PollFlags::POLLIN) {
+        if host_revents.contains(PollFlags::IN) {
             match socket::read_host_message(host_stream) {
                 Ok(Some(HostMessage::Shutdown)) => {
                     tracing::info!("guest: received shutdown, exiting.");
@@ -489,7 +488,7 @@ fn event_loop(host_stream: &mut UnixStream, idle_timeout_secs: u64, shutdown: &A
             }
         }
 
-        if host_revents.contains(PollFlags::POLLHUP) || host_revents.contains(PollFlags::POLLERR) {
+        if host_revents.contains(PollFlags::HUP) || host_revents.contains(PollFlags::ERR) {
             tracing::warn!("guest: host socket hung up.");
             return Exit::Disconnected;
         }

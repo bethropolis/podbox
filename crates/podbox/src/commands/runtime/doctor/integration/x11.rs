@@ -1,7 +1,5 @@
 //! X11 bridge dependency and runtime checks.
 
-use std::process::Command;
-
 use podbox::config::Config;
 use podbox::env::HostEnv;
 
@@ -39,10 +37,11 @@ pub(crate) fn check_x11(config: &Config, env: &HostEnv) -> Vec<Check> {
     }
 
     let unit = format!("{}-x11.service", config.container.name);
-    let active = Command::new("systemctl")
-        .args(["--user", "is-active", "--quiet", &unit])
-        .status()
-        .is_ok_and(|status| status.success());
+    let active = podbox::process::spawn_interactive(
+        "systemctl",
+        &podbox::process::args(&["--user", "is-active", "--quiet", unit.as_str()]),
+    )
+    .is_ok_and(|status| status.success());
     checks.push(Check::new(
         "X11 bridge service",
         if active { "pass" } else { "warn" },

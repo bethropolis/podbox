@@ -28,20 +28,21 @@ fn is_user_in_group(username: &str, group: &str) -> bool {
             break;
         }
     }
-    // Fallback via nix getgrouplist if available
+    // Fallback via nix getgrouplist if available. This stays on nix:
+    // rustix has no passwd/group database lookup (`User`/`Group`/
+    // `getgrouplist`), and reimplementing NSS resolution by hand would
+    // silently miss sssd/ldap accounts.
     #[cfg(unix)]
     {
         use nix::unistd::{Group, User};
-        if let Ok(Some(user)) = User::from_name(username) {
-            if let Ok(groups) = nix::unistd::getgrouplist(
-                std::ffi::CString::new(username).unwrap().as_c_str(),
-                user.gid,
-            ) {
-                for gid in groups {
-                    if let Ok(Some(grp)) = Group::from_gid(gid) {
-                        if grp.name == group {
-                            return true;
-                        }
+        if let Ok(Some(user)) = User::from_name(username)
+            && let Ok(c_username) = std::ffi::CString::new(username)
+            && let Ok(groups) = nix::unistd::getgrouplist(c_username.as_c_str(), user.gid)
+        {
+            for gid in groups {
+                if let Ok(Some(grp)) = Group::from_gid(gid) {
+                    if grp.name == group {
+                        return true;
                     }
                 }
             }
@@ -228,9 +229,9 @@ fn count_readable_writable_nodes(usb_root: &Path) -> usize {
             .filter_map(|dir| std::fs::read_dir(dir).ok())
             .flat_map(|entries| entries.filter_map(Result::ok).map(|entry| entry.path()))
             .filter(|node| {
-                nix::unistd::access(
+                rustix::fs::access(
                     node,
-                    nix::unistd::AccessFlags::R_OK | nix::unistd::AccessFlags::W_OK,
+                    rustix::fs::Access::READ_OK | rustix::fs::Access::WRITE_OK,
                 )
                 .is_ok()
             })

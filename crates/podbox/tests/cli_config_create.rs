@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Config read/write/validation and environment creation contracts.
 
 mod support;

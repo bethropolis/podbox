@@ -55,6 +55,10 @@ fn source_is_host(source: &str) -> bool {
 }
 
 /// Stage host-readable sources before starting the container.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "run_host consumes a pre-built Command (inherited stdio, custom bail context) for cp/git host staging"
+)]
 pub fn stage(config: &Config, env: &HostEnv, dry_run: bool) -> Result<()> {
     let Some(dotfiles) = &config.dotfiles else {
         return Ok(());
@@ -152,6 +156,10 @@ fn distro(config: &Config) -> String {
         .to_string()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "builds a pre-built Command for run_host; --dry-run renders its Debug form, so the argv cannot move to a helper without changing dry-run output"
+)]
 fn guest_exec(
     config: &Config,
     env: &HostEnv,
@@ -309,11 +317,10 @@ pub fn status(config: &Config, env: &HostEnv) -> Result<()> {
     println!("Files present: {}", path.host_target.is_dir());
     println!("Provisioned: {}", stamp.is_file());
     if path.host_target.join(".git").is_dir() {
-        let output = Command::new("git")
-            .args(["-C"])
-            .arg(&path.host_target)
-            .args(["status", "--short", "--branch"])
-            .output()
+        let mut argv = podbox::process::args(&["-C"]);
+        argv.push(path.host_target.as_os_str().to_owned());
+        argv.extend(podbox::process::args(&["status", "--short", "--branch"]));
+        let output = podbox::process::run_piped("git", &argv)
             .context("checking dotfiles repository status")?;
         if output.status.success() {
             print!("{}", String::from_utf8_lossy(&output.stdout));

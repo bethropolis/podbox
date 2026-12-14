@@ -60,25 +60,27 @@ fn tty_triple_for(
     }
 
     // One slave per stdio slot, as every request carries three fds.
-    let slave2 = nix::unistd::dup(&slave).map_err(std::io::Error::from)?;
-    let slave3 = nix::unistd::dup(&slave).map_err(std::io::Error::from)?;
+    let slave2 = rustix::io::dup(&slave).map_err(std::io::Error::from)?;
+    let slave3 = rustix::io::dup(&slave).map_err(std::io::Error::from)?;
     *master_slot = Some(master);
     Ok([slave, slave2, slave3])
 }
 
 pub(super) fn dup_or_devnull(fd: BorrowedFd<'_>) -> std::io::Result<OwnedFd> {
-    match nix::fcntl::fcntl(fd, nix::fcntl::FcntlArg::F_GETFD) {
+    match rustix::io::fcntl_getfd(fd) {
         Ok(_) => {
             // Owned descriptor: safe to duplicate — the original stays
             // with this process untouched, and the copy outlives the
             // request frame being sent.
-            nix::unistd::dup(fd).map_err(std::io::Error::from)
+            rustix::io::dup(fd).map_err(std::io::Error::from)
         }
-        Err(nix::errno::Errno::EBADF) => std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open("/dev/null")
-            .map(std::os::fd::OwnedFd::from),
+        Err(e) if e.raw_os_error() == rustix::io::Errno::BADF.raw_os_error() => {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/null")
+                .map(std::os::fd::OwnedFd::from)
+        }
         Err(e) => Err(std::io::Error::from(e)),
     }
 }
@@ -135,7 +137,7 @@ mod tests {
         // One device across the three stdio slots…
         let rdevs: Vec<u64> = triple
             .iter()
-            .map(|fd| nix::sys::stat::fstat(fd).unwrap().st_rdev)
+            .map(|fd| rustix::fs::fstat(fd).unwrap().st_rdev)
             .collect();
         assert!(
             rdevs.windows(2).all(|w| w[0] == w[1]),

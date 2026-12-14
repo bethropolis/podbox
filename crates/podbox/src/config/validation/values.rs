@@ -143,9 +143,8 @@ pub fn is_valid_image_ref(s: &str) -> bool {
         None => (s, None),
     };
     if let Some(d) = digest {
-        let hex = match d.strip_prefix("sha256:") {
-            Some(h) => h,
-            None => return false,
+        let Some(hex) = d.strip_prefix("sha256:") else {
+            return false;
         };
         if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
             return false;
@@ -251,7 +250,9 @@ pub(super) fn is_valid_provision_name(s: &str) -> bool {
         return false;
     }
     let mut chars = s.chars();
-    let first = chars.next().unwrap();
+    let Some(first) = chars.next() else {
+        return false;
+    };
     if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
         return false;
     }
@@ -268,7 +269,9 @@ pub fn is_valid_env_key(s: &str) -> bool {
         return false;
     }
     let mut chars = s.chars();
-    let first = chars.next().unwrap();
+    let Some(first) = chars.next() else {
+        return false;
+    };
     if !(first.is_ascii_alphabetic() || first == '_') {
         return false;
     }

@@ -650,6 +650,17 @@ from the guests embedded in the `podbox` binary at compile time
 (`PODBOX_GUEST_ARCHES`); publishing for an architecture that was not
 embedded fails before building with the embedded architectures listed.
 
+When a push publishes more than one platform, each platform image is
+pushed first and its digest captured, then `podbox publish` assembles an
+OCI manifest list referencing every platform digest and pushes it for
+each tag (`podman manifest create`/`podman manifest push`, or
+`docker buildx imagetools create` with the buildx engine) — so every tag
+resolves to the multi-platform list, not whichever platform built last.
+`--no-push` builds keep building per platform without creating a list,
+and a single-platform push is unchanged. The per-image event still
+arrives once per image: its `digest` is the manifest-list digest and an
+additive `platforms` field lists the platforms it covers.
+
 #### Build context file name
 
 `podbox publish` writes the generated Containerfile into a temporary build

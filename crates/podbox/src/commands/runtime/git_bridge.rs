@@ -372,10 +372,10 @@ fn preview_identity_env(config: &Config, explicit: &[String]) -> Vec<String> {
         ("user.name", ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"]),
         ("user.email", ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"]),
     ] {
-        let Ok(output) = std::process::Command::new("git")
-            .args(["config", "--global", "--get", git_key])
-            .output()
-        else {
+        let Ok(output) = podbox::process::run_piped(
+            "git",
+            &podbox::process::args(&["config", "--global", "--get", git_key]),
+        ) else {
             continue;
         };
         if !output.status.success() {
@@ -447,10 +447,10 @@ fn sync_git_bridge(
         if configured {
             continue;
         }
-        let Ok(output) = std::process::Command::new("git")
-            .args(["config", "--global", "--get", git_key])
-            .output()
-        else {
+        let Ok(output) = podbox::process::run_piped(
+            "git",
+            &podbox::process::args(&["config", "--global", "--get", git_key]),
+        ) else {
             continue;
         };
         if !output.status.success() {

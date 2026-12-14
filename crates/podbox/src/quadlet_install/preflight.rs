@@ -143,9 +143,10 @@ pub(crate) fn check_declared_secrets(config: &Config) -> Result<()> {
         return Ok(());
     }
 
-    let output = std::process::Command::new("podman")
-        .args(["secret", "ls", "--format", "{{.Name}}"])
-        .output();
+    let output = crate::process::run_piped(
+        "podman",
+        &crate::process::args(&["secret", "ls", "--format", "{{.Name}}"]),
+    );
 
     let available: HashSet<String> = match output {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)

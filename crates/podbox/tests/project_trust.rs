@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Project-local trust gate, registry and local overrides (spec 08
 //! D2/D3/D6), exercised through the real binary in a `Sandbox`.
 //!

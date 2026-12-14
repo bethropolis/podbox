@@ -7,7 +7,6 @@
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use nix::fcntl::{Flock, FlockArg};
 
 use crate::cli::OutputFormat;
 use crate::config::Config;
@@ -33,11 +32,13 @@ pub(crate) fn run_prebuilt(
     let lock_path = context_dir.join(".podbox.lock");
     let has_packages = !config.image.packages.install.is_empty();
 
-    // Acquire exclusive build lock (auto-releases on panic/crash via kernel flock)
+    // Acquire exclusive build lock (auto-releases on panic/crash via kernel flock);
+    // holding the locked `File` in `_build_lock` keeps the lock for the scope.
     let _build_lock = if !dry_run {
         std::fs::create_dir_all(&context_dir)?;
         let file = std::fs::File::create(context_dir.join(".build.lock"))?;
-        Some(Flock::lock(file, FlockArg::LockExclusive).map_err(|(_, e)| e)?)
+        file.lock()?;
+        Some(file)
     } else {
         None
     };
@@ -127,9 +128,10 @@ pub(crate) fn run_prebuilt(
     } else {
         println!("Pulling {image_ref}...");
     }
-    let status = std::process::Command::new("podman")
-        .args(["pull", &image_ref])
-        .status()?;
+    let status = crate::process::spawn_interactive(
+        "podman",
+        &crate::process::args(&["pull", image_ref.as_str()]),
+    )?;
     if !status.success() {
         return Err(PodboxError::PullFailed {
             image: image_ref.clone(),
@@ -212,9 +214,10 @@ pub(crate) fn run_prebuilt(
         } else {
             println!("Tagging as {local_tag}...");
         }
-        let status = std::process::Command::new("podman")
-            .args(["tag", &image_ref, &local_tag])
-            .status()?;
+        let status = crate::process::spawn_interactive(
+            "podman",
+            &crate::process::args(&["tag", image_ref.as_str(), local_tag.as_str()]),
+        )?;
         if !status.success() {
             return Err(PodboxError::TagFailed {
                 image: local_tag.clone(),
