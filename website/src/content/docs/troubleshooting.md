@@ -307,9 +307,15 @@ The snippet no-ops when stdout is not a tty, `TERM=dumb`, or the
 terminal already injected its own integration
 (`KITTY_SHELL_INTEGRATION`/`VSCODE_INJECTION` set — e.g. kitty's and
 VS Code's own integrations already emit these sequences). Inside tmux,
-enable passthrough for OSC sequences. A user rc that replaces `PS1`/
-`PROMPT` or sets its own `DEBUG`/`EXIT` trap after `profile.d` wins
-over the snippet's A/B marks (OSC 7/title still work).
+raw OSC 0/2/9/777 are consumed by tmux; notifications need the DCS form
+with `set -g allow-passthrough on` and a terminal that parses tmux
+passthrough. A user rc that replaces `PS1`/`PROMPT` after `profile.d`
+wins over the snippet's A/B marks (OSC 7/title still work); a later
+`PROMPT_COMMAND` entry that sets its own title wins over ours.
+
+Terminal-specific dead ends: `alacritty -T/--title` pins the window title
+(so OSC 0/2 do nothing), and foot only accepts OSC 52 clipboard writes
+while its window is focused.
 
 ## Commands target the wrong container
 

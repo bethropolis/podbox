@@ -118,22 +118,51 @@ fn is_default_clipboard(access: &ClipboardAccess) -> bool {
     *access == ClipboardAccess::Off
 }
 
-/// OSC features a guest shell may emit when `integration.terminal.osc`
-/// names them (spec 09). Free-form numbers would let a typo silently
-/// disable a feature the user asked for, so validation checks membership
-/// in this list. `"8"` is reserved for hyperlink path translation: the
-/// guest snippet does not rewrite other programs' output (that would need
-/// command wrapping), so the token is accepted but currently a no-op.
-pub const TERMINAL_OSC_TOKENS: &[&str] = &[
-    "7",
-    "133",
-    "633",
-    "8",
-    "title",
-    "container",
-    "notify-fallback",
-    "1337",
-];
+/// Named aliases for OSC codes, so the common features read as words.
+///
+/// The grammar is deliberately open: any decimal OSC code is accepted, so a
+/// standard published after this release works without a podbox change —
+/// enable its code and emit it through the guest's generic `podbox_osc`
+/// helper. Aliases only spare users from memorising the number; both the
+/// alias and its numeric code gate the same sequence.
+pub const TERMINAL_OSC_ALIASES: &[(&str, u32)] = &[("title", 0), ("container", 777)];
+
+/// `osc` tokens that switch on a behaviour rather than a single code: the
+/// guest's `notify-send` fallback picks the dialect the terminal speaks.
+pub const TERMINAL_OSC_BEHAVIOURS: &[&str] = &["notify-fallback"];
+
+/// Identity of one `osc` token, used for duplicate detection: `title` and
+/// `"0"` name the same feature, while `notify-fallback` is not a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalOscToken<'a> {
+    /// A decimal OSC code, optionally named by an alias.
+    Code { code: u32, alias: Option<&'a str> },
+    /// A named behaviour from [`TERMINAL_OSC_BEHAVIOURS`].
+    Behaviour(&'a str),
+}
+
+/// Resolve one `osc` token: a decimal code (`"7"`, `"1337"`, `"4242"`), an
+/// alias from [`TERMINAL_OSC_ALIASES`], or a behaviour from
+/// [`TERMINAL_OSC_BEHAVIOURS`]. `None` is a typo.
+pub fn terminal_osc_token(token: &str) -> Option<TerminalOscToken<'_>> {
+    if let Some((alias, code)) = TERMINAL_OSC_ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == token)
+    {
+        return Some(TerminalOscToken::Code {
+            code: *code,
+            alias: Some(alias),
+        });
+    }
+    if let Some(behaviour) = TERMINAL_OSC_BEHAVIOURS
+        .iter()
+        .find(|behaviour| **behaviour == token)
+    {
+        return Some(TerminalOscToken::Behaviour(behaviour));
+    }
+    let code = token.parse::<u32>().ok()?;
+    Some(TerminalOscToken::Code { code, alias: None })
+}
 
 /// Whether the host sends the container→host path map (`PODBOX_PATH_MAP`)
 /// that guest OSC 7/8 reporting translates through.
@@ -173,8 +202,12 @@ fn is_default_terminal_path_map(path_map: &TerminalPathMap) -> bool {
 
 /// The `[integration.terminal]` table: terminal escape-sequence (OSC)
 /// features the guest shell emits inside interactive sessions (spec 09).
-/// Empty `osc` (the default) means no sequences this wave; the host then
-/// sends no `PODBOX_TERMINAL_OSC` and the guest snippet is a no-op.
+/// Empty `osc` (the default) means no sequences; the host then sends no
+/// `PODBOX_TERMINAL_OSC` and the guest snippet is a no-op.
+///
+/// Codes are open-ended on purpose: any decimal OSC code enables the
+/// guest's generic `podbox_osc` emitter, so a standard newer than this
+/// release needs configuration, not a podbox update.
 #[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq, Eq)]
 pub struct TerminalConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -188,6 +221,29 @@ impl TerminalConfig {
     /// TOML then omits the `[integration.terminal]` header entirely.
     pub fn is_default(&self) -> bool {
         self.osc.is_empty() && is_default_terminal_path_map(&self.path_map)
+    }
+
+    /// The `PODBOX_TERMINAL_OSC` token list for the guest.
+    ///
+    /// Aliases stay words (older guest snippets gate on `title`/`container`),
+    /// numeric codes are canonicalised, behaviours pass through, and the
+    /// duplicate identities validation already rejects collapse to one entry.
+    pub fn env_tokens(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for token in &self.osc {
+            let canonical = match terminal_osc_token(token) {
+                Some(TerminalOscToken::Code {
+                    alias: Some(alias), ..
+                }) => alias.to_string(),
+                Some(TerminalOscToken::Code { code, alias: None }) => code.to_string(),
+                Some(TerminalOscToken::Behaviour(behaviour)) => behaviour.to_string(),
+                None => token.clone(),
+            };
+            if !out.contains(&canonical) {
+                out.push(canonical);
+            }
+        }
+        out
     }
 }
 
@@ -516,5 +572,70 @@ mod tests {
         let toml = toml::to_string(&cfg).unwrap();
         assert!(toml.contains("osc = [\"7\"]"), "{toml}");
         assert!(toml.contains("path_map = \"off\""), "{toml}");
+    }
+
+    #[test]
+    fn terminal_osc_accepts_arbitrary_codes_and_canonicalises_env_tokens() {
+        let cfg = config_with_terminal(
+            "[integration.terminal]\nosc = [\"007\", \"4242\", \"title\", \"container\", \"notify-fallback\"]\n",
+        );
+        assert_eq!(
+            cfg.integration.terminal.env_tokens(),
+            ["7", "4242", "title", "container", "notify-fallback"],
+            "numeric codes are canonical and the rest keep their spelling"
+        );
+    }
+
+    #[test]
+    fn terminal_osc_aliases_share_identity_with_their_codes() {
+        for (alias, code) in TERMINAL_OSC_ALIASES {
+            assert_eq!(
+                terminal_osc_token(alias),
+                Some(TerminalOscToken::Code {
+                    code: *code,
+                    alias: Some(alias)
+                })
+            );
+            assert_eq!(
+                terminal_osc_token(&code.to_string()),
+                Some(TerminalOscToken::Code {
+                    code: *code,
+                    alias: None
+                })
+            );
+        }
+        assert_eq!(
+            terminal_osc_token("notify-fallback"),
+            Some(TerminalOscToken::Behaviour("notify-fallback"))
+        );
+        assert!(terminal_osc_token("seven").is_none());
+        assert!(terminal_osc_token("").is_none());
+    }
+
+    #[test]
+    fn terminal_osc_validation_accepts_future_codes_and_rejects_typos() {
+        let ok = config_with_terminal(
+            "[integration.terminal]\nosc = [\"4242\", \"title\", \"notify-fallback\"]\n",
+        );
+        assert!(ok.validate().is_ok(), "future codes and aliases validate");
+
+        // The negative cases need the parse to reach validation, so build the
+        // TOML directly rather than through the panicking helper.
+        let parse = |tail: &str| {
+            Config::parse(&format!(
+                "[image]\nbase = \"fedora:41\"\nname = \"env\"\n\
+                 [container]\nname = \"env\"\nhome = \"~/env\"\n{tail}"
+            ))
+        };
+
+        let dup = parse("[integration.terminal]\nosc = [\"title\", \"0\"]\n")
+            .expect_err("alias+code duplicate");
+        let err = format!("{dup:#}");
+        assert!(err.contains("already enabled"), "{err}");
+
+        let typo =
+            parse("[integration.terminal]\nosc = [\"seven\"]\n").expect_err("typo must fail");
+        let err = format!("{typo:#}");
+        assert!(err.contains("not an OSC code"), "{err}");
     }
 }

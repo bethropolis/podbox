@@ -1,6 +1,7 @@
 use std::io::Write as _;
 
 use crate::interceptors::{send_to_host, send_to_host_and_read_response};
+use crate::protocol::osc::{self, Sequence, Terminator};
 use crate::protocol::{CAP_NOTIFY, GuestMessage, HostMessage, NotifyAction};
 
 pub fn run(args: &[String]) {
@@ -73,7 +74,8 @@ fn try_osc_fallback(summary: &str, body: &str) -> bool {
             .map(|_| "WindowsTerminal".to_string())
     });
     let vte = std::env::var("VTE_VERSION").is_ok_and(|v| !v.is_empty());
-    let seq = osc_notify_sequence(term_program.as_deref(), vte, summary, body);
+    let term = std::env::var("TERM").ok();
+    let seq = osc_notify_sequence(term_program.as_deref(), term.as_deref(), vte, summary, body);
     if seq.is_empty() {
         return false;
     }
@@ -81,87 +83,133 @@ fn try_osc_fallback(summary: &str, body: &str) -> bool {
     stdout.write_all(&seq).is_ok() && stdout.flush().is_ok()
 }
 
-/// Strip bytes that could terminate or hijack the sequence (ESC, BEL,
-/// newline and friends) from notification text before embedding it.
-fn sanitize_osc_text(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
+/// How one terminal-native notification packs its text into an OSC payload.
+///
+/// A shape is a payload grammar, not a terminal: several programs share one
+/// (OSC 9 is the de-facto iTerm2 spelling that other terminals copied).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotifyShape {
+    /// OSC 9 `<summary>: <body>` — iTerm2, `WezTerm`, Windows Terminal, VS Code.
+    Osc9,
+    /// OSC 777 `notify;<summary>;<body>` — the VTE-family extension.
+    Notify777,
+    /// OSC 99 `i=1:d=0:p=title;<summary>` then `i=1:p=body;<body>` — kitty.
+    /// [H] parameter spelling from kitty's published spec, not live-verified.
+    Kitty99,
 }
 
-/// Which terminal-native notification dialect to speak (spec 09/O5).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum OscKind {
-    Kitty99,
-    Notify777,
-    Osc9,
-    None,
+/// One registry row: the identities that speak `shape`.
+///
+/// Terminal detection is data so a new terminal is a row, not a new match
+/// arm. Matching is exact on the values terminals actually export:
+/// `TERM_PROGRAM` is program identity, `TERM` is the terminfo name
+/// (`xterm-kitty`, `xterm-ghostty`, `foot-direct`, ...).
+#[derive(Debug)]
+struct NotifyTerminal {
+    programs: &'static [&'static str],
+    terms: &'static [&'static str],
+    shape: NotifyShape,
+}
+
+/// Terminals known to render one of the notification dialects. Rows are
+/// consulted by `TERM_PROGRAM` first (most specific) and then `TERM`.
+const NOTIFY_TERMINALS: &[NotifyTerminal] = &[
+    NotifyTerminal {
+        programs: &["kitty"],
+        terms: &["xterm-kitty"],
+        shape: NotifyShape::Kitty99,
+    },
+    NotifyTerminal {
+        programs: &["ghostty"],
+        terms: &["xterm-ghostty", "ghostty"],
+        shape: NotifyShape::Notify777,
+    },
+    NotifyTerminal {
+        programs: &["foot"],
+        terms: &["foot", "foot-direct", "foot-extra"],
+        shape: NotifyShape::Notify777,
+    },
+    NotifyTerminal {
+        programs: &["iTerm.app", "WezTerm", "WindowsTerminal", "vscode"],
+        terms: &[],
+        shape: NotifyShape::Osc9,
+    },
+];
+
+/// Dialect for any other VTE-derived terminal (`VTE_VERSION` present): the
+/// VTE family ships the OSC 777 extension, so it is the safe default there.
+const VTE_SHAPE: NotifyShape = NotifyShape::Notify777;
+
+/// Resolve a terminal's dialect from the registry.
+///
+/// `TERM_PROGRAM` wins over `TERM` because a program can be launched under a
+/// foreign terminfo name; the env var describes the program itself. The bare
+/// VTE signal is the fallback only, so a named OSC 9 terminal stays OSC 9
+/// even when it also exports `VTE_VERSION`.
+fn notify_shape(term_program: Option<&str>, term: Option<&str>, vte: bool) -> Option<NotifyShape> {
+    NOTIFY_TERMINALS
+        .iter()
+        .find(|row| term_program.is_some_and(|p| row.programs.contains(&p)))
+        .or_else(|| {
+            NOTIFY_TERMINALS
+                .iter()
+                .find(|row| term.is_some_and(|t| row.terms.contains(&t)))
+        })
+        .map(|row| row.shape)
+        .or(if vte { Some(VTE_SHAPE) } else { None })
 }
 
 /// Pure fallback sequence for a terminal-native notification (spec 09/O5).
 ///
-/// - kitty (`TERM_PROGRAM=kitty`): OSC 99, title then body as separate
-///   commands sharing one notification id. [H] `i=1:d=0:p=title/body`
-///   parameter spelling from kitty's published OSC 99 spec, not
-///   live-verified in this repo.
-/// - VTE (`vte` = `VTE_VERSION` present) / Ghostty / foot: OSC 777
-///   `notify;<summary>;<body>`, the extension VTE-family terminals ship.
-/// - `iTerm2` / `WezTerm` / `Windows Terminal` / `VS Code`: OSC 9
-///   `<summary>: <body>`.
+/// `term_program`, `term` and `vte` are the terminal facts the caller read
+/// from the environment; selection and payload framing are registry data,
+/// and every sequence is emitted through the shared [`Sequence`] codec so
+/// there is one place that spells `ESC ] code ; payload ST`.
 ///
-/// Unknown terminals and empty summaries yield an empty sequence (the
-/// caller keeps the historical failure path).
+/// Unknown terminals and empty text yield an empty sequence (the caller
+/// keeps the historical failure path).
 pub(crate) fn osc_notify_sequence(
     term_program: Option<&str>,
+    term: Option<&str>,
     vte: bool,
     summary: &str,
     body: &str,
 ) -> Vec<u8> {
-    const ST: &[u8] = b"\x1b\\";
-    let summary = sanitize_osc_text(summary);
-    let body = sanitize_osc_text(body);
+    let summary = osc::sanitize(summary);
+    let body = osc::sanitize(body);
     if summary.is_empty() && body.is_empty() {
         return Vec::new();
     }
-    // Named programs win over the bare VTE signal: iTerm2/WezTerm never
-    // set VTE_VERSION, but a named OSC 9 terminal stays OSC 9 if one did.
-    let kind = match term_program {
-        Some("kitty") => OscKind::Kitty99,
-        Some("ghostty" | "foot") => OscKind::Notify777,
-        Some("iTerm.app" | "WezTerm" | "WindowsTerminal" | "vscode") => OscKind::Osc9,
-        _ if vte => OscKind::Notify777,
-        _ => OscKind::None,
+    let Some(shape) = notify_shape(term_program, term, vte) else {
+        return Vec::new();
     };
 
     let mut out: Vec<u8> = Vec::new();
-    match kind {
-        OscKind::Kitty99 => {
-            out.extend_from_slice(b"\x1b]99;i=1:d=0:p=title;");
-            out.extend_from_slice(summary.as_bytes());
-            out.extend_from_slice(ST);
+    match shape {
+        NotifyShape::Osc9 => {
+            let payload = if body.is_empty() {
+                summary
+            } else {
+                format!("{summary}: {body}")
+            };
+            out.extend(Sequence::new(9, payload).encode(Terminator::St));
+        }
+        NotifyShape::Notify777 => {
+            let payload = if body.is_empty() {
+                format!("notify;{summary}")
+            } else {
+                format!("notify;{summary};{body}")
+            };
+            out.extend(Sequence::new(777, payload).encode(Terminator::St));
+        }
+        NotifyShape::Kitty99 => {
+            out.extend(
+                Sequence::new(99, format!("i=1:d=0:p=title;{summary}")).encode(Terminator::St),
+            );
             if !body.is_empty() {
-                out.extend_from_slice(b"\x1b]99;i=1:p=body;");
-                out.extend_from_slice(body.as_bytes());
-                out.extend_from_slice(ST);
+                out.extend(Sequence::new(99, format!("i=1:p=body;{body}")).encode(Terminator::St));
             }
         }
-        OscKind::Notify777 => {
-            out.extend_from_slice(b"\x1b]777;notify;");
-            out.extend_from_slice(summary.as_bytes());
-            if !body.is_empty() {
-                out.push(b';');
-                out.extend_from_slice(body.as_bytes());
-            }
-            out.extend_from_slice(ST);
-        }
-        OscKind::Osc9 => {
-            out.extend_from_slice(b"\x1b]9;");
-            out.extend_from_slice(summary.as_bytes());
-            if !body.is_empty() {
-                out.extend_from_slice(b": ");
-                out.extend_from_slice(body.as_bytes());
-            }
-            out.extend_from_slice(ST);
-        }
-        OscKind::None => {}
     }
     out
 }
@@ -346,13 +394,13 @@ mod tests {
 
     #[test]
     fn osc_fallback_kitty_uses_99_title_then_body() {
-        let seq = osc_notify_sequence(Some("kitty"), false, "Done", "Build finished");
+        let seq = osc_notify_sequence(Some("kitty"), None, false, "Done", "Build finished");
         assert_eq!(
             seq,
             b"\x1b]99;i=1:d=0:p=title;Done\x1b\\\x1b]99;i=1:p=body;Build finished\x1b\\"
         );
         // Empty body emits only the title command.
-        let seq = osc_notify_sequence(Some("kitty"), false, "Done", "");
+        let seq = osc_notify_sequence(Some("kitty"), None, false, "Done", "");
         assert_eq!(seq, b"\x1b]99;i=1:d=0:p=title;Done\x1b\\");
     }
 
@@ -360,17 +408,59 @@ mod tests {
     fn osc_fallback_vte_family_uses_777_notify() {
         let expected: &[u8] = b"\x1b]777;notify;Done;Build finished\x1b\\";
         assert_eq!(
-            osc_notify_sequence(None, true, "Done", "Build finished"),
+            osc_notify_sequence(None, None, true, "Done", "Build finished"),
             expected
         );
         assert_eq!(
-            osc_notify_sequence(Some("ghostty"), false, "Done", "Build finished"),
+            osc_notify_sequence(Some("ghostty"), None, false, "Done", "Build finished"),
             expected
         );
         assert_eq!(
-            osc_notify_sequence(Some("foot"), true, "Done", "Build finished"),
+            osc_notify_sequence(Some("foot"), None, true, "Done", "Build finished"),
             expected
         );
+    }
+
+    #[test]
+    fn osc_fallback_selects_by_term_when_term_program_is_absent() {
+        // tmux, ssh and plain shells often have no TERM_PROGRAM, but TERM
+        // still names the terminal's terminfo entry.
+        assert_eq!(
+            osc_notify_sequence(None, Some("xterm-kitty"), false, "Done", ""),
+            b"\x1b]99;i=1:d=0:p=title;Done\x1b\\"
+        );
+        assert_eq!(
+            osc_notify_sequence(None, Some("xterm-ghostty"), false, "Done", ""),
+            b"\x1b]777;notify;Done\x1b\\"
+        );
+        assert_eq!(
+            osc_notify_sequence(None, Some("foot-direct"), true, "Done", ""),
+            b"\x1b]777;notify;Done\x1b\\"
+        );
+        // A TERM_PROGRAM row wins over a conflicting TERM and over VTE.
+        assert_eq!(
+            osc_notify_sequence(Some("kitty"), Some("xterm-256color"), true, "Done", ""),
+            b"\x1b]99;i=1:d=0:p=title;Done\x1b\\"
+        );
+    }
+
+    #[test]
+    fn notify_registry_rows_are_well_formed() {
+        // Every row must be reachable (at least one identity) and speak a
+        // real shape; adding a terminal is one row, not a new match arm.
+        for row in NOTIFY_TERMINALS {
+            assert!(
+                !row.programs.is_empty() || !row.terms.is_empty(),
+                "unreachable registry row: {row:?}"
+            );
+            assert!(
+                matches!(
+                    row.shape,
+                    NotifyShape::Osc9 | NotifyShape::Notify777 | NotifyShape::Kitty99
+                ),
+                "unknown shape"
+            );
+        }
     }
 
     #[test]
@@ -378,23 +468,26 @@ mod tests {
         let expected: &[u8] = b"\x1b]9;Done: Build finished\x1b\\";
         for program in ["iTerm.app", "WezTerm", "WindowsTerminal", "vscode"] {
             assert_eq!(
-                osc_notify_sequence(Some(program), false, "Done", "Build finished"),
+                osc_notify_sequence(Some(program), None, false, "Done", "Build finished"),
                 expected,
                 "{program}"
             );
         }
         assert_eq!(
-            osc_notify_sequence(Some("WezTerm"), false, "Done", ""),
+            osc_notify_sequence(Some("WezTerm"), None, false, "Done", ""),
             b"\x1b]9;Done\x1b\\"
         );
     }
 
     #[test]
     fn osc_fallback_unknown_terminal_and_empty_text_emit_nothing() {
-        assert!(osc_notify_sequence(Some("xterm"), false, "Done", "Body").is_empty());
-        assert!(osc_notify_sequence(None, false, "Done", "Body").is_empty());
-        assert!(osc_notify_sequence(Some("kitty"), false, "", "").is_empty());
-        assert!(osc_notify_sequence(Some("WezTerm"), false, "\n\x07", "").is_empty());
+        assert!(
+            osc_notify_sequence(Some("xterm"), Some("xterm-256color"), false, "Done", "Body")
+                .is_empty()
+        );
+        assert!(osc_notify_sequence(None, None, false, "Done", "Body").is_empty());
+        assert!(osc_notify_sequence(Some("kitty"), None, false, "", "").is_empty());
+        assert!(osc_notify_sequence(Some("WezTerm"), None, false, "\n\x07", "").is_empty());
     }
 
     #[test]
@@ -403,6 +496,7 @@ mod tests {
         // they would terminate or hijack the sequence.
         let seq = osc_notify_sequence(
             Some("WezTerm"),
+            None,
             false,
             "a\x1bb\x07c\nd\re\tf",
             "body\x1b]52;;evil",

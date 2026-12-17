@@ -19,7 +19,7 @@ import {
   gpuOptions,
   HOST_EXEC_SUGGESTIONS,
   DEFAULT_XDG_OPEN_SCHEMES,
-  TERMINAL_OSC_TOKENS,
+  TERMINAL_OSC_SUGGESTIONS,
   terminalPathMapOptions,
   XDG_OPEN_SCHEME_SUGGESTIONS,
   type FieldDef,
@@ -503,12 +503,12 @@ export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; 
       value: intTerminalOsc,
       onChange: (v) => setIntTerminalOsc(v as string[]),
       label: 'OSC Features',
-      placeholder: 'Feature token, e.g. 7...',
-      suggestions: TERMINAL_OSC_TOKENS.filter((t) => !intTerminalOsc.includes(t)),
+      placeholder: 'OSC code or alias, e.g. 7, 1337, title',
+      suggestions: TERMINAL_OSC_SUGGESTIONS.filter((t) => !intTerminalOsc.includes(t)),
       helperText:
         intTerminalOsc.length === 0
           ? 'Empty = no OSC sequences (the default). "7" reports the cwd, "133" enables prompt-jump marks, "title" names the tab after the box.'
-          : `Enables ${intTerminalOsc.join(', ')} in interactive guest shells. Unknown tokens are rejected by the engine.`,
+          : `Enables ${intTerminalOsc.join(', ')} in interactive guest shells. Any decimal OSC code is accepted, so a future standard works without a podbox update; "title" and "container" are aliases for 0 and 777.`,
     },
     {
       field: fieldByPath('integration.terminal.path_map'),

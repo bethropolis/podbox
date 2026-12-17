@@ -95,22 +95,40 @@ pub fn validate_dbus_switch(config: &Config, errors: &mut Vec<String>) {
 }
 
 pub fn validate_terminal(config: &Config, errors: &mut Vec<String>) {
-    // OSC tokens name guest-shell behaviours, not numbers a terminal could
-    // be tricked with: an unknown token would silently do nothing, so the
-    // definition file refuses it here while it is still open for editing.
-    let valid = crate::config::types::TERMINAL_OSC_TOKENS.join(", ");
-    let mut seen: Vec<&str> = Vec::new();
+    // The token grammar is open (any decimal OSC code), so a typo can only
+    // be caught when it is not a number, alias or behaviour. Duplicates are
+    // detected by identity: `title` and `"0"` are the same feature.
+    let aliases = crate::config::types::TERMINAL_OSC_ALIASES
+        .iter()
+        .map(|(alias, code)| format!("{alias} (= {code})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let behaviours = crate::config::types::TERMINAL_OSC_BEHAVIOURS.join(", ");
+    let mut seen: Vec<String> = Vec::new();
     for (i, token) in config.integration.terminal.osc.iter().enumerate() {
-        if seen.contains(&token.as_str()) {
+        let Some(identity) = crate::config::types::terminal_osc_token(token) else {
             errors.push(format!(
-                "integration.terminal.osc[{i}]: '{token}' is listed twice (allowed: {valid})"
+                "integration.terminal.osc[{i}]: '{token}' is not an OSC code or known alias. \
+                 Use any decimal OSC code (for example 7, 133, 1337, or a future standard's \
+                 number), an alias ({aliases}), or a behaviour ({behaviours})"
             ));
-        }
-        seen.push(token);
-        if !crate::config::types::TERMINAL_OSC_TOKENS.contains(&token.as_str()) {
+            continue;
+        };
+        let key = match identity {
+            crate::config::types::TerminalOscToken::Code { code, .. } => {
+                format!("code:{code}")
+            }
+            crate::config::types::TerminalOscToken::Behaviour(name) => {
+                format!("behaviour:{name}")
+            }
+        };
+        if seen.contains(&key) {
             errors.push(format!(
-                "integration.terminal.osc[{i}]: '{token}' is not a known OSC feature (allowed: {valid})"
+                "integration.terminal.osc[{i}]: '{token}' names a feature already enabled \
+                 (aliases and their numeric code are the same feature)"
             ));
+        } else {
+            seen.push(key);
         }
     }
 }

@@ -23,8 +23,9 @@ pub use desktop::{DbusConfig, DbusPreset, WaylandConfig, dbus_preset_talk};
 pub use host_exec::{HostExecConfig, HostExecCwd, HostExecEntry};
 pub use image::{ImageConfig, PackageConfig, RunConfig};
 pub use integration::{
-    ClipboardAccess, ExportConfig, HardwareConfig, IntegrationConfig, TERMINAL_OSC_TOKENS,
-    TerminalConfig, TerminalPathMap, XdgDirConfig,
+    ClipboardAccess, ExportConfig, HardwareConfig, IntegrationConfig, TERMINAL_OSC_ALIASES,
+    TERMINAL_OSC_BEHAVIOURS, TerminalConfig, TerminalOscToken, TerminalPathMap, XdgDirConfig,
+    terminal_osc_token,
 };
 pub use lifecycle::{LifecycleConfig, SystemdConfig};
 pub use project::{ProjectConfig, ProjectMount};

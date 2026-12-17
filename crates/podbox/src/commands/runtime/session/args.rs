@@ -302,7 +302,7 @@ pub(super) fn append_terminal_env(exec: &mut PodmanExec, config: &Config, explic
 
     let terminal = &config.integration.terminal;
     if !terminal.osc.is_empty() && !env_key_taken(config, explicit, "PODBOX_TERMINAL_OSC") {
-        exec.env("PODBOX_TERMINAL_OSC", terminal.osc.join(","));
+        exec.env("PODBOX_TERMINAL_OSC", terminal.env_tokens().join(","));
         if !env_key_taken(config, explicit, "PODBOX_HOST_NAME")
             && let Some(host) = host_hostname()
         {

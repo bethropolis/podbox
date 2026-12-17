@@ -603,7 +603,7 @@ nothing is emitted. See [terminal-integration.md](terminal-integration.md).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `osc` | string[] | `[]` | Enabled features; each token must be one of `"7"`, `"133"`, `"633"`, `"8"`, `"title"`, `"container"`, `"notify-fallback"`, `"1337"` (unknown or duplicated tokens are a validation error). `"8"` is reserved (accepted, currently a no-op) |
+| `osc` | string[] | `[]` | OSC features to enable. Any decimal OSC code is accepted; `"title"` (`0`) and `"container"` (`777`) are aliases, and `"notify-fallback"` is a behaviour token. Non-numeric typos and duplicates (an alias and its code are one feature) are a validation error. See [terminal-integration.md](terminal-integration.md#generic-emitter) for the generic emitter |
 | `path_map` | string | `"auto"` | `"auto"` sends the container→host bind map (`PODBOX_PATH_MAP`, from the home volume, XDG dirs, `[container.mounts].extra` and the `[project]` root) so guest OSC 7 reports host-visible paths; `"off"` reports container paths verbatim |
 
 ```toml
@@ -899,7 +899,7 @@ apps = ["gedit", "nautilus"]    # Export .desktop files for these apps
 bins = ["rg", "gcc"]            # Create bin shims for these commands
 
 [integration.terminal]          # OSC features for the guest shell (default: off)
-osc = ["7", "133", "title"]     # "7" | "133" | "633" | "8" | "title" | "container" | "notify-fallback" | "1337"
+osc = ["7", "133", "title"]     # any decimal OSC code ("7", "133", "1337", a future standard's number) plus aliases "title" (= 0) / "container" (= 777) and "notify-fallback"
 path_map = "auto"               # "auto" (default) translates cwd reports; "off" = verbatim container paths
 
 # ── Lifecycle ──────────────────────────────────────────

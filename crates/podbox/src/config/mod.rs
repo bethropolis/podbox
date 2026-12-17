@@ -40,9 +40,10 @@ pub use types::{
     HostExecEntry, ImageConfig, IntegrationConfig, LifecycleConfig, MountConfig, MountSpec,
     NetworkConfig, PackageConfig, ProvisionOnFailure, ProvisionStep, RunConfig, SecretEntry,
     SecretSource, SecretType, SecurityConfig, ServiceConfig, ServiceDetailConfig,
-    SharedCachesConfig, StorageConfig, SystemdConfig, TERMINAL_OSC_TOKENS, TerminalConfig,
-    TerminalPathMap, WaylandConfig, XdgDirConfig, XdgOpenConfig, all_builtin_cache_paths,
-    builtin_cache_list, builtin_cache_mount_names, builtin_cache_names,
+    SharedCachesConfig, StorageConfig, SystemdConfig, TERMINAL_OSC_ALIASES,
+    TERMINAL_OSC_BEHAVIOURS, TerminalConfig, TerminalOscToken, TerminalPathMap, WaylandConfig,
+    XdgDirConfig, XdgOpenConfig, all_builtin_cache_paths, builtin_cache_list,
+    builtin_cache_mount_names, builtin_cache_names, terminal_osc_token,
 };
 #[cfg(feature = "cli")]
 pub use validation::parse_warnings_quiet;

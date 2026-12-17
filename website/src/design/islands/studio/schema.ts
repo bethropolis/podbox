@@ -339,11 +339,13 @@ export function terminalPathMapOptions(): SelectOption[] {
 }
 
 /**
- * `[integration.terminal].osc` feature tokens, in config-validation
- * order. The Rust validator (`TERMINAL_OSC_TOKENS`) is the source of
- * truth for what parses; this list only drives tag suggestions.
+ * Well-known `[integration.terminal].osc` tokens offered as tag suggestions.
+ *
+ * The grammar is open: the engine accepts any decimal OSC code, so this
+ * list is only a typing convenience, never a validation whitelist. A
+ * standard published after this build works by adding its number.
  */
-export const TERMINAL_OSC_TOKENS = ['7', '133', '633', '8', 'title', 'container', 'notify-fallback', '1337'];
+export const TERMINAL_OSC_SUGGESTIONS = ['7', '133', '633', '8', 'title', 'container', 'notify-fallback', '1337'];
 
 export function provisionOnFailureOptions(): SelectOption[] {
   return enumOptions('provision.on_failure', ENUM_LABELS['provision.on_failure']);

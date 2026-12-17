@@ -149,21 +149,28 @@ pub fn would(msg: &str) {
     write_stderr(&format!("would: {msg}"));
 }
 
-/// Format an OSC 9;4 progress sequence (`ESC ]9;4;<state>[;<pct>] BEL`,
-/// spec 09/O6): state `0` removes the indicator, `1` sets it to `pct`
-/// percent, `2` is an error, `3` is indeterminate (no percent emitted).
-/// Unknown states degrade to `1`; percent is clamped to 100. Pure, so
-/// tests pin the bytes without a terminal.
+/// Format an OSC 9;4 taskbar/tab progress sequence
+/// (`ESC ]9;4;<state>[;<pct>] BEL`, spec 09/O6): state `0` removes the
+/// indicator, `1` sets it to `pct` percent, `2` is an error, `3` is
+/// indeterminate (no percent emitted). Unknown states degrade to `1`;
+/// percent is clamped to 100. Pure, so tests pin the bytes without a
+/// terminal.
 pub fn format_osc_progress(state: &str, percent: u8) -> String {
     let state = match state {
         "0" | "1" | "2" | "3" => state,
         _ => "1",
     };
-    if state == "3" {
-        format!("\x1b]9;4;{state}\x07")
+    // OSC 9 is a de-facto family: `9;4;<state>` is ConEmu's progress
+    // subcommand, adopted by many terminals. The shared codec keeps the
+    // framing in one place; BEL is retained because that is the spelling
+    // these terminals shipped with.
+    let payload = if state == "3" {
+        format!("4;{state}")
     } else {
-        format!("\x1b]9;4;{state};{}\x07", percent.min(100))
-    }
+        format!("4;{state};{}", percent.min(100))
+    };
+    crate::protocol::osc::Sequence::new(9, payload)
+        .encode_string(crate::protocol::osc::Terminator::Bel)
 }
 
 /// Whether OSC progress may be emitted: only on a tty stderr, never under

@@ -53,7 +53,7 @@ pub(crate) fn check_terminal(config: &Config) -> Vec<Check> {
     out.push(check_terminfo(config));
 
     // ── terminal identity forwarded (only when OSC features are on) ──
-    let osc = &config.integration.terminal.osc;
+    let osc = config.integration.terminal.env_tokens();
     if !osc.is_empty() {
         out.push(Check::new(
             "terminal identity",

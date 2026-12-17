@@ -1,6 +1,7 @@
 mod capabilities;
 mod framing;
 mod messages;
+pub mod osc;
 
 pub use capabilities::{
     ALL_CAPABILITIES, CAP_CLIPBOARD, CAP_CLIPBOARD_READ, CAP_HOST_EXEC, CAP_HOST_EXEC_FDS,
