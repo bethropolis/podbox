@@ -280,6 +280,25 @@ fn write_config_toml(config: &Config) -> anyhow::Result<String> {
     podbox::config::toml_string(config)
 }
 
+/// The shared posture catalogue (`isolated` / `desktop` / `dev` / `custom`):
+/// id, label, one-line summary and aliases, in manifest order.
+///
+/// The same manifest and overlay TOMLs back the wizard, so the Studio menu
+/// cannot drift from `podbox init -i`.
+#[wasm_bindgen]
+pub fn postures() -> JsValue {
+    serde_wasm_bindgen::to_value(&podbox::profiles::postures::infos()).unwrap_or(JsValue::NULL)
+}
+
+/// Apply a posture overlay to a TOML definition string using the wizard's
+/// merge rules (`extends` deep-merge: sets union, scalars override, tables
+/// merge key by key). `custom` leaves the input unchanged.
+#[wasm_bindgen]
+pub fn apply_posture(toml_str: &str, posture: &str) -> Result<String, JsError> {
+    podbox::profiles::postures::apply_to_toml(toml_str, posture)
+        .map_err(|e| JsError::new(&format!("{e:#}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

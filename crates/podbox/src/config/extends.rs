@@ -2,7 +2,9 @@
 //!
 //! Resolves `extends = "<target>"` where target is:
 //! - `builtin:<name>` → bundled profile TOML, ignoring user overrides
-//! - `profile:<name>` → bundled or user-defined profile TOML
+//! - `system:<name>` → system profile from `/etc/podbox/profiles`, ignoring
+//!   user overrides
+//! - `profile:<name>` → user, system, or bundled profile TOML (in that order)
 //! - `./` / `../` / absolute path → filesystem TOML relative to current file
 //! - bare name (`fedora`) → `~/.config/podbox/profiles/<name>.toml`
 
@@ -101,7 +103,23 @@ fn resolve_extends_target(
         return Ok((source, profile.toml, next_dir));
     }
 
-    // 1. profile:<name>
+    // 1. system:<name> — always the org-wide system profile, even when a
+    // user profile shadows it (the same self-shadow escape `builtin:` gives
+    // for bundled templates).
+    if let Some(name) = target.strip_prefix("system:") {
+        let name = name.trim().to_lowercase();
+        if name.is_empty() {
+            anyhow::bail!("extends 'system:' requires a profile name");
+        }
+        let profile = crate::profiles::find_system(&name)
+            .ok_or_else(|| anyhow::anyhow!("unknown system profile '{name}'"))?;
+        let source = ConfigSource::Profile(format!("system:{name}"));
+        let next_dir = current_dir.to_path_buf();
+        return Ok((source, profile.toml, next_dir));
+    }
+
+    // 2. profile:<name> — user, then system, then bundled (precedence order
+    // of `profiles::find`).
     if let Some(name) = target.strip_prefix("profile:") {
         let name = name.trim();
         if name.is_empty() {
@@ -341,6 +359,31 @@ home = "~/b"
         let err = resolve_extends_chain(&child_path, child_toml).unwrap_err();
         assert!(
             format!("{err:#}").contains("unknown bundled profile"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn system_extends_unknown_name_is_rejected_and_empty_name_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let child_path = tmp.path().join("child.toml");
+        let child_toml = r#"
+            extends = "system:nope"
+            [container]
+            name = "x"
+            home = "~/x"
+            "#;
+        fs::write(&child_path, child_toml).unwrap();
+        let err = resolve_extends_chain(&child_path, child_toml).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("unknown system profile 'nope'"),
+            "{err:#}"
+        );
+
+        let empty = resolve_extends_chain(&child_path, "extends = \"system:\"\n");
+        let err = empty.expect_err("empty system: target must fail");
+        assert!(
+            format!("{err:#}").contains("requires a profile name"),
             "{err:#}"
         );
     }

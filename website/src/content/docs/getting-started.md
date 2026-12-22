@@ -137,6 +137,9 @@ is a wizard-time preset, never a config key):
 | `dev` | Desktop plus D-Bus, ssh/gpg agents, git identity, shared caches (cargo/npm/pip/uv), host-exec presets (git, podman, make) |
 | `custom` | No overlay; walk every section yourself |
 
+The web Studio's Presets menu offers the same postures (applied to your
+current configuration) from the same definitions.
+
 After the posture you get a **section menu** — Container, Desktop,
 Network, Workflow, Hardware, Lifecycle — pick any section to edit it
 (repeat freely), or **Finish**. Picking `custom` starts at the Container
@@ -539,16 +542,27 @@ podbox edit myenv --rebuild
 
 | Command | Description |
 |---------|-------------|
-| `podbox profile list` | List all available profiles (bundled + custom) |
+| `podbox profile list` | List all available profiles (bundled + system + custom, with origin) |
 | `podbox profile show <name>` | Show the TOML configuration of a profile |
 | `podbox profile export <name>` | Print a profile's TOML (`--output <file>` to write it) |
 | `podbox profile import <file>` | Install a TOML file into profiles/ (`--name`, `--force`) |
 
 Your own `profiles/<name>.toml` always wins over a bundled profile of the
 same name, so `podbox create dev` builds your file — never the template.
-To inherit from the template you shadowed, extend `builtin:<name>`
-(e.g. `extends = "builtin:dev"`): `profile:<name>` would resolve back to
-your own file and fail as circular.
+
+Organizations can ship profiles in `/etc/podbox/profiles/*.toml` (root-owned,
+admin-managed). Precedence is **user → system → bundled**: a system profile
+shadows a bundled one of the same name, and your own copy still wins over
+both. `PODBOX_SYSTEM_PROFILES_DIR` overrides the system directory (staged
+fleet profiles, portable installs, tests). `podbox profile list` shows each
+profile's origin (`builtin`, `system`, or `user`).
+
+To inherit from a layer you shadowed, extend it by prefix:
+`builtin:<name>` (e.g. `extends = "builtin:dev"`) forces the shipped
+template and `system:<name>` forces the system profile; plain
+`profile:<name>` resolves in the normal user → system → bundled order and
+would resolve back to your own file (circular) if that is the shadowing
+copy.
 
 ### Creating and building
 

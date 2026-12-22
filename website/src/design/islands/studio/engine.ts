@@ -7,11 +7,13 @@
 // rendering on `ensureEngine()` (StudioEntry) instead.
 
 import init, {
+  apply_posture,
   compile_quadlet,
   config_to_toml,
   field_lines_in_toml,
   locate_field_in_toml,
   parse_toml_to_json,
+  postures as wasmPostures,
   schema_defaults,
   schema_enums,
   validate_toml,
@@ -54,12 +56,26 @@ export interface CompileResult {
   warnings: string[];
 }
 
+/** One shared posture preset (see `profiles/postures.toml` in the crate). */
+export interface PostureInfo {
+  id: string;
+  /** Short menu title. */
+  title: string;
+  /** Longer wizard sentence. */
+  label: string;
+  /** One-line description of what the posture sets (docs table + menu). */
+  summary: string;
+  aliases: string[];
+}
+
 /** Per-field schema data served by the config crate. */
 export interface SchemaData {
   /** `dotted.path -> engine default`; absent means the engine has none. */
   defaults: Record<string, unknown>;
   /** `dotted.path -> enum variant order`, straight from the Rust derives. */
   enums: Record<string, string[]>;
+  /** Shared posture presets, in manifest order. */
+  postures: PostureInfo[];
 }
 
 /**
@@ -110,6 +126,7 @@ function collectSchemaData(): SchemaData {
   return {
     defaults: toRecord(schema_defaults()),
     enums: toRecord(schema_enums()),
+    postures: (wasmPostures() as PostureInfo[] | undefined) ?? [],
   };
 }
 
@@ -117,6 +134,23 @@ function collectSchemaData(): SchemaData {
  * The schema data. Render paths are gated on `ensureEngine()`, so a miss
  * here is always an ordering bug, not a recoverable case.
  */
+/** Shared posture presets, in manifest order (empty until the engine loads). */
+export function posturePresets(): PostureInfo[] {
+  return engine?.postures ?? [];
+}
+
+/**
+ * Apply a posture overlay to the current TOML with the wizard's merge
+ * rules. Returns the merged TOML, or null when the engine rejected it.
+ */
+export function applyPostureToml(toml: string, posture: string): string | null {
+  try {
+    return apply_posture(toml, posture);
+  } catch {
+    return null;
+  }
+}
+
 export function engineSchema(): SchemaData {
   if (!engine) throw new Error('podbox engine not initialized');
   return engine;

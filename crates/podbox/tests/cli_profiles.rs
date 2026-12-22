@@ -161,3 +161,136 @@ fn migrate_moves_root_configs_to_profiles() {
         "migrated config must be the user's file, got:\n{stdout}"
     );
 }
+
+/// Org-wide system profiles (`/etc/podbox/profiles`, overridden here with
+/// `PODBOX_SYSTEM_PROFILES_DIR`) sit between user profiles and bundled
+/// templates: user > system > bundled.
+#[test]
+fn system_profiles_sit_between_user_and_bundled() {
+    let sb = Sandbox::new(&[]);
+    let user_dir = sb.dir.join("podbox").join("profiles");
+    let sys_dir = sb.dir.join("system-profiles");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::write(sys_dir.join("org.toml"), "# system-org\n").unwrap();
+    std::fs::write(sys_dir.join("dev.toml"), "# system-dev\n").unwrap();
+    std::fs::write(user_dir.join("dev.toml"), "# user-dev\n").unwrap();
+    std::fs::write(sys_dir.join("ubuntu.toml"), "# system-ubuntu\n").unwrap();
+    std::fs::write(user_dir.join("shadowed.toml"), "# user-shadowed\n").unwrap();
+
+    let run = |args: &[&str]| {
+        let out = sb
+            .cmd()
+            .env("PODBOX_SYSTEM_PROFILES_DIR", &sys_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    // System-only profile resolves from the system layer.
+    assert!(run(&["profile", "export", "org"]).contains("# system-org"));
+    // System shadows a bundled template of the same name.
+    assert!(run(&["profile", "export", "ubuntu"]).contains("# system-ubuntu"));
+    // User still wins over system.
+    assert!(run(&["profile", "export", "dev"]).contains("# user-dev"));
+    // User-only profiles are untouched.
+    assert!(run(&["profile", "export", "shadowed"]).contains("# user-shadowed"));
+
+    let listed = run(&["profile", "list"]);
+    assert!(
+        listed
+            .lines()
+            .any(|l| l.starts_with("org") && l.contains("system")),
+        "profile list must show system origin:\n{listed}"
+    );
+    assert!(
+        listed
+            .lines()
+            .any(|l| l.starts_with("dev") && l.contains("user")),
+        "profile list must show user origin:\n{listed}"
+    );
+}
+
+/// `extends = "system:<name>"` forces the system layer (like `builtin:`
+/// forces bundled), and `profile:<name>` walks the layered precedence.
+#[test]
+fn system_prefix_extends_ignores_user_shadowing() {
+    let sb = Sandbox::new(&[]);
+    let user_dir = sb.dir.join("podbox").join("profiles");
+    let sys_dir = sb.dir.join("system-profiles");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    let base = |name: &str| {
+        format!(
+            "[image]\nbase = \"fedora:41\"\nname = \"{name}\"\n\
+             [container]\nname = \"{name}\"\nhome = \"~/{name}\"\n"
+        )
+    };
+    std::fs::write(sys_dir.join("corp.toml"), base("corp")).unwrap();
+    std::fs::write(user_dir.join("corp.toml"), base("user-corp")).unwrap();
+    std::fs::write(user_dir.join("useronly.toml"), base("useronly")).unwrap();
+
+    let child = |extends: &str| {
+        let path = sb
+            .dir
+            .join(format!("child-{}.toml", extends.replace(':', "-")));
+        std::fs::write(
+            &path,
+            format!(
+                "extends = \"{extends}\"\n\
+                 [container]\nname = \"child\"\nhome = \"~/child\"\n"
+            ),
+        )
+        .unwrap();
+        path
+    };
+    let image_name = |extends: &str| {
+        let path = child(extends);
+        let out = sb
+            .cmd()
+            .env("PODBOX_SYSTEM_PROFILES_DIR", &sys_dir)
+            .args([
+                "--debug",
+                "--config",
+                path.to_str().unwrap(),
+                "config",
+                "get",
+                "image.name",
+            ])
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+
+    // `system:` ignores the user's shadowing corp.toml.
+    let (ok, stdout, stderr) = image_name("system:corp");
+    assert!(ok, "system: extends failed:\n{stderr}");
+    assert_eq!(stdout.trim(), "corp", "should use system corp:\n{stdout}");
+
+    // `profile:` resolves user first (the layered precedence).
+    let (ok, stdout, stderr) = image_name("profile:corp");
+    assert!(ok, "profile: extends failed:\n{stderr}");
+    assert_eq!(
+        stdout.trim(),
+        "user-corp",
+        "should use user corp:\n{stdout}"
+    );
+
+    // `system:` never falls through to a user-only profile.
+    let (ok, _, stderr) = image_name("system:useronly");
+    assert!(!ok, "system:useronly must not resolve");
+    assert!(
+        stderr.contains("unknown system profile 'useronly'"),
+        "expected a clear error, got:\n{stderr}"
+    );
+}

@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  Layers,
   Maximize2,
   Minimize2,
   RotateCcw,
@@ -17,11 +18,14 @@ import {
   Upload,
   Share2,
 } from 'lucide-react';
+import { parse as parseTomlText } from 'smol-toml';
 import { withBase } from '../../base';
 import { ConfirmDialog } from '../../components/Dialog';
 import type { StudioState } from './useStudioState';
 import { useOutputActions } from './useOutputActions';
 import { PRESETS, defaultPatch, presetPatch, type PresetId } from './presets';
+import { applyPostureToml, posturePresets, type PostureInfo } from './engine';
+import { tomlToPatch } from './parseImport';
 import { StudioImport } from './StudioImport';
 import { cliCommand, quickStartCommand } from './quickStart';
 import { encodeShare } from './share';
@@ -38,6 +42,22 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
   const iconOnly = isFullscreen;
   const onPreset = (p: PresetId) => {
     st.applyPatch(presetPatch(p));
+    setShowPresetMenu(false);
+  };
+  // Postures come from the shared manifest/overlay files the wizard uses:
+  // merge the overlay over the current TOML through the wasm engine, then
+  // import the merged result the same way StudioImport does.
+  const postures = posturePresets();
+  const onPosture = (p: PostureInfo) => {
+    const merged = applyPostureToml(toml, p.id);
+    if (merged) {
+      try {
+        const doc = parseTomlText(merged);
+        st.replace(tomlToPatch(doc as Record<string, any>));
+      } catch {
+        // A merge that cannot be re-parsed leaves the current config alone.
+      }
+    }
     setShowPresetMenu(false);
   };
   const onReset = () => st.applyPatch(defaultPatch());
@@ -146,7 +166,38 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
               className="fixed inset-0 z-40"
               onClick={() => setShowPresetMenu(false)}
             />
-            <div className="absolute left-0 top-full mt-1.5 z-50 w-64 rounded-panel bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl p-1 text-xs font-sans animate-fadeIn">
+            <div className="absolute left-0 top-full mt-1.5 z-50 w-72 rounded-panel bg-[var(--bg-mantle)] border border-[var(--border)] shadow-2xl p-1 text-xs font-sans animate-fadeIn">
+              {postures.filter((p) => p.id !== 'custom').length > 0 && (
+                <>
+                  <p className="px-3 pt-1.5 pb-1 text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
+                    Postures
+                  </p>
+                  {postures
+                    .filter((p) => p.id !== 'custom')
+                    .map((p) => (
+                      <button
+                        key={`posture-${p.id}`}
+                        onClick={() => onPosture(p)}
+                        type="button"
+                        className="w-full text-left px-3 py-2 rounded-field hover:bg-[var(--bg-surface0)] flex items-start gap-2.5 cursor-pointer text-[var(--text-subtext)] hover:text-[var(--text-primary)]"
+                      >
+                        <Layers className="w-4 h-4 mt-0.5 shrink-0 text-[var(--accent-mauve)]" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-medium">{p.title}</span>
+                          <span className="block text-[10px] leading-snug text-[var(--text-muted)] font-normal">
+                            {p.summary}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  <p className="px-3 pb-1.5 text-[10px] leading-snug text-[var(--text-muted)]">
+                    Postures update your current configuration.
+                  </p>
+                  <p className="px-3 pt-1.5 pb-1 text-[10px] uppercase tracking-wide text-[var(--text-muted)] border-t border-[var(--border)]">
+                    Presets
+                  </p>
+                </>
+              )}
               {PRESETS.map(({ id, label, blurb, icon: Icon, accent }) => (
                 <button
                   key={id}
@@ -170,7 +221,7 @@ export function StudioHeader({ st, toml, quadlet, containerfile }: StudioHeaderP
                 </button>
               ))}
               <p className="px-3 py-2 text-[10px] leading-snug text-[var(--text-muted)] border-t border-[var(--border)]">
-                Replaces your current configuration.
+                Presets replace your current configuration.
               </p>
             </div>
           </>

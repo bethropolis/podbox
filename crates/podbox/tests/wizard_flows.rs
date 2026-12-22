@@ -31,6 +31,7 @@ fn fake_profile() -> Profile {
 [container]\nname = \"walrus-test\"\nhome = \"~/containers/walrus-test\"\nshell = \"/usr/bin/fish\"\n\
 [integration]\nwayland = true\naudio = true\nssh_agent = true\n"
             .to_string(),
+        origin: podbox::profiles::ProfileOrigin::User,
     }
 }
 

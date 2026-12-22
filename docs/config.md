@@ -26,9 +26,10 @@ such as `podbox find-definition`.
 ## Inheritance (`extends`)
 
 A definition may start from another file with `extends`: a path
-(`./base.toml`), a profile (`profile:dev`, or `builtin:dev` for the
-shipped template even when you shadow it), or a sibling name. The parent
-merges first, then the child overrides. Tables merge key by key;
+(`./base.toml`), a profile (`profile:dev`, or `builtin:dev` / `system:dev`
+to force the shipped template or the org-wide system profile even when a
+higher layer shadows it), or a sibling name. The parent merges first, then
+the child overrides. Tables merge key by key;
 scalars are overwritten by the child. Arrays merge by kind:
 
 - Set-like lists (packages, ports, mounts, blocked interfaces, …)
@@ -39,6 +40,13 @@ scalars are overwritten by the child. Arrays merge by kind:
   matter for `RUN` steps, so nothing is deduplicated there.
 - `[[provision]]` steps merge **by name**: a child step with the same
   name replaces the parent's step in place; new names append.
+
+Named profile targets resolve in the order **user** (`~/.config/podbox/profiles`)
+→ **system** (`/etc/podbox/profiles`, override `PODBOX_SYSTEM_PROFILES_DIR`)
+→ **bundled**; `profile:` uses that order, while `builtin:` and `system:`
+force one layer so a shadowing file can still extend the copy it replaces.
+`builtin:`/`system:`/`profile:` targets are tracked by content hash in the
+project trust surface.
 
 ## Project-local definitions (`[project]`)
 

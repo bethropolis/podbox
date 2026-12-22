@@ -2,6 +2,13 @@
 /* eslint-disable */
 
 /**
+ * Apply a posture overlay to a TOML definition string using the wizard's
+ * merge rules (`extends` deep-merge: sets union, scalars override, tables
+ * merge key by key). `custom` leaves the input unchanged.
+ */
+export function apply_posture(toml_str: string, posture: string): string;
+
+/**
  * Generate the systemd Quadlet units for a TOML definition string.
  *
  * Uses the deterministic mock host, so output matches what
@@ -47,6 +54,15 @@ export function locate_field_in_toml(toml_str: string, field_path: string): any;
 export function parse_toml_to_json(toml_str: string): any;
 
 /**
+ * The shared posture catalogue (`isolated` / `desktop` / `dev` / `custom`):
+ * id, label, one-line summary and aliases, in manifest order.
+ *
+ * The same manifest and overlay TOMLs back the wizard, so the Studio menu
+ * cannot drift from `podbox init -i`.
+ */
+export function postures(): any;
+
+/**
  * Per-field schema defaults for Studio prefill, keyed by dotted config path.
  *
  * Hand-built in the config crate from the same defaults serde and the
@@ -74,11 +90,13 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly apply_posture: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly compile_quadlet: (a: number, b: number, c: number) => void;
     readonly config_to_toml: (a: number, b: number) => void;
     readonly field_lines_in_toml: (a: number, b: number) => number;
     readonly locate_field_in_toml: (a: number, b: number, c: number, d: number) => number;
     readonly parse_toml_to_json: (a: number, b: number, c: number) => void;
+    readonly postures: () => number;
     readonly schema_defaults: () => number;
     readonly schema_enums: () => number;
     readonly validate_toml: (a: number, b: number) => number;

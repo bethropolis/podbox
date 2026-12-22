@@ -1,0 +1,35 @@
+[integration]
+wayland = false
+x11 = false
+audio = false
+gpu = false
+dbus = false
+notify = false
+clipboard = false
+xdg_open = false
+ssh_agent = false
+gpg_agent = false
+git_identity = false
+sync_themes = false
+sync_icons = false
+sync_fonts = false
+
+[integration.xdg_dirs]
+documents = false
+downloads = false
+pictures = false
+music = false
+videos = false
+desktop = false
+projects = false
+
+[integration.hardware]
+kvm = false
+joystick = false
+webcam = false
+serial = false
+yubikey = false
+usb = false
+
+[integration.host_exec]
+enabled = false

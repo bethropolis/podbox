@@ -1,0 +1,37 @@
+# Posture catalogue shared by the wizard (`podbox init -i`, `--posture`), the
+# website Studio, and the docs table in docs/getting-started.md.
+#
+# `overlay` paths are relative to this file; an entry without `overlay` is a
+# no-op preset (`custom`). `aliases` are accepted by `Posture::parse` in
+# addition to the id itself.
+
+[[posture]]
+id = "isolated"
+title = "Isolated"
+label = "Isolated — nothing shared with the host"
+summary = "Wayland, X11, audio, GPU, D-Bus, clipboard, agents, host-exec, XDG dirs, hardware — all off"
+aliases = ["isolated"]
+overlay = "postures/isolated.toml"
+
+[[posture]]
+id = "desktop"
+title = "Desktop apps"
+label = "Desktop apps — Wayland, audio, notifications, clipboard, GPU"
+summary = "Wayland, audio, GPU auto, notifications, clipboard, xdg-open, theme/icon/font sync, shared XDG dirs"
+aliases = ["desktop", "desktop-apps"]
+overlay = "postures/desktop.toml"
+
+[[posture]]
+id = "dev"
+title = "Dev workstation"
+label = "Dev workstation — desktop plus ssh/gpg agents, git identity, shared caches"
+summary = "Desktop plus D-Bus, ssh/gpg agents, git identity, shared caches (cargo/npm/pip/uv), host-exec presets (git, podman, make)"
+aliases = ["dev", "workstation"]
+overlay = "postures/dev.toml"
+
+[[posture]]
+id = "custom"
+title = "Custom"
+label = "Custom — walk through every section yourself"
+summary = "No overlay; walk every section yourself"
+aliases = ["custom"]

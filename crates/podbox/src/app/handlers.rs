@@ -138,10 +138,19 @@ pub(crate) fn run_profile_command(cmd: &crate::cli::ProfileCommand, dry_run: boo
     match cmd {
         crate::cli::ProfileCommand::List => {
             let list = crate::profiles::all();
-            println!("{:<10} {:<15} DESCRIPTION", "PROFILE", "LABEL");
-            println!("{}", "─".repeat(70));
+            println!(
+                "{:<10} {:<15} {:<8} DESCRIPTION",
+                "PROFILE", "LABEL", "ORIGIN"
+            );
+            println!("{}", "─".repeat(78));
             for p in &list {
-                println!("{:<10} {:<15} {}", p.name, p.label, p.description);
+                println!(
+                    "{:<10} {:<15} {:<8} {}",
+                    p.name,
+                    p.label,
+                    p.origin.label(),
+                    p.description
+                );
             }
         }
         crate::cli::ProfileCommand::Show(args) => {

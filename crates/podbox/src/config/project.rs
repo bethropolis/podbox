@@ -795,6 +795,20 @@ fn collect_extends_lines(
         }
         return;
     }
+    if let Some(name) = target.strip_prefix("system:") {
+        let name = name.trim().to_lowercase();
+        match crate::profiles::find_system(&name) {
+            Some(profile) => {
+                lines.push(format!(
+                    "extends=system:{name}:{}",
+                    sha256_hex(profile.toml.as_bytes())
+                ));
+                collect_extends_lines(&profile.toml, dir, visited, lines);
+            }
+            None => lines.push(format!("extends=system:{name}:unresolved")),
+        }
+        return;
+    }
     if let Some(name) = target.strip_prefix("profile:") {
         let name = name.trim();
         match crate::profiles::find(name) {

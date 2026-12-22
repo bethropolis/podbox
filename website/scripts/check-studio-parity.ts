@@ -9,8 +9,9 @@
 //
 // Run: bun scripts/check-studio-parity.ts
 // (requires website/src/wasm built via ../scripts/build-wasm.sh)
+import { readFileSync } from "node:fs";
 import { parse as parseTomlText } from "smol-toml";
-import { validate_toml, compile_quadlet } from "../src/wasm/podbox_wasm";
+import { apply_posture, postures, validate_toml, compile_quadlet } from "../src/wasm/podbox_wasm";
 import {
   ensureEngine,
   engineSchema,
@@ -736,6 +737,74 @@ console.log("\nAll Studio presets round-trip through the Rust engine.");
     process.exit(1);
   }
   console.log("✓ shell-quote: hostile image/name stay single argv words under sh");
+}
+
+// ── shared postures (wizard / Studio / docs single source) ────────────────
+{
+  const manifest = parseTomlText(
+    readFileSync(new URL("../../crates/podbox/src/profiles/postures.toml", import.meta.url), "utf8"),
+  ) as {
+    posture: Array<{
+      id: string;
+      title: string;
+      label: string;
+      summary: string;
+      aliases: string[];
+      overlay?: string;
+    }>;
+  };
+  const docs = readFileSync(new URL("../../docs/getting-started.md", import.meta.url), "utf8");
+  const wasmPostures = postures() as Array<{
+    id: string;
+    title: string;
+    label: string;
+    summary: string;
+    aliases: string[];
+  }>;
+  if (!Array.isArray(wasmPostures) || wasmPostures.length !== manifest.posture.length) {
+    fail(
+      `postures: wasm catalogue (${Array.isArray(wasmPostures) ? wasmPostures.length : "not an array"}) and manifest (${manifest.posture.length}) disagree`,
+    );
+  }
+  const baseToml =
+    '[image]\nbase = "fedora:44"\nname = "x"\n\n[container]\nname = "x"\nhome = "~/c/x"\n';
+  for (const [i, entry] of manifest.posture.entries()) {
+    const row = `| \`${entry.id}\` | ${entry.summary} |`;
+    if (!docs.includes(row)) {
+      fail(`postures: docs/getting-started.md is missing the table row for ${entry.id}:\n  ${row}`);
+    }
+    const wasm = wasmPostures[i];
+    if (
+      wasm.id !== entry.id ||
+      wasm.title !== entry.title ||
+      wasm.label !== entry.label ||
+      wasm.summary !== entry.summary ||
+      JSON.stringify(wasm.aliases) !== JSON.stringify(entry.aliases)
+    ) {
+      fail(`postures: wasm entry ${entry.id} drifted from profiles/postures.toml`);
+    }
+    if (entry.overlay) {
+      const merged = apply_posture(baseToml, entry.id);
+      const report = validate_toml(merged) as { valid: boolean; errors: Array<{ message: string }> };
+      if (!report.valid) {
+        fail(
+          `postures: overlay ${entry.id} produces an invalid config: ${report.errors.map((e) => e.message).join("; ")}`,
+        );
+      }
+      const patch = tomlToPatch(parseTomlText(merged) as Record<string, any>);
+      if (patch.activePreset !== "custom") fail(`postures: ${entry.id} merge did not mark the config custom`);
+      if (entry.id === "isolated" && patch.intWayland !== false) fail("postures: isolated must turn wayland off");
+      if (entry.id === "desktop" && patch.intWayland !== true) fail("postures: desktop must turn wayland on");
+      if (entry.id === "dev" && (patch.intWayland !== true || patch.hostExecEnabled !== true)) {
+        fail("postures: dev must enable wayland and host-exec");
+      }
+    } else if (apply_posture(baseToml, entry.id) !== baseToml) {
+      fail(`postures: ${entry.id} must be a no-op`);
+    }
+  }
+  console.log(
+    `✓ postures: ${manifest.posture.length} postures match docs and apply through the wizard merge`,
+  );
 }
 
 // Every key in the schema defaults must survive a patch through the

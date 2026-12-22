@@ -1105,7 +1105,7 @@ fn debug_config_path(name: &str) -> Option<PathBuf> {
         })
 }
 
-/// Follow `extends` tokens from `path` (builtin:/profile:/path/bare),
+/// Follow `extends` tokens from `path` (builtin:/system:/profile:/path/bare),
 /// recording each hop. Mirrors the walker in `config::project`'s risk
 /// surface without depending on its internals.
 fn extends_chain(path: &Path) -> Vec<String> {
@@ -1162,6 +1162,19 @@ fn resolve_extends_target(target: &str, dir: &Path) -> (String, Option<(PathBuf,
                 )),
             ),
             None => (format!("extends = \"builtin:{name}\" (unresolved)"), None),
+        };
+    }
+    if let Some(name) = target.strip_prefix("system:") {
+        let name = name.trim().to_lowercase();
+        return match crate::profiles::find_system(&name) {
+            Some(profile) => (
+                format!("extends = \"system:{name}\""),
+                Some((
+                    dir.join(format!("system:{name}.toml")),
+                    profile.toml.clone(),
+                )),
+            ),
+            None => (format!("extends = \"system:{name}\" (unresolved)"), None),
         };
     }
     if let Some(name) = target.strip_prefix("profile:") {

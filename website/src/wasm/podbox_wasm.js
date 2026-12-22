@@ -1,6 +1,43 @@
 /* @ts-self-types="./podbox_wasm.d.ts" */
 
 /**
+ * Apply a posture overlay to a TOML definition string using the wizard's
+ * merge rules (`extends` deep-merge: sets union, scalars override, tables
+ * merge key by key). `custom` leaves the input unchanged.
+ * @param {string} toml_str
+ * @param {string} posture
+ * @returns {string}
+ */
+export function apply_posture(toml_str, posture) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(toml_str, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(posture, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.apply_posture(retptr, ptr0, len0, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr3 = r0;
+        var len3 = r1;
+        if (r3) {
+            ptr3 = 0; len3 = 0;
+            throw takeObject(r2);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
  * Generate the systemd Quadlet units for a TOML definition string.
  *
  * Uses the deterministic mock host, so output matches what
@@ -121,6 +158,19 @@ export function parse_toml_to_json(toml_str) {
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
     }
+}
+
+/**
+ * The shared posture catalogue (`isolated` / `desktop` / `dev` / `custom`):
+ * id, label, one-line summary and aliases, in manifest order.
+ *
+ * The same manifest and overlay TOMLs back the wizard, so the Studio menu
+ * cannot drift from `podbox init -i`.
+ * @returns {any}
+ */
+export function postures() {
+    const ret = wasm.postures();
+    return takeObject(ret);
 }
 
 /**

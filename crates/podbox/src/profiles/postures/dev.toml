@@ -1,0 +1,38 @@
+[integration]
+wayland = true
+audio = true
+gpu = "auto"
+dbus = true
+notify = true
+clipboard = true
+xdg_open = true
+ssh_agent = true
+gpg_agent = true
+git_identity = true
+sync_themes = true
+sync_icons = true
+sync_fonts = true
+
+[integration.xdg_dirs]
+documents = true
+downloads = true
+pictures = true
+music = true
+videos = true
+desktop = true
+projects = true
+
+[integration.host_exec]
+enabled = true
+cwd = "map"
+
+[integration.host_exec.allowlist]
+git = "/usr/bin/git"
+podman = "/usr/bin/podman"
+make = "/usr/bin/make"
+
+[storage.shared_caches]
+cargo = true
+npm = true
+pip = true
+uv = true
