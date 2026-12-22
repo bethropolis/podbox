@@ -7,12 +7,13 @@
 
 use anyhow::Result;
 
-use podbox::config::Config;
-use podbox::env::HostEnv;
-use podbox::xdg::ResolvedXdgDirs;
+use crate::config::Config;
+use crate::env::HostEnv;
+use crate::xdg::ResolvedXdgDirs;
 
-use podbox::ui;
+use crate::ui;
 
+#[derive(Clone, Copy)]
 pub struct RecoverOpts {
     pub yes: bool,
     pub dry_run: bool,
@@ -28,7 +29,7 @@ fn confirmed(opts: &RecoverOpts, step: &str) -> bool {
     let ctx = ui::Ctx::new(opts.yes, false, opts.dry_run);
     match ui::confirm(&ctx, &format!("Step: {step}"), true) {
         Ok(()) => true,
-        Err(podbox::error::PodboxError::ConfirmationRequired) => {
+        Err(crate::error::PodboxError::ConfirmationRequired) => {
             eprintln!("Skipping '{step}' (non-interactive; use --yes to allow).");
             false
         }
@@ -60,29 +61,29 @@ pub fn run_recover(
     // 1 — systemd bookkeeping.
     if confirmed(&opts, "Reload systemd and reset failed units?") {
         ui::step("Reloading systemd user manager...");
-        podbox::systemd::daemon_reload()?;
-        podbox::systemd::reset_failed(name)?;
+        crate::systemd::daemon_reload()?;
+        crate::systemd::reset_failed(name)?;
         ui::ok("Systemd state reset");
     }
 
     // 2 — reinstall Quadlet so stale/partial unit files are regenerated.
     if confirmed(&opts, "Reinstall Quadlet systemd files?") {
         ui::step("Installing Quadlet files...");
-        podbox::quadlet_install::install(config, env, xdg, false)?;
+        crate::quadlet_install::install(config, env, xdg, false)?;
         ui::ok("Quadlet files installed");
     }
 
     // 3 — rebuild only when the image is actually absent.
     let tag = config.local_image_tag();
-    let image_ok = podbox::podman::image_exists(&tag).unwrap_or(false);
+    let image_ok = crate::podman::image_exists(&tag).unwrap_or(false);
     if !image_ok && confirmed(&opts, "Image is missing - build it now?") {
-        podbox::build::run(
+        crate::build::run(
             config,
             env,
             xdg,
             false,
             false,
-            podbox::cli::OutputFormat::Text,
+            crate::cli::OutputFormat::Text,
         )?;
     } else if image_ok {
         ui::ok(&format!("Image {tag} present"));
@@ -91,26 +92,26 @@ pub fn run_recover(
     // 4 — clear a stuck `removing`/`dead` handle, then fresh start.
     if confirmed(&opts, "Clear stale Podman state and restart the container?") {
         if matches!(
-            podbox::podman::query_state(name),
-            Ok(podbox::podman::ContainerState::Removing | podbox::podman::ContainerState::Dead)
+            crate::podman::query_state(name),
+            Ok(crate::podman::ContainerState::Removing | crate::podman::ContainerState::Dead)
         ) {
             ui::step("Clearing stale Podman container state...");
-            podbox::podman::force_remove_container(name)?;
+            crate::podman::force_remove_container(name)?;
             ui::ok("Stale container handle removed");
         }
         ui::step("Stopping...");
         // Best-effort: the start below is the step that must succeed, and
         // its error names the unit if the stop left it running — but say
         // so here too, since recovery is exactly when the user is watching.
-        if let Err(e) = podbox::systemd::stop_unit(name) {
+        if let Err(e) = crate::systemd::stop_unit(name) {
             eprintln!("Warning: failed to stop '{name}' before restart: {e:#}");
         }
         ui::step("Starting...");
-        podbox::systemd::start_unit(name)?;
+        crate::systemd::start_unit(name)?;
         ui::ok(&format!("Container '{name}' started"));
     }
 
     ui::ok("Recovery complete. If problems persist: podbox doctor / podbox logs");
-    drop(podbox::history::record(name, "recover", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
+    drop(crate::history::record(name, "recover", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     Ok(())
 }

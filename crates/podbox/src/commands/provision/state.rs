@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::config::{Config, ProvisionStep};
 use anyhow::Result;
-use podbox::config::{Config, ProvisionStep};
 
 pub(super) const STAMP_VERSION: &str = "v2";
 const HASH_DOMAIN: &str = "podbox-provision-v1";
@@ -136,7 +136,7 @@ pub fn step_hash(step: &ProvisionStep) -> String {
         input.push_str(v);
         input.push('\n');
     }
-    podbox::build::checksum(&input)
+    crate::build::checksum(&input)
 }
 
 fn parse_stamp(content: &str) -> Option<ProvisionStamp> {
@@ -325,7 +325,7 @@ mod tests {
             run: run.into(),
             verify: None,
             timeout: "5m".into(),
-            on_failure: podbox::config::types::ProvisionOnFailure::Warn,
+            on_failure: crate::config::types::ProvisionOnFailure::Warn,
             env: BTreeMap::new(),
             root: false,
         }

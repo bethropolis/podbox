@@ -24,8 +24,8 @@ pub(super) fn handle_hello(
     config: &IntegrationConfig,
     idle_timeout_secs: u64,
     protocol_version: u32,
-    guest_version: String,
-    container: String,
+    guest_version: &str,
+    container: &str,
     capabilities: Vec<String>,
 ) -> anyhow::Result<HelloOutcome> {
     if protocol_version != crate::protocol::PROTOCOL_VERSION {

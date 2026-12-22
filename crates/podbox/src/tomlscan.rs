@@ -65,7 +65,7 @@ pub fn field_lines(text: &str) -> BTreeMap<String, usize> {
     let doc = ImDocument::parse(text);
     let mut map = BTreeMap::new();
     if let Ok(doc) = doc.as_ref() {
-        collect(doc.as_table(), String::new(), text, &mut map);
+        collect(doc.as_table(), "", text, &mut map);
     }
     map
 }
@@ -361,7 +361,7 @@ fn walk_table(table: &toml_edit::Table, segments: &[Segment]) -> Option<Range<us
 
 /// Recursively record every key and sub-table header of `table`, keyed by
 /// dotted path with array-of-tables positions folded in (`provision.0`).
-fn collect(table: &dyn TableLike, prefix: String, text: &str, out: &mut BTreeMap<String, usize>) {
+fn collect(table: &dyn TableLike, prefix: &str, text: &str, out: &mut BTreeMap<String, usize>) {
     for (key, item) in table.iter() {
         let path = if prefix.is_empty() {
             encode_key(key)
@@ -377,17 +377,17 @@ fn collect(table: &dyn TableLike, prefix: String, text: &str, out: &mut BTreeMap
         };
         record(out, &path, at, text);
         match item {
-            Item::Table(child) => collect(child, path, text, out),
+            Item::Table(child) => collect(child, &path, text, out),
             Item::Value(value) => {
                 if let Some(inline) = value.as_inline_table() {
-                    collect(inline, path, text, out);
+                    collect(inline, &path, text, out);
                 }
             }
             Item::ArrayOfTables(entries) => {
                 for (i, entry) in entries.iter().enumerate() {
                     let indexed = format!("{path}.{i}");
                     record(out, &indexed, entry.span(), text);
-                    collect(entry, indexed, text, out);
+                    collect(entry, &indexed, text, out);
                 }
             }
             _ => {}

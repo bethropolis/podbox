@@ -15,12 +15,12 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use podbox::cli::TrustArgs;
-use podbox::config::project::{
+use crate::cli::TrustArgs;
+use crate::config::project::{
     ConfigOrigin, TrustStore, canonical_project_path, load_project_file, project_file_for_path,
     risk_surface, risk_surface_hash,
 };
-use podbox::error::PodboxError;
+use crate::error::PodboxError;
 
 /// Run `podbox trust` (`[PATH]`, `--list`, `--revoke [PATH]`).
 pub fn run_trust(args: &TrustArgs, dry_run: bool) -> Result<()> {
@@ -48,7 +48,7 @@ pub fn run_trust(args: &TrustArgs, dry_run: bool) -> Result<()> {
             let mut store = TrustStore::load()?;
             let count = store.entries.len();
             if dry_run {
-                podbox::ui::would(&format!("revoke all {count} trust entr(y/ies)"));
+                crate::ui::would(&format!("revoke all {count} trust entr(y/ies)"));
                 return Ok(());
             }
             store.entries.clear();
@@ -70,7 +70,7 @@ pub fn run_trust(args: &TrustArgs, dry_run: bool) -> Result<()> {
             return Ok(());
         }
         if dry_run {
-            podbox::ui::would(&format!("revoke trust for {}", project.path.display()));
+            crate::ui::would(&format!("revoke trust for {}", project.path.display()));
             return Ok(());
         }
         store.save()?;
@@ -82,7 +82,7 @@ pub fn run_trust(args: &TrustArgs, dry_run: bool) -> Result<()> {
     let surface = risk_surface(&config, &project.root)?;
     let hash = sha256_hex_of(&surface);
     if dry_run {
-        podbox::ui::would(&format!(
+        crate::ui::would(&format!(
             "trust {} (surface hash {})",
             project.path.display(),
             hash
@@ -110,7 +110,7 @@ pub fn run_trust(args: &TrustArgs, dry_run: bool) -> Result<()> {
 
 /// The project file a trust command acts on: the given path (directory or
 /// `.podbox.toml`), else the locator's answer from the current directory.
-fn resolve_project_target(path: Option<&Path>) -> Result<podbox::config::project::ProjectFile> {
+fn resolve_project_target(path: Option<&Path>) -> Result<crate::config::project::ProjectFile> {
     let candidate = match path {
         Some(path) => path.to_path_buf(),
         None => std::env::current_dir().context("cannot resolve the current directory")?,
@@ -137,7 +137,7 @@ fn sha256_hex_of(text: &str) -> String {
 /// approved interactively, or waved through by `PODBOX_TRUST=all`.
 pub fn ensure_trusted(
     origin: &ConfigOrigin,
-    config: &podbox::config::Config,
+    config: &crate::config::Config,
     dry_run: bool,
 ) -> Result<()> {
     let Some(project) = origin.project_file() else {
@@ -159,7 +159,7 @@ pub fn ensure_trusted(
     if store.is_trusted(&canonical_text, &hash) {
         return Ok(());
     }
-    if !std::io::stdin().is_terminal() || !podbox::codegen::distros::is_tty() {
+    if !std::io::stdin().is_terminal() || !crate::codegen::distros::is_tty() {
         return Err(untrusted_error(&project.path));
     }
     prompt_for_trust(&project.path, &canonical, config, &project.root)
@@ -193,7 +193,7 @@ fn untrusted_error(path: &Path) -> anyhow::Error {
 fn prompt_for_trust(
     path: &Path,
     canonical: &Path,
-    config: &podbox::config::Config,
+    config: &crate::config::Config,
     root: &Path,
 ) -> Result<()> {
     let surface = risk_surface(config, root)?;

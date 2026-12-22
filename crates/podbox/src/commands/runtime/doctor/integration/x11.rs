@@ -1,7 +1,7 @@
 //! X11 bridge dependency and runtime checks.
 
-use podbox::config::Config;
-use podbox::env::HostEnv;
+use crate::config::Config;
+use crate::env::HostEnv;
 
 use super::super::Check;
 
@@ -37,9 +37,9 @@ pub(crate) fn check_x11(config: &Config, env: &HostEnv) -> Vec<Check> {
     }
 
     let unit = format!("{}-x11.service", config.container.name);
-    let active = podbox::process::spawn_interactive(
+    let active = crate::process::spawn_interactive(
         "systemctl",
-        &podbox::process::args(&["--user", "is-active", "--quiet", unit.as_str()]),
+        &crate::process::args(&["--user", "is-active", "--quiet", unit.as_str()]),
     )
     .is_ok_and(|status| status.success());
     checks.push(Check::new(

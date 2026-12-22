@@ -3,8 +3,8 @@ use anyhow::Result;
 use super::super::ctx::Ctx;
 use super::super::handlers;
 use super::super::resolve::{self, ConfigResolveError};
-use podbox::cli::Cli;
-use podbox::ui;
+use crate::cli::Cli;
+use crate::ui;
 
 /// `--edit` on build, start and enter: open the config in the editor, or only
 /// say so under `--dry-run` (an editor session is not a dry-run action).
@@ -26,6 +26,6 @@ pub(super) fn edit_config_for_command(ctx: &Ctx, cli: &Cli) -> Result<()> {
         ui::would(&format!("open '{}' in $EDITOR", config_path.display()));
         return Ok(());
     }
-    let ed = podbox::editor::resolve()?;
-    podbox::editor::open(&ed, &config_path)
+    let ed = crate::editor::resolve()?;
+    crate::editor::open(&ed, &config_path)
 }

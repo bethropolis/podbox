@@ -224,11 +224,13 @@ descends into them and restores ownership to the runtime user.
 podbox/
 ├── Cargo.toml                    # workspace root
 ├── crates/
-│   ├── podbox/                   # host CLI binary
+│   ├── podbox/                   # host CLI (lib `podbox` + thin bin)
 │   │   └── src/
-│   │       ├── main.rs / cli.rs   # entry point, argument parsing
+│   │       ├── main.rs           # thin binary shim -> podbox::app::main_entry
+│   │       ├── lib.rs / cli.rs   # library root; argument parsing
+│   │       ├── app/              # entry, dispatch, config resolution, last-error
 │   │       ├── codegen/          # pure string generators (Containerfile, Quadlet)
-│   │       ├── commands/         # one module per subcommand
+│   │       ├── commands/         # one module per subcommand (in the lib, behind `cli`)
 │   │       ├── config/           # TOML parsing, types, validation, defaults
 │   │       ├── compositor/       # Wayland firewall proxy
 │   │       ├── export/           # .desktop + bin shim export
@@ -247,7 +249,9 @@ podbox/
 
 Per-file listings rot on every refactor — this one already did — so the
 tree stops at directories. `find crates/<crate>/src -name '*.rs'` fills in
-the rest.
+the rest. `main.rs` is a thin shim: CLI behaviour lives in the library
+(`podbox::app` and `podbox::commands`, both behind the default `cli`
+feature) so unit tests can reach it directly.
 
 <details>
 <summary>Contributor notes</summary>

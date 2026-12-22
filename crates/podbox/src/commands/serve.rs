@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
-use podbox::config::{self, Config};
+use crate::config::{self, Config};
 
 /// Run the host-side socket server for a container.
 pub fn run_serve(cli_config_path: Option<&PathBuf>, serve_name: &str, dry_run: bool) -> Result<()> {
@@ -17,9 +17,9 @@ pub fn run_serve(cli_config_path: Option<&PathBuf>, serve_name: &str, dry_run: b
             .ok_or_else(|| config::missing_config_error(serve_name))?;
         Config::load(&config_path)?
     };
-    let socket_path = podbox::protocol::sysutil::xdg_runtime_dir()
+    let socket_path = crate::protocol::sysutil::xdg_runtime_dir()
         .join("podbox")
         .join(format!("{serve_name}.sock"));
-    podbox::socket_host::run(&socket_path, &serve_config, serve_name)?;
+    crate::socket_host::run(&socket_path, &serve_config, serve_name)?;
     Ok(())
 }

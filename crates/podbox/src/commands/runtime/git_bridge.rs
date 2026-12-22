@@ -12,9 +12,9 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use podbox::config::Config;
-use podbox::process::PodmanExec;
-use podbox::xdg::ResolvedXdgDirs;
+use crate::config::Config;
+use crate::process::PodmanExec;
+use crate::xdg::ResolvedXdgDirs;
 
 use super::context::RunContext;
 
@@ -49,7 +49,7 @@ const GIT_PROBE: &str = r#"printf '@@git\n'; command -v git >/dev/null 2>&1 && e
 fn podman_exec_output(name: &str, user: &str, command: &[&str]) -> Option<String> {
     let mut args: Vec<OsString> = vec!["exec".into(), "-u".into(), user.into(), name.into()];
     args.extend(command.iter().map(OsString::from));
-    let output = podbox::process::run_piped("podman", &args).ok()?;
+    let output = crate::process::run_piped("podman", &args).ok()?;
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
@@ -230,7 +230,7 @@ fn write_git_bridge_stamp(name: &str, stamp: &GitBridgeStamp) {
     }
     match serde_json::to_string(stamp) {
         Ok(json) => {
-            if let Err(err) = podbox::fsutil::write_atomic(&path, json.as_bytes()) {
+            if let Err(err) = crate::fsutil::write_atomic(&path, json.as_bytes()) {
                 tracing::debug!(
                     "git bridge: stamp write to {} failed: {err}",
                     path.display()
@@ -252,7 +252,7 @@ fn git_mount_paths(
     let home = format!("/home/{name}");
     let mut paths = Vec::new();
     for mount in &config.container.mounts.extra {
-        if let Some(spec) = podbox::config::MountSpec::parse(mount) {
+        if let Some(spec) = crate::config::MountSpec::parse(mount) {
             paths.push(spec.container);
         }
     }
@@ -332,7 +332,7 @@ fn prepare_git_bridge(
         return;
     }
     let paths = git_mount_paths(config, xdg, here, &env.username);
-    let container_id = podbox::podman::seen_container_id(name);
+    let container_id = crate::podman::seen_container_id(name);
 
     // Fast path: the container has not been recreated and the mount set is
     // unchanged, so the recorded decision is still valid. This is what keeps a
@@ -372,9 +372,9 @@ fn preview_identity_env(config: &Config, explicit: &[String]) -> Vec<String> {
         ("user.name", ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"]),
         ("user.email", ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"]),
     ] {
-        let Ok(output) = podbox::process::run_piped(
+        let Ok(output) = crate::process::run_piped(
             "git",
-            &podbox::process::args(&["config", "--global", "--get", git_key]),
+            &crate::process::args(&["config", "--global", "--get", git_key]),
         ) else {
             continue;
         };
@@ -447,9 +447,9 @@ fn sync_git_bridge(
         if configured {
             continue;
         }
-        let Ok(output) = podbox::process::run_piped(
+        let Ok(output) = crate::process::run_piped(
             "git",
-            &podbox::process::args(&["config", "--global", "--get", git_key]),
+            &crate::process::args(&["config", "--global", "--get", git_key]),
         ) else {
             continue;
         };
@@ -497,7 +497,7 @@ mod tests {
         GitBridgeStamp, git_bridge_is_current, git_bridge_stamp_path_from, parse_git_probe,
         push_identity_env,
     };
-    use podbox::process::PodmanExec;
+    use crate::process::PodmanExec;
     use std::path::PathBuf;
     #[test]
     fn stamp_path_fallbacks_are_absolute_never_literal_tilde() {

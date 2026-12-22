@@ -1,8 +1,8 @@
 use anyhow::Result;
 
-use podbox::cli::OutputFormat;
-use podbox::config::Config;
-use podbox::diff;
+use crate::cli::OutputFormat;
+use crate::config::Config;
+use crate::diff;
 
 /// Run a package-drift comparison between the config and the running
 /// container.
@@ -24,9 +24,9 @@ pub fn run_diff(
 
     match output {
         OutputFormat::Json => {
-            podbox::contract::print_json(serde_json::to_value(&result)?)?;
+            crate::contract::print_json(serde_json::to_value(&result)?)?;
         }
-        OutputFormat::Ndjson => return Err(podbox::contract::bail_ndjson("diff")),
+        OutputFormat::Ndjson => return Err(crate::contract::bail_ndjson("diff")),
         OutputFormat::Text => {
             if !result.has_drift {
                 println!("✓ No drift detected — all declared packages are installed.");
@@ -37,7 +37,7 @@ pub fn run_diff(
     }
 
     if apply {
-        let definition_path = podbox::config::find_definition()
+        let definition_path = crate::config::find_definition()
             .ok_or_else(|| anyhow::anyhow!("No definition file found to patch"))?;
         let original = std::fs::read_to_string(&definition_path)?;
 
@@ -58,17 +58,17 @@ pub fn run_diff(
 
         let patched = diff::patch_toml(&original, &reconciled)?;
         if dry_run {
-            podbox::ui::would(&format!(
+            crate::ui::would(&format!(
                 "rewrite install list in {}",
                 definition_path.display()
             ));
             return Ok(());
         }
-        podbox::fsutil::write_atomic(&definition_path, patched.as_bytes())?;
+        crate::fsutil::write_atomic(&definition_path, patched.as_bytes())?;
         // Stdout stays a single JSON document in JSON mode; the
         // confirmation is a diagnostic and goes to stderr there.
         if matches!(output, OutputFormat::Json) {
-            podbox::ui::ok(&format!(
+            crate::ui::ok(&format!(
                 "Updated {} with reconciled package list.",
                 definition_path.display()
             ));

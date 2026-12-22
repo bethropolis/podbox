@@ -6,21 +6,13 @@ mod status;
 
 pub use state::{classify, plan};
 // Retain the original facade surface for command and doctor callers.
-#[expect(
-    unused_imports,
-    reason = "facade re-export for command and doctor callers; see comment above"
-)]
 pub use state::{provision_dir, step_hash};
-#[expect(
-    unused_imports,
-    reason = "facade re-export for command and doctor callers; see comment above"
-)]
 pub use status::StatusRow;
 pub use status::status;
 
+use crate::config::Config;
+use crate::env::HostEnv;
 use anyhow::{Context, Result};
-use podbox::config::Config;
-use podbox::env::HostEnv;
 
 use runner::{execute, orphan_names, prune_orphans, run_step};
 

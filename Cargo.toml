@@ -93,9 +93,11 @@ expect_used  = "warn"
 # Shelling out goes through `process/` helpers (R6, AGENTS.md);
 # `disallowed-methods` paths live in the root clippy.toml.
 disallowed_methods = "warn"
-# NOTE: podbox-guest and podbox-protocol duplicate their lint tables
-# manually and intentionally do not inherit these three: guest prints
-# are functional stdout for interceptors, and protocol is pure.
+# NOTE: podbox-guest and podbox-protocol keep manual lint tables (cargo
+# rejects per-crate overrides of inherited lints): guest prints are
+# functional stdout for interceptors, and protocol is pure. Their tables
+# intentionally omit the host-only lints above; `tests/lint_tables.rs`
+# keeps both from drifting.
 
 # Noisy lints, opt out individually
 assert_is_empty            = "allow"
@@ -103,12 +105,10 @@ collapsible_if             = "allow"
 redundant_closure_for_method_calls = "allow"
 doc_markdown               = "allow"
 items_after_statements     = "allow"
-needless_pass_by_value     = "allow"
 match_same_arms            = "allow"
 map_unwrap_or              = "allow"
 single_match_else          = "allow"
 if_not_else                = "allow"
-unnecessary_wraps          = "allow"
 redundant_guards           = "allow"
 fn_params_excessive_bools  = "allow"
 too_many_lines             = "allow"

@@ -1,7 +1,7 @@
 use anyhow::Result;
 
-use podbox::cli::ExportCommand;
-use podbox::config::Config;
+use crate::cli::ExportCommand;
+use crate::config::Config;
 
 /// Export an app (desktop entry) or binary from the container.
 pub fn run_export(
@@ -21,12 +21,12 @@ pub fn run_export(
                 let cfg =
                     config.ok_or_else(|| anyhow::anyhow!("Config required for --all export"))?;
                 for app in &cfg.integration.export.apps {
-                    if let Err(e) = podbox::export::export_app(name, app) {
+                    if let Err(e) = crate::export::export_app(name, app) {
                         eprintln!("Warning: export app '{app}' failed: {e}");
                     }
                 }
             } else if let Some(app_name) = &args.name {
-                podbox::export::export_app(name, app_name)?;
+                crate::export::export_app(name, app_name)?;
             }
         }
         ExportCommand::Bin(args) => {
@@ -34,23 +34,23 @@ pub fn run_export(
                 let cfg =
                     config.ok_or_else(|| anyhow::anyhow!("Config required for --all export"))?;
                 for bin in &cfg.integration.export.bins {
-                    if let Err(e) = podbox::export::export_bin(name, bin) {
+                    if let Err(e) = crate::export::export_bin(name, bin) {
                         eprintln!("Warning: export bin '{bin}' failed: {e}");
                     }
                 }
             } else if let Some(bin_name) = &args.name {
-                podbox::export::export_bin(name, bin_name)?;
+                crate::export::export_bin(name, bin_name)?;
             }
         }
         ExportCommand::Clean => {
-            podbox::export::unexport_all(name)?;
+            crate::export::unexport_all(name)?;
         }
         ExportCommand::Remove(args) => match args.target {
-            podbox::cli::ExportTarget::App => {
-                podbox::export::unexport_app(name, &args.item)?;
+            crate::cli::ExportTarget::App => {
+                crate::export::unexport_app(name, &args.item)?;
             }
-            podbox::cli::ExportTarget::Bin => {
-                podbox::export::unexport_bin(name, &args.item)?;
+            crate::cli::ExportTarget::Bin => {
+                crate::export::unexport_bin(name, &args.item)?;
             }
         },
         ExportCommand::List(args) => {
@@ -58,13 +58,13 @@ pub fn run_export(
                 Some(cfg) => (&cfg.integration.export.apps, &cfg.integration.export.bins),
                 None => (&[], &[]),
             };
-            let inv = podbox::export::inventory(name, declared_apps, declared_bins);
+            let inv = crate::export::inventory(name, declared_apps, declared_bins);
             match args.output {
-                podbox::cli::TextJson::Json => {
-                    podbox::contract::print_json(serde_json::to_value(&inv)?)?;
+                crate::cli::TextJson::Json => {
+                    crate::contract::print_json(serde_json::to_value(&inv)?)?;
                 }
-                podbox::cli::TextJson::Text => {
-                    podbox::export::print_inventory_text(name, &inv);
+                crate::cli::TextJson::Text => {
+                    crate::export::print_inventory_text(name, &inv);
                 }
             }
         }

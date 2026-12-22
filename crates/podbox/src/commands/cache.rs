@@ -3,9 +3,9 @@ use anyhow::{Context, Result};
 const PREFIX: &str = "podbox-cache-";
 
 fn volume_names() -> Result<Vec<String>> {
-    let output = podbox::process::run_piped(
+    let output = crate::process::run_piped(
         "podman",
-        &podbox::process::args(&[
+        &crate::process::args(&[
             "volume",
             "ls",
             "--filter",
@@ -67,7 +67,7 @@ fn human_size(bytes: u64) -> String {
 }
 
 fn attachments(volume: &str) -> Vec<String> {
-    let args = podbox::process::args(&[
+    let args = crate::process::args(&[
         "ps",
         "-a",
         "--filter",
@@ -75,7 +75,7 @@ fn attachments(volume: &str) -> Vec<String> {
         "--format",
         "{{.Names}}",
     ]);
-    podbox::process::run_piped("podman", &args)
+    crate::process::run_piped("podman", &args)
         .ok()
         .map(|o| {
             String::from_utf8_lossy(&o.stdout)
@@ -88,9 +88,9 @@ fn attachments(volume: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-pub fn run(command: &podbox::cli::CacheCommand, dry_run: bool, yes: bool) -> Result<()> {
+pub fn run(command: &crate::cli::CacheCommand, dry_run: bool, yes: bool) -> Result<()> {
     match command {
-        podbox::cli::CacheCommand::List => {
+        crate::cli::CacheCommand::List => {
             let names = volume_names()?;
             if names.is_empty() {
                 println!("No shared cache volumes have been provisioned.");
@@ -98,14 +98,14 @@ pub fn run(command: &podbox::cli::CacheCommand, dry_run: bool, yes: bool) -> Res
             }
             println!("{:<26} {:>12}  ATTACHED CONTAINERS", "CACHE", "SIZE");
             for volume in names {
-                let args = podbox::process::args(&[
+                let args = crate::process::args(&[
                     "volume",
                     "inspect",
                     "--format",
                     "{{.Mountpoint}}",
                     &volume,
                 ]);
-                let path = podbox::process::run_piped("podman", &args)
+                let path = crate::process::run_piped("podman", &args)
                     .ok()
                     .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                     .unwrap_or_default();
@@ -123,7 +123,7 @@ pub fn run(command: &podbox::cli::CacheCommand, dry_run: bool, yes: bool) -> Res
                 );
             }
         }
-        podbox::cli::CacheCommand::Prune(args) => {
+        crate::cli::CacheCommand::Prune(args) => {
             let volumes = if let Some(name) = &args.name {
                 if name.is_empty()
                     || !name
@@ -134,7 +134,7 @@ pub fn run(command: &podbox::cli::CacheCommand, dry_run: bool, yes: bool) -> Res
                 }
                 let existing = volume_names()?;
                 let requested =
-                    if let Some(mount_names) = podbox::config::builtin_cache_mount_names(name) {
+                    if let Some(mount_names) = crate::config::builtin_cache_mount_names(name) {
                         let mut names = mount_names;
                         // Include the old whole-`~/.cargo` volume so users can
                         // explicitly clean it up after upgrading to scoped mounts.
@@ -165,14 +165,14 @@ pub fn run(command: &podbox::cli::CacheCommand, dry_run: bool, yes: bool) -> Res
                     return Ok(());
                 }
                 if !dry_run {
-                    let ctx = podbox::ui::Ctx::new(yes, false, false);
+                    let ctx = crate::ui::Ctx::new(yes, false, false);
                     let prompt = format!("Remove all {} shared cache volume(s)?", volumes.len());
-                    match podbox::ui::confirm(&ctx, &prompt, false) {
+                    match crate::ui::confirm(&ctx, &prompt, false) {
                         Ok(()) => {}
-                        Err(podbox::error::PodboxError::ConfirmationRequired) => anyhow::bail!(
+                        Err(crate::error::PodboxError::ConfirmationRequired) => anyhow::bail!(
                             "pruning all shared caches requires confirmation in a terminal; specify a cache name to prune one, or rerun with --yes"
                         ),
-                        Err(podbox::error::PodboxError::Cancelled) => {
+                        Err(crate::error::PodboxError::Cancelled) => {
                             println!("Cancelled.");
                             return Ok(());
                         }
@@ -186,8 +186,8 @@ pub fn run(command: &podbox::cli::CacheCommand, dry_run: bool, yes: bool) -> Res
                     println!("podman volume rm {volume}");
                     continue;
                 }
-                let args = podbox::process::args(&["volume", "rm", &volume]);
-                let output = podbox::process::run_piped("podman", &args)
+                let args = crate::process::args(&["volume", "rm", &volume]);
+                let output = crate::process::run_piped("podman", &args)
                     .with_context(|| format!("removing cache volume '{volume}'"))?;
                 if !output.status.success() {
                     anyhow::bail!(

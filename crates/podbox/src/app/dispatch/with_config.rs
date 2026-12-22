@@ -3,8 +3,8 @@ use anyhow::Result;
 use super::super::ctx::Ctx;
 use super::super::handlers;
 use super::super::resolve::{self, ConfigResolveError};
+use crate::cli::{Cli, Command, ConfigCommand, DotfilesCommand, ProvisionCommand};
 use crate::commands;
-use podbox::cli::{Cli, Command, ConfigCommand, DotfilesCommand, ProvisionCommand};
 
 use super::edit::edit_config_for_command;
 
@@ -22,14 +22,14 @@ fn wants_edit(command: &Command) -> bool {
 ///
 /// Resolution happens exactly once through [`resolve::resolve_config`] — the
 /// single chain, with typed errors so `main`'s exit mapping keeps its codes.
-pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -> Result<()> {
+pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<&str>) -> Result<()> {
     let dry = ctx.dry_run;
     // Apply `--edit` before resolving: the command must run against what the
     // user just saved, not the pre-edit snapshot.
     if wants_edit(&cli.command) {
         edit_config_for_command(ctx, cli)?;
     }
-    let (config, name, origin) = resolve::resolve_config_with_origin(cli, target.clone())
+    let (config, name, origin) = resolve::resolve_config_with_origin(cli, target)
         .map_err(ConfigResolveError::into_report)?;
     let ctx = ctx.with_project_origin(origin.is_project());
     // Trust gate: commands classified `Trusted` may only act on a
@@ -44,8 +44,8 @@ pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<String>)
         commands::trust::ensure_trusted(&origin, &config, dry)?;
     }
 
-    let env = podbox::env::resolve()?;
-    let xdg = podbox::xdg::resolve(&config.integration.xdg_dirs)?;
+    let env = crate::env::resolve()?;
+    let xdg = crate::xdg::resolve(&config.integration.xdg_dirs)?;
 
     match &cli.command {
         Command::Build(args) => {
@@ -127,7 +127,7 @@ pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<String>)
         }
 
         Command::Logs(args) => {
-            commands::runtime::run_logs(&name, args.follow, args.tail, args.since.clone(), dry)?;
+            commands::runtime::run_logs(&name, args.follow, args.tail, args.since.as_deref(), dry)?;
         }
 
         Command::Diff(args) => {

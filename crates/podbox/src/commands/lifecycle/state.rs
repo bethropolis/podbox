@@ -2,9 +2,9 @@
 
 use anyhow::Result;
 
-use podbox::config::Config;
-use podbox::env::HostEnv;
-use podbox::xdg::ResolvedXdgDirs;
+use crate::config::Config;
+use crate::env::HostEnv;
+use crate::xdg::ResolvedXdgDirs;
 
 use crate::commands::runner::Runtime;
 
@@ -23,32 +23,32 @@ pub fn run_start(
     }
 
     let local_tag = config.local_image_tag();
-    if !podbox::podman::image_exists(&local_tag).unwrap_or(false) {
+    if !crate::podman::image_exists(&local_tag).unwrap_or(false) {
         println!("Image not found, building first...");
-        podbox::build::run(
+        crate::build::run(
             config,
             env,
             xdg,
             false,
             false,
-            podbox::cli::OutputFormat::Text,
+            crate::cli::OutputFormat::Text,
         )?;
     }
 
-    if !podbox::quadlet_install::is_installed(name) {
+    if !crate::quadlet_install::is_installed(name) {
         println!("Quadlet files not found, installing...");
-        podbox::quadlet_install::install(config, env, xdg, false)?;
+        crate::quadlet_install::install(config, env, xdg, false)?;
     }
 
     // Abort early with a clear, actionable message if a published host port
     // is already occupied — pasta would otherwise fail and the start would
     // surface as a cryptic systemd unit failure. Skipped when the container
     // is already running (pasta itself then holds the port).
-    let already_running = podbox::podman::query_state(name)
-        .map(|s| s == podbox::podman::ContainerState::Running)
+    let already_running = crate::podman::query_state(name)
+        .map(|s| s == crate::podman::ContainerState::Running)
         .unwrap_or(false);
     if !already_running {
-        let conflicts = podbox::ports::check_host_ports(&config.network.ports);
+        let conflicts = crate::ports::check_host_ports(&config.network.ports);
         if !conflicts.is_empty() {
             let mut msg = String::from("Cannot start: published host port(s) already in use:\n");
             for c in &conflicts {
@@ -67,8 +67,8 @@ pub fn run_start(
     // Declared apps/bins export here, not at enable: discovery execs into
     // the container, so it needs a running box. Re-running on every start
     // also heals exports deleted from the host since last time.
-    podbox::export::ensure_exports(config, name);
-    drop(podbox::history::record(name, "start", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
+    crate::export::ensure_exports(config, name);
+    drop(crate::history::record(name, "start", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     Ok(())
 }
 
@@ -80,13 +80,13 @@ pub fn run_start(
 /// stale "unknown" in subsequent `systemctl is-active` checks), plain
 /// podman otherwise.
 pub fn run_stop(config: &Config, name: &str, dry_run: bool) -> Result<()> {
-    let ctx = crate::ctx::Ctx {
+    let ctx = crate::app::Ctx {
         dry_run,
         project_origin: false,
     };
     Runtime::for_config(config).stop(&ctx, config)?;
     if !dry_run {
-        drop(podbox::history::record(name, "stop", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
+        drop(crate::history::record(name, "stop", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     }
     Ok(())
 }
@@ -97,13 +97,13 @@ pub fn run_stop(config: &Config, name: &str, dry_run: bool) -> Result<()> {
 /// restart` (after `reset-failed`, so a failed unit actually restarts) when
 /// Quadlet manages the box, plain `podman restart` otherwise.
 pub fn run_restart(config: &Config, name: &str, dry_run: bool) -> Result<()> {
-    let ctx = crate::ctx::Ctx {
+    let ctx = crate::app::Ctx {
         dry_run,
         project_origin: false,
     };
     Runtime::for_config(config).restart(&ctx, config)?;
     if !dry_run {
-        drop(podbox::history::record(name, "restart", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
+        drop(crate::history::record(name, "restart", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     }
     Ok(())
 }
@@ -117,10 +117,10 @@ pub fn run_restart(config: &Config, name: &str, dry_run: bool) -> Result<()> {
 pub fn run_stop_all(dry_run: bool) -> Result<()> {
     // Scans every definition to find running boxes; parse warnings for the
     // boxes it will not touch are noise here too.
-    podbox::config::set_parse_warnings_quiet(true);
+    crate::config::set_parse_warnings_quiet(true);
     let mut stopped = 0u32;
     let mut failed = 0u32;
-    for path in podbox::config::list_configs() {
+    for path in crate::config::list_configs() {
         let stem = path
             .file_stem()
             .unwrap_or_default()
@@ -128,19 +128,19 @@ pub fn run_stop_all(dry_run: bool) -> Result<()> {
             .to_string();
         // Podman and systemd know the box by `container.name`, which can differ
         // from the file name. A config that fails to load falls back to the stem.
-        let loaded = podbox::config::Config::load(&path);
+        let loaded = crate::config::Config::load(&path);
         let name = match &loaded {
             Ok(cfg) => cfg.runtime_name().to_string(),
             Err(_) => stem.clone(),
         };
         if !matches!(
-            podbox::podman::query_state(&name),
-            Ok(podbox::podman::ContainerState::Running)
+            crate::podman::query_state(&name),
+            Ok(crate::podman::ContainerState::Running)
         ) {
             continue;
         }
         if dry_run {
-            podbox::ui::would(&format!("stop {name}"));
+            crate::ui::would(&format!("stop {name}"));
             stopped += 1;
             continue;
         }
@@ -152,7 +152,7 @@ pub fn run_stop_all(dry_run: bool) -> Result<()> {
                 );
                 // The config is gone, so the quadlet decision comes from what
                 // is actually installed rather than from a config flag.
-                let ctx = crate::ctx::Ctx {
+                let ctx = crate::app::Ctx {
                     dry_run: false,
                     project_origin: false,
                 };

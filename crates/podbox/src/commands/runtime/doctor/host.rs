@@ -2,15 +2,15 @@
 //!
 //! Extracted verbatim from `doctor.rs`; see `super` for the check surface.
 
-use podbox::config::Config;
-use podbox::env::HostEnv;
+use crate::config::Config;
+use crate::env::HostEnv;
 
 use super::Check;
 use super::fix::{confirm_fix, enable_linger};
 
 pub(crate) fn check_podman() -> Vec<Check> {
     let mut out = Vec::new();
-    match podbox::podman::podman_version() {
+    match crate::podman::podman_version() {
         Ok(ver) if ver.at_least(6, 0) => {
             out.push(Check::new(
                 "podman",
@@ -108,9 +108,9 @@ pub(crate) fn check_sub_ids(env: &HostEnv) -> Vec<Check> {
 pub(crate) fn check_mount_propagation() -> Vec<Check> {
     // Rootless containers need a shared root mount for nested mounts created
     // after start to be visible; on some distros `/` defaults to private.
-    match podbox::process::run_piped(
+    match crate::process::run_piped(
         "findmnt",
-        &podbox::process::args(&["-o", "PROPAGATION", "/"]),
+        &crate::process::args(&["-o", "PROPAGATION", "/"]),
     ) {
         Ok(output) => vec![propagation_check(&String::from_utf8_lossy(&output.stdout))],
         Err(_) => Vec::new(), // no findmnt: nothing useful to say
@@ -143,9 +143,9 @@ fn propagation_check(stdout: &str) -> Check {
 }
 
 pub(crate) fn check_graph_driver() -> Vec<Check> {
-    match podbox::process::run_piped(
+    match crate::process::run_piped(
         "podman",
-        &podbox::process::args(&["info", "--format", "{{.Store.GraphDriverName}}"]),
+        &crate::process::args(&["info", "--format", "{{.Store.GraphDriverName}}"]),
     ) {
         Ok(output) => {
             let driver = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -173,7 +173,7 @@ fn graph_driver_check(driver: &str) -> Option<Check> {
 }
 
 pub(crate) fn check_embedded_guest() -> Vec<Check> {
-    match podbox::guest::PODBOX_GUEST {
+    match crate::guest::PODBOX_GUEST {
         Some(bytes) => {
             vec![Check::new(
                 "embedded guest binary",
@@ -197,7 +197,7 @@ pub(crate) fn check_linger(config: &Config, fix: bool, yes: bool) -> Vec<Check> 
         if which::which("loginctl").is_ok() {
             let username = std::env::var("USER").unwrap_or_default();
             if !username.is_empty()
-                && let Ok(output) = podbox::process::run_piped(
+                && let Ok(output) = crate::process::run_piped(
                     "loginctl",
                     &[
                         "show-user".into(),

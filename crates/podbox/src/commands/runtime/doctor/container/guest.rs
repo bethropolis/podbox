@@ -1,121 +1,9 @@
-//! Container-group checks for `podbox doctor`: this definition's
-//! lifecycle artifacts (Quadlet files, memory, guest version/protocol).
-//!
-//! Extracted verbatim from `doctor.rs`; see `super` for the check surface.
+//! Guest-side checks: version/protocol, passwd entry, locale, and daemon
+//! socket liveness.
 
-use std::os::unix::fs::MetadataExt as _;
-use std::path::PathBuf;
+use crate::config::Config;
 
-use podbox::config::Config;
-use podbox::env::HostEnv;
-
-use super::Check;
-use super::fix::{confirm_fix, rewrite_memory_raw};
-
-pub(crate) fn check_quadlet(config: &Config) -> Vec<Check> {
-    let mut out = Vec::new();
-    if config.lifecycle.quadlet {
-        let state = podbox::quadlet_install::install_state(&config.container.name);
-        let label = format!("{state:?}").to_ascii_lowercase();
-        let check = match state {
-            podbox::quadlet_install::InstallState::Flat
-            | podbox::quadlet_install::InstallState::Application => Check::new(
-                "Quadlet files",
-                "pass",
-                format!("installed ({label} layout)"),
-            ),
-            podbox::quadlet_install::InstallState::Absent => {
-                Check::new("Quadlet files", "warn", "not found")
-            }
-            podbox::quadlet_install::InstallState::Partial
-            | podbox::quadlet_install::InstallState::Conflicted => Check::new(
-                "Quadlet files",
-                "warn",
-                format!("{label} install; run `podbox enable` to repair"),
-            ),
-        };
-        out.push(check);
-    }
-    out
-}
-
-/// Warn when Podman has a container handle stuck mid-removal. `status` shows
-/// the stable `stopped` label, so doctor is where the actionable state and
-/// recovery command belong.
-pub(crate) fn check_container_state(config: &Config) -> Vec<Check> {
-    let name = &config.container.name;
-    match podbox::podman::query_state(name) {
-        Ok(podbox::podman::ContainerState::Removing) => vec![Check::new(
-            "container state",
-            "warn",
-            format!(
-                "Podman left '{name}' in 'removing'; run `podbox recover {name}` or `podbox start {name}`"
-            ),
-        )],
-        Ok(podbox::podman::ContainerState::Dead) => vec![Check::new(
-            "container state",
-            "warn",
-            format!(
-                "Podman reports '{name}' as 'dead'; run `podbox recover {name}` or `podbox start {name}`"
-            ),
-        )],
-        _ => Vec::new(),
-    }
-}
-
-pub(crate) fn check_memory(config: &Config, fix: bool, yes: bool) -> Vec<Check> {
-    // ── container memory: bare number without unit (e.g. "2" → "2G") ──
-    if let Some(ref mem) = config.container.memory {
-        let t = mem.trim();
-        if podbox::config::validation::is_bare_memory_digits(t) {
-            let suggested = format!("{t}G");
-            if let Some(path) = podbox::config::find_by_runtime_or_stem(&config.container.name) {
-                let path_str = path.display().to_string();
-                if fix
-                    && confirm_fix(
-                        &format!("Rewrite memory '{t}' → '{suggested}' in {path_str}?"),
-                        yes,
-                    )
-                {
-                    match rewrite_memory_raw(&path, &suggested) {
-                        Ok(()) => vec![Check::new(
-                            "memory",
-                            "pass",
-                            format!("fixed '{t}' → '{suggested}' via --fix"),
-                        )],
-                        Err(e) => vec![Check::new("memory", "fail", format!("fix failed: {e}"))],
-                    }
-                } else {
-                    vec![Check::new(
-                        "memory",
-                        "warn",
-                        format!(
-                            "memory = \"{t}\" has no unit; suggested \"{suggested}\" — run `podbox doctor --fix` to rewrite"
-                        ),
-                    )]
-                }
-            } else {
-                vec![Check::new(
-                    "memory",
-                    "warn",
-                    format!(
-                        "memory = \"{t}\" has no unit; suggested \"{suggested}\" — no config file found to rewrite"
-                    ),
-                )]
-            }
-        } else if !podbox::config::validation::is_valid_memory(t) {
-            vec![Check::new(
-                "memory",
-                "fail",
-                format!("memory = \"{t}\" invalid (e.g. 2g, 512m)"),
-            )]
-        } else {
-            vec![Check::new("memory", "pass", t.to_string())]
-        }
-    } else {
-        vec![Check::new("memory", "pass", "unlimited")]
-    }
-}
+use super::super::Check;
 
 /// The guest version reported inside a running container: the daemon's
 /// `/run/podbox/guest-version` file first, its `PODBOX_GUEST_VERSION`
@@ -125,8 +13,8 @@ fn guest_version_in_container(name: &str) -> Option<String> {
         vec!["exec", name, "cat", "/run/podbox/guest-version"],
         vec!["exec", name, "printenv", "PODBOX_GUEST_VERSION"],
     ] {
-        let args = podbox::process::args(&probe);
-        if let Ok(output) = podbox::process::run_piped("podman", &args)
+        let args = crate::process::args(&probe);
+        if let Ok(output) = crate::process::run_piped("podman", &args)
             && output.status.success()
         {
             let v = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -142,16 +30,16 @@ pub(crate) fn check_guest_version(config: &Config) -> Vec<Check> {
     let mut out = Vec::new();
     // ── guest version / protocol (dual-purpose PODBOX_GUEST_VERSION) ──
     {
-        let host_ver = podbox::VERSION.to_string();
-        let host_proto = podbox::protocol::PROTOCOL_VERSION.to_string();
+        let host_ver = crate::VERSION.to_string();
+        let host_proto = crate::protocol::PROTOCOL_VERSION.to_string();
         let name = &config.container.name;
         // Try running container file first, then image labels.
         let mut guest_ver: Option<String> = None;
         let mut guest_proto: Option<String> = None;
 
         // 1) If container is running, ask it directly.
-        let is_running = podbox::podman::query_state(name)
-            .is_ok_and(|s| s == podbox::podman::ContainerState::Running);
+        let is_running = crate::podman::query_state(name)
+            .is_ok_and(|s| s == crate::podman::ContainerState::Running);
         if is_running {
             guest_ver = guest_version_in_container(name);
         }
@@ -159,7 +47,7 @@ pub(crate) fn check_guest_version(config: &Config) -> Vec<Check> {
         // 2) Fallback to image labels (works even when not running)
         if guest_ver.is_none() || guest_proto.is_none() {
             let local_tag = config.local_image_tag();
-            if let Ok(labels) = podbox::labels::fetch(&local_tag) {
+            if let Ok(labels) = crate::labels::fetch(&local_tag) {
                 if guest_ver.is_none() {
                     if let Some(v) = labels.get("podbox.guest_version") {
                         guest_ver = Some(v.clone());
@@ -260,72 +148,8 @@ pub(crate) fn check_guest_version(config: &Config) -> Vec<Check> {
     out
 }
 
-/// Project-registry entries whose recorded root or definition file is
-/// gone (spec 13): the project moved or was deleted, so the runtime
-/// name it owns now resolves nowhere. Emits nothing when every entry
-/// is intact, like `check_orphaned_snapshots`.
-pub(crate) fn check_orphaned_projects() -> Vec<Check> {
-    let mut out = Vec::new();
-    for (name, entry) in podbox::config::project::project_registry_entries() {
-        let orphaned = !std::path::Path::new(&entry.file).is_file()
-            || !std::path::Path::new(&entry.root).is_dir();
-        if orphaned {
-            out.push(Check::new(
-                "project registry",
-                "warn",
-                format!(
-                    "orphaned project definition {} (move it back or `podbox rm {name}`)",
-                    entry.root
-                ),
-            ));
-        }
-    }
-    out
-}
-
-pub(crate) fn check_orphaned_snapshots() -> Vec<Check> {
-    let mut out = Vec::new();
-    // ── Orphaned snapshot images ──
-    let snapshot_filter = format!(
-        "reference={}*:snapshot-*",
-        podbox::config::IMAGE_REPO_PREFIX
-    );
-    if let Ok(output) = podbox::process::run_piped(
-        "podman",
-        &podbox::process::args(&[
-            "images",
-            "--filter",
-            &snapshot_filter,
-            "--format",
-            "{{.Repository}}:{{.Tag}}",
-        ]),
-    ) {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for line in stdout.lines().filter(|l| !l.is_empty()) {
-            if let Some((repo, full_tag)) = line.rsplit_once(':') {
-                if let Some(box_name) = repo.strip_prefix(podbox::config::IMAGE_REPO_PREFIX) {
-                    if let Some(tag) = full_tag.strip_prefix("snapshot-") {
-                        let meta_path = podbox::config::config_dir()
-                            .join("snapshots")
-                            .join(box_name)
-                            .join(format!("{tag}.toml"));
-                        if !meta_path.exists() {
-                            out.push(Check::new(
-                                "orphaned snapshot",
-                                "warn",
-                                format!("{line} (no metadata)"),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
 fn is_running(name: &str) -> bool {
-    podbox::podman::query_state(name).is_ok_and(|s| s == podbox::podman::ContainerState::Running)
+    crate::podman::query_state(name).is_ok_and(|s| s == crate::podman::ContainerState::Running)
 }
 
 /// The "I have no name!" symptom (012): the shell's uid has no passwd
@@ -337,9 +161,9 @@ pub(crate) fn check_guest_user(config: &Config) -> Vec<Check> {
     }
     // Resolve the uid inside the container: with keep-id userns it matches
     // the host uid, but the shell's own `id -u` is what's actually broken.
-    match podbox::process::run_piped(
+    match crate::process::run_piped(
         "podman",
-        &podbox::process::args(&["exec", name, "sh", "-c", "getent passwd \"$(id -u)\""]),
+        &crate::process::args(&["exec", name, "sh", "-c", "getent passwd \"$(id -u)\""]),
     ) {
         Ok(output) => vec![passwd_entry_check(&String::from_utf8_lossy(&output.stdout))],
         Err(_) => Vec::new(),
@@ -364,123 +188,10 @@ fn passwd_entry_check(stdout: &str) -> Check {
     }
 }
 
-/// Home ownership: entries under the container home the host user does not
-/// own.
-///
-/// A box that once ran under a different userns mapping leaves foreign-owned
-/// entries behind (typically `~/.cache`, created by an in-ns root), and
-/// every write into them then fails *inside* the box — mise cannot create
-/// `~/.cache/mise`, which surfaces as an unexplained provision failure
-/// rather than a permission error. The guest sweeps and repairs these at
-/// the next start (`podbox-guest` logs one line); this check makes the
-/// state visible from the host, with the container stopped.
-///
-/// Walks with the same rules as the guest sweep: symlinks are skipped
-/// entirely, bind mounts under the home (read-only host shares) are never
-/// entered, and the home root itself is not judged — it is a volume the
-/// host owns.
-/// Decode `/proc/self/mountinfo` octal escapes (`\040` space, `\011` tab,
-/// `\012` newline, `\134` backslash) so mount paths compare correctly.
-fn unescape_mountinfo_path(raw: &str) -> PathBuf {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let mut octal = String::new();
-        for _ in 0..3 {
-            if let Some(d) = chars.next() {
-                octal.push(d);
-            }
-        }
-        match u8::from_str_radix(&octal, 8) {
-            Ok(byte) => out.push(char::from(byte)),
-            Err(_) => {
-                out.push('\\');
-                out.push_str(&octal);
-            }
-        }
-    }
-    PathBuf::from(out)
-}
-
-pub(crate) fn check_home_ownership(config: &Config, env: &HostEnv) -> Vec<Check> {
-    let home = &config.container.home;
-    let mut foreign: Vec<String> = Vec::new();
-    let mut scanned = 0usize;
-
-    let mounts = std::fs::read_to_string("/proc/self/mountinfo")
-        .map(|content| {
-            content
-                .lines()
-                .filter_map(|line| line.split_whitespace().nth(4))
-                .map(unescape_mountinfo_path)
-                .filter(|p| p.starts_with(home.as_os_str()))
-                .collect::<std::collections::HashSet<_>>()
-        })
-        .unwrap_or_default();
-
-    let mut stack = vec![home.clone()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            // Symlinks are never repaired (their target owns the mode), so
-            // skip them here too instead of warning about something no fix
-            // can clear.
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.uid() != env.uid || meta.gid() != env.gid {
-                foreign.push(path.display().to_string());
-            } else {
-                scanned += 1;
-            }
-            if meta.is_dir() && !mounts.contains(&path) {
-                stack.push(path);
-            }
-        }
-    }
-
-    if foreign.is_empty() {
-        return vec![Check::new(
-            "home ownership",
-            "pass",
-            format!(
-                "{} entries under {} owned by {}",
-                scanned,
-                home.display(),
-                env.username
-            ),
-        )];
-    }
-    let listed: Vec<String> = foreign.iter().take(5).cloned().collect();
-    vec![Check::new(
-        "home ownership",
-        "warn",
-        format!(
-            "{} entry(ies) under {} not owned by {} (e.g. {}) — left by an earlier \
-             userns mapping; writes into them fail inside the box. The guest repairs \
-             them at the next start, or fix ownership from the host.",
-            foreign.len(),
-            home.display(),
-            env.username,
-            listed.join("; ")
-        ),
-    )]
-}
-
 /// Locale handling (068): the image must generate the host `LANG`, or every
 /// program prints `setlocale` warnings.
 pub(crate) fn check_guest_locale(config: &Config) -> Vec<Check> {
-    let lang = podbox::env::resolve()
+    let lang = crate::env::resolve()
         .ok()
         .and_then(|env| env.host_locale)
         .unwrap_or_default()
@@ -493,9 +204,9 @@ pub(crate) fn check_guest_locale(config: &Config) -> Vec<Check> {
     if !is_running(name) {
         return Vec::new();
     }
-    match podbox::process::run_piped(
+    match crate::process::run_piped(
         "podman",
-        &podbox::process::args(&["exec", name, "locale", "-a"]),
+        &crate::process::args(&["exec", name, "locale", "-a"]),
     ) {
         Ok(output) => vec![locale_check(
             &lang,
@@ -573,13 +284,13 @@ pub(crate) fn check_guest_socket(config: &Config) -> Vec<Check> {
     let unit = format!("{name}.socket");
     // No user manager, or the box was never installed: the earlier checks
     // cover those, and we cannot distinguish "down" from "uninstalled".
-    if !podbox::systemd::is_available() || !podbox::quadlet_install::is_installed(name) {
+    if !crate::systemd::is_available() || !crate::quadlet_install::is_installed(name) {
         return Vec::new();
     }
     // `systemctl is-active` prints active/failed/... and exits accordingly.
-    let active = podbox::process::run_piped(
+    let active = crate::process::run_piped(
         "systemctl",
-        &podbox::process::args(&["--user", "is-active", &unit]),
+        &crate::process::args(&["--user", "is-active", &unit]),
     )
     .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "active");
     if let Some(down) = unit_state_check(active, &unit) {
@@ -661,42 +372,6 @@ mod tests {
     #[test]
     fn active_socket_leaves_probe_to_decide() {
         assert!(unit_state_check(true, "alpha.socket").is_none());
-    }
-
-    /// A home whose entries the host user owns is clean — the common case,
-    /// reported as a pass so the check is visible rather than silent.
-    #[test]
-    fn home_ownership_passes_when_everything_is_the_user_s() {
-        let home = tempfile::tempdir().expect("temp home");
-        std::fs::create_dir_all(home.path().join(".local/share/fish")).unwrap();
-        std::fs::write(home.path().join(".bashrc"), b"# fish").unwrap();
-        std::fs::write(home.path().join(".local/share/fish/fish_history"), b"").unwrap();
-
-        let mut cfg = Config::parse(
-            r#"
-[image]
-base = "fedora:44"
-name = "x"
-[container]
-name = "x"
-home = "~/x"
-"#,
-        )
-        .unwrap();
-        cfg.container.home = home.path().to_path_buf();
-        let mut env = HostEnv::mock_preview();
-        env.uid = rustix::process::getuid().as_raw();
-        env.gid = rustix::process::getgid().as_raw();
-
-        let checks = check_home_ownership(&cfg, &env);
-        assert_eq!(checks.len(), 1, "{checks:?}");
-        assert_eq!(checks[0].status, "pass", "{:?}", checks[0]);
-        // .bashrc, .local, .local/share, .local/share/fish, fish_history.
-        assert!(
-            checks[0].message.contains("5 entries"),
-            "{}",
-            checks[0].message
-        );
     }
 
     #[test]

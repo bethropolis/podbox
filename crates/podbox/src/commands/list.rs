@@ -9,9 +9,9 @@ use std::fmt::Write as _;
 use anyhow::Result;
 use owo_colors::{OwoColorize, Stream};
 
-use podbox::cli::OutputFormat;
-use podbox::config;
-use podbox::podman::ContainerState;
+use crate::cli::OutputFormat;
+use crate::config;
+use crate::podman::ContainerState;
 
 /// List all podbox-managed containers with status, autostart, and active context.
 ///
@@ -21,7 +21,7 @@ use podbox::podman::ContainerState;
 /// visible instead of vanishing.
 pub fn run_list(output: OutputFormat, with_stats: bool) -> Result<()> {
     if matches!(output, OutputFormat::Ndjson) {
-        return Err(podbox::contract::bail_ndjson("list"));
+        return Err(crate::contract::bail_ndjson("list"));
     }
     let configs = config::list_configs();
     // Scanning definitions for display only: a parse warning (an extra
@@ -89,7 +89,7 @@ pub fn run_list(output: OutputFormat, with_stats: bool) -> Result<()> {
     }
 
     let names: Vec<&str> = rows.iter().map(|(name, _, _)| name.as_str()).collect();
-    let states = podbox::podman::states_for(&names);
+    let states = crate::podman::states_for(&names);
 
     // `--stats` (spec 14/G5): one sampling pass over the running boxes,
     // best-effort — a box that cannot be sampled simply has no object.
@@ -137,7 +137,7 @@ pub fn run_list(output: OutputFormat, with_stats: bool) -> Result<()> {
                 entry
             })
             .collect();
-        podbox::contract::print_json(serde_json::json!({"containers": entries}))?;
+        crate::contract::print_json(serde_json::json!({"containers": entries}))?;
         return Ok(());
     }
 

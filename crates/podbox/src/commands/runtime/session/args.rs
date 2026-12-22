@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 
-use podbox::config::Config;
-use podbox::process::PodmanExec;
+use crate::config::Config;
+use crate::process::PodmanExec;
 
 /// Host-side cache of the container PATH.
 ///
@@ -93,7 +93,7 @@ fn write_path_stamp(name: &str, stamp: &PathStamp) {
         return;
     }
     if let Ok(json) = serde_json::to_string(stamp) {
-        drop(podbox::fsutil::write_atomic(&path, json.as_bytes())); // best effort: PATH cache stamp; a failed write only means the next warm start re-reads via exec
+        drop(crate::fsutil::write_atomic(&path, json.as_bytes())); // best effort: PATH cache stamp; a failed write only means the next warm start re-reads via exec
     }
 }
 
@@ -107,7 +107,7 @@ fn write_path_stamp(name: &str, stamp: &PathStamp) {
 /// Returns `None` if the container is not running or the daemon hasn't
 /// written the file yet (graceful fallback to Quadlet default PATH).
 fn read_user_path(name: &str) -> Option<String> {
-    let facts = podbox::podman::seen_container_facts(name);
+    let facts = crate::podman::seen_container_facts(name);
     let (stamp_id, stamp_started) = match &facts {
         Some((id, started)) => (Some(id.as_str()), started.as_deref()),
         None => (None, None),
@@ -118,12 +118,11 @@ fn read_user_path(name: &str) -> Option<String> {
         return Some(stamp.path.trim().to_string());
     }
 
-    let args = podbox::process::args(&["exec", name, "cat", "/run/podbox/path"]);
+    let args = crate::process::args(&["exec", name, "cat", "/run/podbox/path"]);
     // Every failure below still falls back to the Quadlet default PATH
     // (unchanged semantics); the debug line just stops the fallback from
     // being silent when a session mysteriously loses the user's PATH.
-    let output = match podbox::process::run_piped_timeout("podman", &args, Duration::from_secs(10))
-    {
+    let output = match crate::process::run_piped_timeout("podman", &args, Duration::from_secs(10)) {
         Ok(output) => output,
         Err(e) => {
             tracing::debug!("user PATH: exec cat for '{name}' failed ({e}); using default PATH");
@@ -204,7 +203,7 @@ pub(super) fn append_forwarded_env(exec: &mut PodmanExec, config: &Config, expli
     for (key, value) in std::env::vars() {
         if config.container.env.values.contains_key(&key)
             || explicit_keys.contains(key.as_str())
-            || podbox::protocol::TERMINAL_ENV_KEYS.contains(&key.as_str())
+            || crate::protocol::TERMINAL_ENV_KEYS.contains(&key.as_str())
         {
             continue;
         }
@@ -287,7 +286,7 @@ fn format_podbox_path_map(mounts: &[(PathBuf, PathBuf)]) -> String {
 /// hostname for OSC 7); when `path_map` is `auto`, `PODBOX_PATH_MAP`
 /// carries the shared `mount_map` pairs. Old guests ignore both.
 pub(super) fn append_terminal_env(exec: &mut PodmanExec, config: &Config, explicit: &[String]) {
-    for key in podbox::protocol::TERMINAL_ENV_KEYS {
+    for key in crate::protocol::TERMINAL_ENV_KEYS {
         if env_key_taken(config, explicit, key) {
             continue;
         }
@@ -309,16 +308,16 @@ pub(super) fn append_terminal_env(exec: &mut PodmanExec, config: &Config, explic
             exec.env("PODBOX_HOST_NAME", host);
         }
     }
-    if !matches!(terminal.path_map, podbox::config::TerminalPathMap::Off)
+    if !matches!(terminal.path_map, crate::config::TerminalPathMap::Off)
         && !env_key_taken(config, explicit, "PODBOX_PATH_MAP")
-        && let Ok(host_env) = podbox::env::resolve()
+        && let Ok(host_env) = crate::env::resolve()
     {
         let home_in_container = if host_env.username == "root" {
             "/root".to_string()
         } else {
             format!("/home/{}", host_env.username)
         };
-        let xdg = podbox::xdg::resolve(&config.integration.xdg_dirs).ok();
+        let xdg = crate::xdg::resolve(&config.integration.xdg_dirs).ok();
         let mounts = super::super::context::mount_map(config, &home_in_container, xdg.as_ref());
         let path_map = format_podbox_path_map(&mounts);
         if !path_map.is_empty() {
@@ -375,14 +374,14 @@ mod tests {
 
     #[test]
     fn validates_explicit_environment_overrides() {
-        let mut exec = podbox::process::PodmanExec::new("dev");
+        let mut exec = crate::process::PodmanExec::new("dev");
         assert!(append_env_args(&mut exec, &["TOKEN=a=b".into()]).is_ok());
         assert_eq!(
             exec.to_argv()[2].to_string_lossy(),
             "--env=TOKEN=a=b",
             "explicit env renders in place, value '=' intact"
         );
-        let mut exec = podbox::process::PodmanExec::new("dev");
+        let mut exec = crate::process::PodmanExec::new("dev");
         assert!(append_env_args(&mut exec, &["BAD-NAME=x".into()]).is_err());
         assert!(append_env_args(&mut exec, &["MISSING_VALUE".into()]).is_err());
     }

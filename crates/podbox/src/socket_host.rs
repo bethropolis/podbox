@@ -55,6 +55,7 @@ const HOST_OVERFLOW: usize = 2;
 /// How many connections may be in flight at once: [`MAX_CONCURRENT`] for
 /// guest peers plus the host-side overflow. Kept together so the accept
 /// loop reads them as one admission budget.
+#[derive(Clone, Copy)]
 struct PeerLimits {
     max: usize,
     overflow: usize,
@@ -908,8 +909,8 @@ mod tests {
             &config.integration,
             0,
             crate::protocol::PROTOCOL_VERSION + 1,
-            "test".into(),
-            "test".into(),
+            "test",
+            "test",
             vec![],
         )
         .unwrap();
@@ -935,8 +936,8 @@ mod tests {
             &config.integration,
             0,
             crate::protocol::PROTOCOL_VERSION,
-            "test".into(),
-            "test".into(),
+            "test",
+            "test",
             vec![
                 crate::protocol::CAP_NOTIFY.to_string(),
                 crate::protocol::CAP_XDG_OPEN.to_string(),

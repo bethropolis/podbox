@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use podbox::config;
+use crate::config;
 
-use podbox::ui;
+use crate::ui;
 
 /// Root-level `*.toml` configs in the config dir that have no counterpart
 /// in `profiles/` yet. This scan lives here (rather than in config
@@ -31,6 +31,7 @@ fn root_configs(root: &Path, profiles: &Path) -> Vec<PathBuf> {
     out
 }
 
+#[derive(Clone, Copy)]
 pub struct MigrateOpts {
     pub dry_run: bool,
     pub force: bool,
@@ -93,7 +94,7 @@ pub fn run_migrate(opts: MigrateOpts) -> Result<()> {
                 file_name.to_string_lossy()
             ));
 
-            drop(podbox::history::record(
+            drop(crate::history::record(
                 &name_str,
                 "migrate",
                 "moved to profiles/ directory",

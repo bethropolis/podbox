@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use podbox::config::Config;
+use crate::config::Config;
 
 pub(super) fn checkpoint_previous(config: &Config, name: &str, dry_run: bool) -> Result<()> {
     let local_latest = config.local_image_tag();
@@ -17,9 +17,9 @@ pub(super) fn checkpoint_previous(config: &Config, name: &str, dry_run: bool) ->
         println!("podman tag \"$(podman inspect --format '{{{{.Image}}}}' {name})\" {previous}");
         return Ok(());
     }
-    let inspect = podbox::process::run_piped(
+    let inspect = crate::process::run_piped(
         "podman",
-        &podbox::process::args(&["inspect", "--format", "{{.Image}}", name]),
+        &crate::process::args(&["inspect", "--format", "{{.Image}}", name]),
     );
     let current = inspect
         .ok()
@@ -27,7 +27,7 @@ pub(super) fn checkpoint_previous(config: &Config, name: &str, dry_run: bool) ->
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
         .filter(|image| !image.is_empty())
         .or_else(|| {
-            podbox::podman::image_exists(fallback)
+            crate::podman::image_exists(fallback)
                 .ok()
                 .filter(|exists| *exists)
                 .map(|_| fallback.to_string())
@@ -35,9 +35,9 @@ pub(super) fn checkpoint_previous(config: &Config, name: &str, dry_run: bool) ->
     let Some(current) = current else {
         return Ok(());
     };
-    let output = podbox::process::run_piped(
+    let output = crate::process::run_piped(
         "podman",
-        &podbox::process::args(&["tag", &current, &previous]),
+        &crate::process::args(&["tag", &current, &previous]),
     )?;
     if !output.status.success() {
         anyhow::bail!("failed to checkpoint current image '{current}'");

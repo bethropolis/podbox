@@ -15,7 +15,7 @@ pub fn run_logs(
     name: &str,
     follow: bool,
     tail: Option<u32>,
-    since: Option<String>,
+    since: Option<&str>,
     dry_run: bool,
 ) -> Result<()> {
     let lines = tail.unwrap_or(50);
@@ -31,7 +31,7 @@ pub fn run_logs(
         }
         args.push("-n".into());
         args.push(lines.to_string().into());
-        if let Some(s) = &since {
+        if let Some(s) = since {
             args.push("--since".into());
             args.push(s.into());
         }
@@ -40,7 +40,7 @@ pub fn run_logs(
             return Ok(());
         }
         println!("Showing logs for: {name}.service");
-        podbox::process::spawn_interactive_checked("journalctl", &args)
+        crate::process::spawn_interactive_checked("journalctl", &args)
     } else {
         let mut args: Vec<OsString> = vec!["logs".into()];
         if follow {
@@ -52,7 +52,7 @@ pub fn run_logs(
         args.push("-t".into());
         args.push("--tail".into());
         args.push(lines.to_string().into());
-        if let Some(s) = &since {
+        if let Some(s) = since {
             args.push("--since".into());
             args.push(s.into());
         }
@@ -61,6 +61,6 @@ pub fn run_logs(
             println!("podman {}", super::args_to_string(&args));
             return Ok(());
         }
-        podbox::process::spawn_interactive_checked("podman", &args)
+        crate::process::spawn_interactive_checked("podman", &args)
     }
 }

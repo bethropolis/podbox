@@ -1,6 +1,6 @@
 //! Secret credential checks: podman store membership and systemd passthrough.
 
-use podbox::config::Config;
+use crate::config::Config;
 
 use super::super::Check;
 
@@ -8,9 +8,9 @@ pub(crate) fn check_secrets(config: &Config) -> Vec<Check> {
     let mut out = Vec::new();
     // ── secrets: verify podman secrets exist ──
     if !config.security.secrets.is_empty() {
-        let output = podbox::process::run_piped(
+        let output = crate::process::run_piped(
             "podman",
-            &podbox::process::args(&["secret", "ls", "--format", "{{.Name}}"]),
+            &crate::process::args(&["secret", "ls", "--format", "{{.Name}}"]),
         );
         let available: std::collections::HashSet<String> = match output {
             Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
@@ -22,15 +22,15 @@ pub(crate) fn check_secrets(config: &Config) -> Vec<Check> {
         };
         for secret in &config.security.secrets {
             let (name, source) = match secret {
-                podbox::config::SecretEntry::Simple(n) => {
-                    (n.as_str(), podbox::config::SecretSource::Podman)
+                crate::config::SecretEntry::Simple(n) => {
+                    (n.as_str(), crate::config::SecretSource::Podman)
                 }
-                podbox::config::SecretEntry::Detailed { name, source, .. } => {
+                crate::config::SecretEntry::Detailed { name, source, .. } => {
                     (name.as_str(), *source)
                 }
             };
             let label = format!("secret: {name}");
-            if source == podbox::config::SecretSource::Systemd {
+            if source == crate::config::SecretSource::Systemd {
                 out.push(Check::new(&label, "pass", "systemd credential passthrough"));
             } else if available.contains(name) {
                 out.push(Check::new(&label, "pass", "found in podman secret store"));

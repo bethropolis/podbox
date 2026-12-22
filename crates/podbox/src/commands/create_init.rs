@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use podbox::codegen::distros;
-use podbox::config::project::{TrustStore, canonical_project_path, risk_surface_hash};
-use podbox::config::{self, Config};
+use crate::codegen::distros;
+use crate::config::project::{TrustStore, canonical_project_path, risk_surface_hash};
+use crate::config::{self, Config};
 
 use super::create::{derive_container_name, detect_package_manager, read_profile_content};
 
@@ -18,7 +18,7 @@ use super::create::{derive_container_name, detect_package_manager, read_profile_
 /// Studio bindings), so what `podbox init` writes and what Studio
 /// generates cannot drift apart.
 fn toml_string(config: &Config) -> Result<String> {
-    podbox::config::toml_string(config)
+    crate::config::toml_string(config)
 }
 
 /// Apply a (possibly new) name to a profile config. A renamed box needs a
@@ -110,7 +110,7 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
     } = opts;
     let name = name_opt.as_deref();
     let profile = profile_opt.as_deref();
-    let shell_info = podbox::wizard::detect_host_shell();
+    let shell_info = crate::wizard::detect_host_shell();
     if !shell_info.detected && !interactive {
         eprintln!("Note: $SHELL not set or unrecognized, defaulting to bash.");
     }
@@ -185,19 +185,19 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
         if !distros::is_tty() {
             anyhow::bail!("--interactive requires a TTY (stdin is not a terminal)");
         }
-        let profiles = podbox::profiles::all();
-        let facts = podbox::env::HostFacts::gather();
-        let mut prompter = podbox::wizard::DialoguerPrompter::new();
+        let profiles = crate::profiles::all();
+        let facts = crate::env::HostFacts::gather();
+        let mut prompter = crate::wizard::DialoguerPrompter::new();
         let cwd = std::env::current_dir()?;
-        let wizard_options = podbox::wizard::WizardOptions {
+        let wizard_options = crate::wizard::WizardOptions {
             ephemeral,
             draft_path: if ephemeral {
                 None
             } else {
-                Some(podbox::wizard::draft_path())
+                Some(crate::wizard::draft_path())
             },
         };
-        let result = podbox::wizard::run_wizard_with(
+        let result = crate::wizard::run_wizard_with(
             &mut prompter,
             &profiles,
             &shell_info,
@@ -209,13 +209,13 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
         if ephemeral {
             result.config.validate()?;
             println!("Ephemeral config (not written):\n{toml}");
-            podbox::wizard::offer_studio(&toml, print_url);
+            crate::wizard::offer_studio(&toml, print_url);
             return Ok(());
         }
         if !result.confirmed {
             println!("{toml}");
             if print_url {
-                podbox::wizard::print_studio_url(&toml);
+                crate::wizard::print_studio_url(&toml);
             }
             return Ok(());
         }
@@ -226,7 +226,7 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
         if let Some(root) = &result.project_root {
             write_project_config(&result.config, root, dry_run, false, print_url, true, true)?;
             if let Some(draft) = &wizard_options.draft_path {
-                podbox::wizard::clear_draft(draft);
+                crate::wizard::clear_draft(draft);
             }
             println!("Next: `podbox up`.");
             return Ok(());
@@ -244,20 +244,20 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
             println!("Would write to: {}", config_path.display());
             println!("---\n{toml}");
             if print_url {
-                podbox::wizard::print_studio_url(&toml);
+                crate::wizard::print_studio_url(&toml);
             }
             return Ok(());
         }
         std::fs::create_dir_all(&config_dir)?;
         result.config.validate()?;
-        podbox::fsutil::write_atomic(&config_path, toml.as_bytes())?;
+        crate::fsutil::write_atomic(&config_path, toml.as_bytes())?;
         println!("Created: {}", config_path.display());
         println!(
             "Next: `podbox start -C {}`, then `podbox enter {}`.",
             result.name, result.name
         );
         if let Some(draft) = &wizard_options.draft_path {
-            podbox::wizard::clear_draft(draft);
+            crate::wizard::clear_draft(draft);
         }
         if result.create_now {
             // Same create path `podbox create <name>` runs (build,
@@ -275,7 +275,7 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
             )?;
             return Ok(());
         }
-        podbox::wizard::offer_studio(&toml, print_url);
+        crate::wizard::offer_studio(&toml, print_url);
         return Ok(());
     }
 
@@ -305,7 +305,7 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
             Some(path) => Config::parse_with_source(&path, &profile_content)?,
             None => Config::parse(&profile_content)?,
         };
-        podbox::wizard::apply_shell_defaults(&mut cfg, &shell_info);
+        crate::wizard::apply_shell_defaults(&mut cfg, &shell_info);
         let container_name = name.unwrap_or(&cfg.container.name).to_string();
         apply_profile_name(&mut cfg, &container_name);
         let toml_str = toml_string(&cfg)?;
@@ -315,7 +315,7 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
         if ephemeral {
             println!("Ephemeral config (not written):\n{toml_str}");
             if print_url {
-                podbox::wizard::print_studio_url(&toml_str);
+                crate::wizard::print_studio_url(&toml_str);
             }
             return Ok(());
         }
@@ -331,26 +331,26 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
             println!("Would create: {}", config_path.display());
             println!("---\n{toml_str}");
             if print_url {
-                podbox::wizard::print_studio_url(&toml_str);
+                crate::wizard::print_studio_url(&toml_str);
             }
             return Ok(());
         }
 
         std::fs::create_dir_all(&config_dir)?;
-        podbox::fsutil::write_atomic(&config_path, toml_str.as_bytes())?;
+        crate::fsutil::write_atomic(&config_path, toml_str.as_bytes())?;
         println!("Created config: {}", config_path.display());
         println!();
         println!(
             "Profile created! Run `podbox create {container_name}` or `podbox start` to spin it up."
         );
         if print_url {
-            podbox::wizard::print_studio_url(&toml_str);
+            crate::wizard::print_studio_url(&toml_str);
         }
         return Ok(());
     }
 
     let Some(base) = image else {
-        let profiles = podbox::profiles::all();
+        let profiles = crate::profiles::all();
         println!("Available profiles:");
         for p in &profiles {
             println!("  {:<8} {}  —  {}", p.name, p.label, p.description);
@@ -369,11 +369,11 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
     cfg.image.base = base.to_string();
     cfg.image.name.clone_from(&container_name);
     cfg.container.name.clone_from(&container_name);
-    cfg.container.home = podbox::config::default_home(&container_name);
+    cfg.container.home = crate::config::default_home(&container_name);
     cfg.image.packages.manager = Some(detect_package_manager(base));
 
     cfg.container.shell.clear();
-    podbox::wizard::apply_shell_defaults(&mut cfg, &shell_info);
+    crate::wizard::apply_shell_defaults(&mut cfg, &shell_info);
     cfg.validate()?;
     let toml_str = toml_string(&cfg)?;
     let config_dir = config::profiles_dir();
@@ -382,7 +382,7 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
     if ephemeral {
         println!("Ephemeral config (not written):\n{toml_str}");
         if print_url {
-            podbox::wizard::print_studio_url(&toml_str);
+            crate::wizard::print_studio_url(&toml_str);
         }
         return Ok(());
     }
@@ -401,7 +401,7 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
         println!("Would create: {}", config_path.display());
         println!("---\n{toml_str}");
         if print_url {
-            podbox::wizard::print_studio_url(&toml_str);
+            crate::wizard::print_studio_url(&toml_str);
         }
         return Ok(());
     }
@@ -414,7 +414,7 @@ pub fn run_init_with_options(opts: InitOptions) -> Result<()> {
         "Container created! Run `podbox create {container_name}` or `podbox start` to spin it up."
     );
     if print_url {
-        podbox::wizard::print_studio_url(&toml_str);
+        crate::wizard::print_studio_url(&toml_str);
     }
 
     Ok(())
@@ -448,8 +448,8 @@ fn base_config(profile: Option<&str>, image: Option<&str>) -> Result<Config> {
     }
 }
 
-fn parse_posture_flag(posture_name: &str) -> Result<podbox::wizard::Posture> {
-    podbox::wizard::Posture::parse(posture_name).ok_or_else(|| {
+fn parse_posture_flag(posture_name: &str) -> Result<crate::wizard::Posture> {
+    crate::wizard::Posture::parse(posture_name).ok_or_else(|| {
         anyhow::anyhow!(
             "unknown posture '{posture_name}' (expected isolated, desktop, dev, or custom)"
         )
@@ -469,7 +469,7 @@ fn write_global_config(
     if ephemeral {
         println!("Ephemeral config (not written):\n{toml_str}");
         if print_url {
-            podbox::wizard::print_studio_url(&toml_str);
+            crate::wizard::print_studio_url(&toml_str);
         }
         return Ok(());
     }
@@ -485,17 +485,17 @@ fn write_global_config(
         println!("Would create: {}", config_path.display());
         println!("---\n{toml_str}");
         if print_url {
-            podbox::wizard::print_studio_url(&toml_str);
+            crate::wizard::print_studio_url(&toml_str);
         }
         return Ok(());
     }
     std::fs::create_dir_all(&config_dir)?;
     cfg.validate()?;
-    podbox::fsutil::write_atomic(&config_path, toml_str.as_bytes())?;
+    crate::fsutil::write_atomic(&config_path, toml_str.as_bytes())?;
     println!("Created config: {}", config_path.display());
     println!("Next: `podbox create {container_name}` or `podbox start` to spin it up.");
     if print_url {
-        podbox::wizard::print_studio_url(&toml_str);
+        crate::wizard::print_studio_url(&toml_str);
     }
     Ok(())
 }
@@ -535,12 +535,12 @@ fn write_project_config(
     if ephemeral {
         println!("Ephemeral config (not written):\n{text}");
         if print_url {
-            podbox::wizard::print_studio_url(&text);
+            crate::wizard::print_studio_url(&text);
         }
         return Ok(());
     }
     if dry_run {
-        podbox::ui::would(&format!("write project definition to {}", target.display()));
+        crate::ui::would(&format!("write project definition to {}", target.display()));
         println!("---\n{text}");
         return Ok(());
     }
@@ -550,14 +550,14 @@ fn write_project_config(
             target.display()
         );
     }
-    podbox::fsutil::write_atomic(&target, text.as_bytes())?;
+    crate::fsutil::write_atomic(&target, text.as_bytes())?;
     append_local_override_to_git_exclude(root)?;
     if record_trust {
         record_trust_for(&target, root, cfg)?;
     }
     println!("Created project definition: {}", target.display());
     if print_url {
-        podbox::wizard::print_studio_url(&text);
+        crate::wizard::print_studio_url(&text);
     }
     Ok(())
 }
@@ -577,7 +577,7 @@ fn run_init_flagged(
     profile: Option<&str>,
     image: Option<&str>,
     posture_flag: Option<&str>,
-    shell_info: &podbox::wizard::ShellInfo,
+    shell_info: &crate::wizard::ShellInfo,
 ) -> Result<()> {
     let mut cfg = base_config(profile, image)?;
     let container_name = match name {
@@ -589,7 +589,7 @@ fn run_init_flagged(
     if let Some(posture_name) = posture_flag {
         parse_posture_flag(posture_name)?.apply(&mut cfg)?;
     }
-    podbox::wizard::apply_shell_defaults(&mut cfg, shell_info);
+    crate::wizard::apply_shell_defaults(&mut cfg, shell_info);
     cfg.validate()?;
     write_global_config(&cfg, &container_name, dry_run, ephemeral, print_url)
 }
@@ -609,7 +609,7 @@ fn run_init_answers(
     profile: Option<&str>,
     image: Option<&str>,
     answers_path: &Path,
-    shell_info: &podbox::wizard::ShellInfo,
+    shell_info: &crate::wizard::ShellInfo,
 ) -> Result<()> {
     let text = std::fs::read_to_string(answers_path).map_err(|e| {
         anyhow::anyhow!(
@@ -631,11 +631,11 @@ fn run_init_answers(
         .map(str::to_string)
         .unwrap_or_else(|| cfg.container.name.clone());
     apply_profile_name(&mut cfg, &container_name);
-    podbox::wizard::apply_shell_defaults(&mut cfg, shell_info);
+    crate::wizard::apply_shell_defaults(&mut cfg, shell_info);
     cfg.validate()?;
     if local {
         let cwd = std::env::current_dir()?;
-        cfg.project.mount = podbox::config::types::project::ProjectMount::SamePath;
+        cfg.project.mount = crate::config::types::project::ProjectMount::SamePath;
         write_project_config(&cfg, &cwd, dry_run, ephemeral, print_url, false, true)
     } else {
         write_global_config(&cfg, &container_name, dry_run, ephemeral, print_url)
@@ -656,11 +656,11 @@ fn run_init_from_studio(
     name: Option<&str>,
     from_link: Option<&str>,
     from_studio_hash: Option<&str>,
-    shell_info: &podbox::wizard::ShellInfo,
+    shell_info: &crate::wizard::ShellInfo,
 ) -> Result<()> {
     let text = match (from_link, from_studio_hash) {
-        (Some(link), _) => podbox::wizard::studio::decode_link(link)?,
-        (None, Some(hash)) => podbox::wizard::studio::decode_hash(hash)?,
+        (Some(link), _) => crate::wizard::studio::decode_link(link)?,
+        (None, Some(hash)) => crate::wizard::studio::decode_hash(hash)?,
         (None, None) => anyhow::bail!("--from-link or --from-studio-hash requires a value"),
     };
     let mut cfg = Config::parse(&text)?;
@@ -668,11 +668,11 @@ fn run_init_from_studio(
         .map(str::to_string)
         .unwrap_or_else(|| cfg.container.name.clone());
     apply_profile_name(&mut cfg, &container_name);
-    podbox::wizard::apply_shell_defaults(&mut cfg, shell_info);
+    crate::wizard::apply_shell_defaults(&mut cfg, shell_info);
     cfg.validate()?;
     if local {
         let cwd = std::env::current_dir()?;
-        cfg.project.mount = podbox::config::types::project::ProjectMount::SamePath;
+        cfg.project.mount = crate::config::types::project::ProjectMount::SamePath;
         write_project_config(&cfg, &cwd, dry_run, ephemeral, print_url, false, true)
     } else {
         write_global_config(&cfg, &container_name, dry_run, ephemeral, print_url)
@@ -695,7 +695,7 @@ fn run_init_local(
     print_url: bool,
     ephemeral: bool,
     posture_flag: Option<&str>,
-    shell_info: &podbox::wizard::ShellInfo,
+    shell_info: &crate::wizard::ShellInfo,
 ) -> Result<()> {
     use std::fmt::Write as _;
     let cwd = std::env::current_dir()?;
@@ -708,7 +708,7 @@ fn run_init_local(
     }
     let container_name = name
         .map(str::to_string)
-        .unwrap_or_else(|| podbox::config::project::derived_project_name(&cwd));
+        .unwrap_or_else(|| crate::config::project::derived_project_name(&cwd));
     config::validate_container_name("container", &container_name)?;
 
     let mut cfg = match profile {
@@ -734,10 +734,10 @@ fn run_init_local(
         parse_posture_flag(posture_name)?.apply(&mut cfg)?;
     }
     // Shell defaults mirror the profile/image branches above.
-    podbox::wizard::apply_shell_defaults(&mut cfg, shell_info);
+    crate::wizard::apply_shell_defaults(&mut cfg, shell_info);
     // Explicit name + explicit mount: the file is self-describing, and the
     // derived-name rule in resolution only fires when a name is absent.
-    cfg.project.mount = podbox::config::types::project::ProjectMount::SamePath;
+    cfg.project.mount = crate::config::types::project::ProjectMount::SamePath;
     cfg.validate()?;
 
     let mut text = format!("#:schema {SCHEMA_HEADER_URL}\n");
@@ -753,17 +753,17 @@ fn run_init_local(
     if ephemeral {
         println!("Ephemeral config (not written):\n{text}");
         if print_url {
-            podbox::wizard::print_studio_url(&text);
+            crate::wizard::print_studio_url(&text);
         }
         return Ok(());
     }
     if dry_run {
-        podbox::ui::would(&format!("write project definition to {}", target.display()));
+        crate::ui::would(&format!("write project definition to {}", target.display()));
         println!("---\n{text}");
         return Ok(());
     }
 
-    podbox::fsutil::write_atomic(&target, text.as_bytes())?;
+    crate::fsutil::write_atomic(&target, text.as_bytes())?;
     append_local_override_to_git_exclude(&cwd)?;
     // The author just wrote this file at the keyboard: record trust for
     // its surface now so the first `podbox up` does not stop to ask.
@@ -771,7 +771,7 @@ fn run_init_local(
     println!("Created project definition: {}", target.display());
     println!("Next: `podbox up`.");
     if print_url {
-        podbox::wizard::print_studio_url(&text);
+        crate::wizard::print_studio_url(&text);
     }
     Ok(())
 }
@@ -836,7 +836,7 @@ fn append_local_override_to_git_exclude(cwd: &std::path::Path) -> Result<()> {
         text.push('\n');
     }
     text.push_str(".podbox.local.toml\n");
-    podbox::fsutil::write_atomic(&exclude, text.as_bytes())?;
+    crate::fsutil::write_atomic(&exclude, text.as_bytes())?;
     println!("Added .podbox.local.toml to {}", exclude.display());
     Ok(())
 }

@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use podbox::podman::query_state;
+use crate::podman::query_state;
 
 pub mod cache;
 pub mod clone;
@@ -48,7 +48,7 @@ pub const DEFAULT_START_TIMEOUT_SECS: u64 = 30;
 /// `quadlet = false` box could be started through units it does not have);
 /// the `for_system` fallback applies only when no config file exists at all.
 pub fn ensure_running(
-    ctx_cfg: Option<&podbox::config::Config>,
+    ctx_cfg: Option<&crate::config::Config>,
     name: &str,
     timeout_secs: u64,
 ) -> Result<()> {
@@ -59,13 +59,13 @@ pub fn ensure_running(
     // handle that is still stuck produces the normal actionable error.
     if matches!(
         state,
-        podbox::podman::ContainerState::Removing | podbox::podman::ContainerState::Dead
+        crate::podman::ContainerState::Removing | crate::podman::ContainerState::Dead
     ) {
         // Diagnostic, not data: stderr via ui::step, never stdout.
-        podbox::ui::step(&format!(
+        crate::ui::step(&format!(
             "Clearing stale Podman container state for '{name}'..."
         ));
-        podbox::podman::force_remove_container(name)?;
+        crate::podman::force_remove_container(name)?;
         state = query_state(name)?;
     }
     if state.is_running() {
@@ -79,9 +79,9 @@ pub fn ensure_running(
     }
     let runtime = match ctx_cfg {
         Some(cfg) => runner::Runtime::for_config(cfg),
-        None => match podbox::config::find_by_runtime_name(name) {
+        None => match crate::config::find_by_runtime_name(name) {
             None => runner::Runtime::for_system(),
-            Some(path) => match podbox::config::Config::load(&path) {
+            Some(path) => match crate::config::Config::load(&path) {
                 Ok(cfg) => runner::Runtime::for_config(&cfg),
                 Err(err) if config_is_absent(&err) => runner::Runtime::for_system(),
                 Err(err) => return Err(err),
@@ -90,21 +90,21 @@ pub fn ensure_running(
     };
     // Every caller handles `--dry-run` before calling, so this is never a
     // dry run; the literal keeps `start_and_wait` on its real-start path.
-    let ctx = crate::ctx::Ctx {
+    let ctx = crate::app::Ctx {
         dry_run: false,
         project_origin: false,
     };
     runtime.start_and_wait(&ctx, name, timeout_secs)
 }
 
-/// Whether a [`podbox::config::Config::load`] failure means the definition
+/// Whether a [`crate::config::Config::load`] failure means the definition
 /// file simply is not there, as opposed to unreadable or unparseable: only
 /// the former may fall back to [`runner::Runtime::for_system`].
 fn config_is_absent(err: &anyhow::Error) -> bool {
     err.chain().any(|cause| {
         cause
-            .downcast_ref::<podbox::error::PodboxError>()
-            .is_some_and(|e| matches!(e, podbox::error::PodboxError::DefinitionNotFound { .. }))
+            .downcast_ref::<crate::error::PodboxError>()
+            .is_some_and(|e| matches!(e, crate::error::PodboxError::DefinitionNotFound { .. }))
             || cause
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)

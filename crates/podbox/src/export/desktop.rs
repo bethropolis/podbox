@@ -316,7 +316,62 @@ pub(crate) fn rewrite_host_icon(host_path: &PathBuf, dest: &std::path::Path) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::rewrite_desktop_file;
+    use super::{find_desktop_file, is_valid_app_name, rewrite_desktop_file};
+
+    #[test]
+    fn valid_app_names() {
+        for name in &["firefox", "Firefox", "code-oss", "code_oss", "v1.2.3", "a"] {
+            assert!(is_valid_app_name(name), "expected '{name}' to be valid");
+        }
+    }
+
+    #[test]
+    fn reject_empty_name() {
+        assert!(!is_valid_app_name(""));
+    }
+
+    #[test]
+    fn reject_shell_metacharacters() {
+        for bad in &[
+            "foo;rm", "foo\"bar", "foo`bar", "foo$bar", "foo|bar", "foo>bar", "foo<bar", "foo&bar",
+            "foo\nbar", "../foo", "foo/bar", "foo bar", "foo\\bar", "foo'bar",
+        ] {
+            assert!(!is_valid_app_name(bad), "expected '{bad}' to be rejected");
+        }
+    }
+
+    #[test]
+    fn find_desktop_file_rejects_invalid_name() {
+        let result = find_desktop_file("test-container", "foo`whoami`");
+        assert!(result.is_err());
+        let err = format!("{}", result.unwrap_err());
+        assert!(
+            err.contains("foo`whoami`") || err.contains("invalid"),
+            "error should mention the name: {err}"
+        );
+    }
+
+    #[test]
+    fn rewrite_desktop_file_exec_has_no_leading_whitespace() {
+        let input = "[Desktop Entry]\nName=Firefox\nExec=/usr/bin/firefox %u\nIcon=firefox\n";
+        let out = rewrite_desktop_file(input, "box", "firefox");
+        let exec = out
+            .lines()
+            .find(|l| l.starts_with("Exec="))
+            .expect("rewritten Exec= line");
+        assert!(
+            exec.starts_with("Exec="),
+            "Exec key must start at column 0, got: {exec:?}"
+        );
+        assert!(exec.contains("--container \"box\" run /usr/bin/firefox %u"));
+    }
+
+    #[test]
+    fn rewrite_desktop_file_appends_container_to_name() {
+        let input = "[Desktop Entry]\nName=Firefox\nExec=/usr/bin/firefox\n";
+        let out = rewrite_desktop_file(input, "box", "firefox");
+        assert!(out.contains("Name=Firefox (box)"));
+    }
 
     #[test]
     fn non_allowlisted_keys_are_dropped() {

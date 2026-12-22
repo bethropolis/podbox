@@ -14,8 +14,8 @@ use std::io::IoSlice;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::Result;
@@ -47,9 +47,9 @@ use super::firewall::{
     reason = "invariant: header slices are exactly 4 bytes (guarded by the loop condition) and fd batches are checked non-empty before pop/front"
 )]
 pub(super) fn bridge_loop(
-    in_socket: UnixStream,
-    out_socket: UnixStream,
-    state: Arc<Mutex<FirewallState>>,
+    in_socket: &UnixStream,
+    out_socket: &UnixStream,
+    state: &Mutex<FirewallState>,
     done: &AtomicBool,
     is_client_to_host: bool,
 ) -> Result<()> {
@@ -74,7 +74,7 @@ pub(super) fn bridge_loop(
         let msg_bytes = {
             // EINTR is retried inside recv_bytes_with_fds.
             let (bytes, read_fds) =
-                match crate::process::recv_bytes_with_fds(&in_socket, &mut read_buf) {
+                match crate::process::recv_bytes_with_fds(in_socket, &mut read_buf) {
                     Ok(pair) => pair,
                     Err(e) => {
                         done.store(true, Ordering::Relaxed);
@@ -125,19 +125,19 @@ pub(super) fn bridge_loop(
 
             let message_bytes = &bytes_cache[consumed..consumed + msg_size];
             if is_client_to_host
-                && let Some(reason) = forbidden_bind(message_bytes, obj_id, opcode, &state)
+                && let Some(reason) = forbidden_bind(message_bytes, obj_id, opcode, state)
             {
                 violation = Some(reason);
                 break;
             }
             let should_drop =
-                !is_client_to_host && is_blocked_global(message_bytes, obj_id, opcode, &state);
+                !is_client_to_host && is_blocked_global(message_bytes, obj_id, opcode, state);
             let bearer_count = if is_client_to_host {
-                track_client_request(&state, obj_id, opcode, message_bytes);
-                fd_arity(&state, obj_id, opcode, true)
+                track_client_request(state, obj_id, opcode, message_bytes);
+                fd_arity(state, obj_id, opcode, true)
             } else {
-                track_server_event(&state, obj_id, opcode, message_bytes);
-                fd_arity(&state, obj_id, opcode, false)
+                track_server_event(state, obj_id, opcode, message_bytes);
+                fd_arity(state, obj_id, opcode, false)
             };
             let msg_fds = pop_n_fd(&mut fd_batches, bearer_count as usize);
 
@@ -179,7 +179,7 @@ pub(super) fn bridge_loop(
             if should_drop {
                 drop(msg_fds);
             } else if is_client_to_host || rate_allow(&mut bucket, &mut last_refill) {
-                forward_message(&out_socket, &bytes_cache[start..end], &mut msg_fds)?;
+                forward_message(out_socket, &bytes_cache[start..end], &mut msg_fds)?;
             } else {
                 drop(fd_batches);
                 done.store(true, Ordering::Relaxed);
@@ -260,6 +260,7 @@ fn forward_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     // ---- FD attribution ----
 
@@ -351,7 +352,7 @@ mod tests {
         let state = Arc::new(Mutex::new(FirewallState::new(vec![])));
         let done = Arc::new(AtomicBool::new(false));
         let worker = std::thread::spawn(move || {
-            bridge_loop(bridge_in, bridge_out, state, &done, true).unwrap();
+            bridge_loop(&bridge_in, &bridge_out, &state, &done, true).unwrap();
         });
 
         // Teach the tracker: registry id 2, wl_shm bound as id 9.
@@ -435,13 +436,13 @@ mod tests {
             let (in_s, out_s) = (bridge_c.try_clone().unwrap(), bridge_h.try_clone().unwrap());
             let (st, dn) = (Arc::clone(&state), Arc::clone(&done));
             std::thread::spawn(move || {
-                bridge_loop(in_s, out_s, st, &dn, true).unwrap();
+                bridge_loop(&in_s, &out_s, &st, &dn, true).unwrap();
             })
         };
         let h2c = {
             let (st, dn) = (Arc::clone(&state), Arc::clone(&done));
             std::thread::spawn(move || {
-                bridge_loop(bridge_h, bridge_c, st, &dn, false).unwrap();
+                bridge_loop(&bridge_h, &bridge_c, &st, &dn, false).unwrap();
             })
         };
 

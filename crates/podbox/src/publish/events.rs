@@ -97,7 +97,7 @@ pub fn done_event(ok: bool, images: usize, pushed: usize, skipped: usize, failed
 /// `done` document for `--output json` (single document at the end).
 pub fn done_document(
     ok: bool,
-    images: Vec<Value>,
+    images: &[Value],
     pushed: usize,
     skipped: usize,
     failed: usize,

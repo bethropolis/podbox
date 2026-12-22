@@ -290,8 +290,8 @@ pub(crate) fn handle_connection(
                     &config.integration,
                     state.idle_timeout_secs,
                     protocol_version,
-                    guest_version,
-                    container,
+                    &guest_version,
+                    &container,
                     capabilities,
                 )?;
                 let HelloOutcome::Accepted(accepted) = outcome else {
@@ -444,11 +444,11 @@ pub(crate) fn handle_connection(
                     stream,
                     actions,
                     &state.container_name,
-                    summary,
-                    body,
-                    urgency,
-                    app_name,
-                    choices,
+                    &summary,
+                    &body,
+                    &urgency,
+                    &app_name,
+                    &choices,
                     notification_id,
                 ) {
                     audit_event(
@@ -486,7 +486,7 @@ pub(crate) fn handle_connection(
                     stream,
                     actions,
                     &config.integration.xdg_open.scheme_list(),
-                    uri,
+                    &uri,
                 ) {
                     audit_event(
                         &state.container_name,
@@ -521,7 +521,7 @@ pub(crate) fn handle_connection(
                     }
                 }
                 conn.reset_failures();
-                if let Err(err) = handlers::handle_clipboard_set(stream, actions, text) {
+                if let Err(err) = handlers::handle_clipboard_set(stream, actions, &text) {
                     audit_event(
                         &state.container_name,
                         cap,
@@ -618,7 +618,7 @@ pub(crate) fn handle_connection(
                 // frames, which it already understands.
                 let streaming = conn.has_cap(crate::protocol::CAP_HOST_EXEC_STREAM);
                 if let Err(err) =
-                    handlers::handle_host_exec(stream, &config.integration, cmd, args, streaming)
+                    handlers::handle_host_exec(stream, &config.integration, &cmd, &args, streaming)
                 {
                     audit_event(
                         &state.container_name,

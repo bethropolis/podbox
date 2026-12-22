@@ -8,14 +8,14 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use podbox::config::Config;
+use crate::config::Config;
 
 pub(crate) fn snapshot_tag(tag: &str, image_repo: &str) -> String {
     format!("{image_repo}:snapshot-{tag}")
 }
 
 pub(crate) fn snapshots_dir() -> PathBuf {
-    podbox::config::config_dir().join("snapshots")
+    crate::config::config_dir().join("snapshots")
 }
 
 /// Snapshot the current container state as a tagged image.
@@ -31,7 +31,7 @@ pub fn run_snapshot(config: &Config, name: &str, tag: Option<&str>, dry_run: boo
     let image_tag = snapshot_tag(&tag, &config.image_repo());
 
     if dry_run {
-        podbox::ui::would(&format!(
+        crate::ui::would(&format!(
             "commit '{container_name}' as '{image_tag}' and record its metadata"
         ));
         return Ok(());
@@ -39,9 +39,9 @@ pub fn run_snapshot(config: &Config, name: &str, tag: Option<&str>, dry_run: boo
 
     eprintln!("Snapshotting container '{container_name}' as '{image_tag}'...");
 
-    let output = podbox::process::run_checked(
+    let output = crate::process::run_checked(
         "podman",
-        &podbox::process::args(&["commit", &container_name, &image_tag]),
+        &crate::process::args(&["commit", &container_name, &image_tag]),
     )?;
     print!("{}", String::from_utf8_lossy(&output.stdout));
 
@@ -51,7 +51,7 @@ pub fn run_snapshot(config: &Config, name: &str, tag: Option<&str>, dry_run: boo
     let meta_path = dir.join(format!("{tag}.toml"));
     let now_rfc = date_now_rfc3339();
     let meta = format!("tag = \"{tag}\"\ncreated = \"{now_rfc}\"\nimage = \"{image_tag}\"\n");
-    podbox::fsutil::write_atomic(&meta_path, meta.as_bytes())?;
+    crate::fsutil::write_atomic(&meta_path, meta.as_bytes())?;
 
     println!("✓ Snapshot '{image_tag}' saved (tag: {tag})");
     Ok(())
@@ -83,17 +83,17 @@ fn list_snapshots(name: &str) -> Result<Vec<SnapshotMeta>> {
 }
 
 /// List all snapshots for a container.
-pub fn run_snapshot_list(name: &str, output: podbox::cli::OutputFormat) -> Result<()> {
-    if matches!(output, podbox::cli::OutputFormat::Ndjson) {
-        return Err(podbox::contract::bail_ndjson("snapshot list"));
+pub fn run_snapshot_list(name: &str, output: crate::cli::OutputFormat) -> Result<()> {
+    if matches!(output, crate::cli::OutputFormat::Ndjson) {
+        return Err(crate::contract::bail_ndjson("snapshot list"));
     }
     let snapshots = list_snapshots(name)?;
-    if let podbox::cli::OutputFormat::Json = output {
+    if let crate::cli::OutputFormat::Json = output {
         let entries: Vec<serde_json::Value> = snapshots
             .iter()
             .map(|s| serde_json::json!({ "tag": s.tag, "created": s.created, "image": s.image }))
             .collect();
-        podbox::contract::print_json(serde_json::json!({ "snapshots": entries }))?;
+        crate::contract::print_json(serde_json::json!({ "snapshots": entries }))?;
         return Ok(());
     }
     if snapshots.is_empty() {
@@ -130,14 +130,14 @@ pub fn run_snapshot_prune(name: &str, keep: usize, dry_run: bool, yes: bool) -> 
     // small `--keep`; confirm unless `--yes` was passed. A decline is a
     // no-op, not an error.
     if !dry_run {
-        let ctx = podbox::ui::Ctx::new(yes, false, false);
-        match podbox::ui::confirm(
+        let ctx = crate::ui::Ctx::new(yes, false, false);
+        match crate::ui::confirm(
             &ctx,
             &format!("Remove {} snapshot(s), keeping {}?", to_remove.len(), keep),
             false,
         ) {
             Ok(()) => {}
-            Err(podbox::error::PodboxError::Cancelled) => return Ok(()),
+            Err(crate::error::PodboxError::Cancelled) => return Ok(()),
             Err(e) => return Err(e.into()),
         }
     }
@@ -153,7 +153,7 @@ pub fn run_snapshot_prune(name: &str, keep: usize, dry_run: bool, yes: bool) -> 
         // Remove podman image. Keep the metadata when this fails, so the
         // snapshot stays listed and can be pruned again later.
         let result =
-            podbox::process::run_checked("podman", &podbox::process::args(&["rmi", &s.image]));
+            crate::process::run_checked("podman", &crate::process::args(&["rmi", &s.image]));
         if let Err(e) = result {
             eprintln!("Warning: failed to remove image '{}': {e:#}", s.image);
             failed += 1;
@@ -180,7 +180,7 @@ pub fn run_snapshot_prune(name: &str, keep: usize, dry_run: bool, yes: bool) -> 
 fn date_now_rfc3339() -> String {
     // Same formatter the action log uses, so every stored timestamp reads
     // identically (`YYYY-MM-DDTHH:MM:SSZ`, UTC).
-    podbox::history::now_rfc3339()
+    crate::history::now_rfc3339()
 }
 
 /// Restore a container from a snapshot image.
@@ -198,8 +198,7 @@ pub fn run_restore(config: &Config, name: &str, tag: &str, dry_run: bool) -> Res
     // never enabled (or a host without systemd) has nothing to recreate it.
     // Check before destroying anything — but not under dry-run, which only
     // prints the plan (same shape as `run_rollback`).
-    if !dry_run
-        && (!podbox::quadlet_install::is_installed(name) || !podbox::systemd::is_available())
+    if !dry_run && (!crate::quadlet_install::is_installed(name) || !crate::systemd::is_available())
     {
         anyhow::bail!(
             "restore requires an installed, systemd-managed Quadlet container for '{name}'"
@@ -207,13 +206,13 @@ pub fn run_restore(config: &Config, name: &str, tag: &str, dry_run: bool) -> Res
     }
 
     // Verify snapshot exists (a read, so it is safe under dry-run)
-    let exists = podbox::podman::image_exists(&snapshot_img).unwrap_or(false);
+    let exists = crate::podman::image_exists(&snapshot_img).unwrap_or(false);
     if !exists {
         anyhow::bail!("Snapshot '{tag}' not found as image '{snapshot_img}'");
     }
 
     if dry_run {
-        podbox::ui::would(&format!(
+        crate::ui::would(&format!(
             "stop and remove '{name}', tag '{snapshot_img}' as '{latest_img}', restart '{name}'"
         ));
         return Ok(());
@@ -221,8 +220,7 @@ pub fn run_restore(config: &Config, name: &str, tag: &str, dry_run: bool) -> Res
 
     // Stop the container
     eprintln!("Stopping container '{name}'...");
-    if let Err(e) = podbox::process::run_checked("podman", &podbox::process::args(&["stop", name]))
-    {
+    if let Err(e) = crate::process::run_checked("podman", &crate::process::args(&["stop", name])) {
         eprintln!("Warning: failed to stop container '{name}': {e:#}");
     }
 
@@ -230,22 +228,22 @@ pub fn run_restore(config: &Config, name: &str, tag: &str, dry_run: bool) -> Res
     // A failed remove is an error: recreating on top would either fail or
     // keep the unrestored container.
     eprintln!("Removing container '{name}'...");
-    podbox::process::run_checked("podman", &podbox::process::args(&["rm", "-f", name]))
+    crate::process::run_checked("podman", &crate::process::args(&["rm", "-f", name]))
         .with_context(|| format!("failed to remove '{name}' before restore"))?;
 
     // Re-tag snapshot as the main image
     eprintln!("Restoring from snapshot '{snapshot_img}'...");
-    podbox::process::run_checked(
+    crate::process::run_checked(
         "podman",
-        &podbox::process::args(&["tag", &snapshot_img, &latest_img]),
+        &crate::process::args(&["tag", &snapshot_img, &latest_img]),
     )
     .context("failed to tag snapshot image")?;
 
     // Recreate via the Quadlet unit. A failed start is an error, not a
     // warning, because the restore has not produced a running box.
     eprintln!("Starting container...");
-    podbox::systemd::reset_failed(name)?;
-    podbox::systemd::restart_unit(name)
+    crate::systemd::reset_failed(name)?;
+    crate::systemd::restart_unit(name)
         .with_context(|| format!("failed to start '{name}' after restore"))?;
 
     println!("✓ Restored '{name}' from snapshot '{tag}'");

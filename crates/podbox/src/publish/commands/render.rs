@@ -53,7 +53,7 @@ pub(super) fn render_summary(summary: &PublishSummary, output: OutputFormat) -> 
             let ok = summary.failed == 0;
             contract::print_json(done_document(
                 ok,
-                json_events,
+                &json_events,
                 summary.pushed,
                 summary.skipped,
                 summary.failed,

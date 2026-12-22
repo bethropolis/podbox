@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use podbox::config::{self, Config};
+use crate::config::{self, Config};
 
 /// Validate a TOML file and stage it into profiles/ as a user profile.
 ///
@@ -53,7 +53,7 @@ pub fn stage_import(
         );
     }
     if let Some(pkgs) = packages {
-        for pkg in podbox::config::parse_package_list(pkgs) {
+        for pkg in crate::config::parse_package_list(pkgs) {
             if !cfg.image.packages.install.contains(&pkg) {
                 cfg.image.packages.install.push(pkg);
             }
@@ -74,7 +74,7 @@ pub fn stage_import(
         return Ok(effective);
     }
     std::fs::create_dir_all(config::profiles_dir())?;
-    podbox::fsutil::write_atomic(&target, out.as_bytes())?;
+    crate::fsutil::write_atomic(&target, out.as_bytes())?;
     println!("Imported {} -> {}", src.display(), target.display());
     Ok(effective)
 }

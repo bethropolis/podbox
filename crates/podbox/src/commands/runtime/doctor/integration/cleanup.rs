@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use podbox::config::Config;
+use crate::config::Config;
 
 use super::super::Check;
 use super::super::fix::confirm_fix;
@@ -25,7 +25,7 @@ fn socket_owned_by(name: &str, path: &Path) -> bool {
 /// An exact config-named stem wins, so a box legitimately called
 /// `foo-wayland` is not mistaken for `foo`'s wayland socket.
 fn socket_owner(stem: &str) -> (String, Option<&'static str>) {
-    socket_owner_with(stem, |s| podbox::config::find_by_runtime_name(s).is_some())
+    socket_owner_with(stem, |s| crate::config::find_by_runtime_name(s).is_some())
 }
 
 /// [`socket_owner`] with the config-existence check injected, so the naming
@@ -63,7 +63,7 @@ fn integration_enabled(cfg: &Config, kind: &str) -> bool {
 /// and no config is ever named that. The owner is the stem minus the kind,
 /// and liveness comes from the config's own integration switches.
 fn socket_is_stale(owner: &str, kind: Option<&str>) -> bool {
-    let Some(path) = podbox::config::find_by_runtime_name(owner) else {
+    let Some(path) = crate::config::find_by_runtime_name(owner) else {
         return true; // the box itself is gone
     };
     let Some(kind) = kind else {
@@ -72,10 +72,10 @@ fn socket_is_stale(owner: &str, kind: Option<&str>) -> bool {
     // Lenient load, warnings quiet: this scan must stay silent even when a
     // definition on disk is one the strict validator would reject. Restore
     // the previous state so a later command still hears its warnings.
-    let previous = podbox::config::parse_warnings_quiet();
-    podbox::config::set_parse_warnings_quiet(true);
-    let loaded = podbox::config::Config::load_lenient(&path);
-    podbox::config::set_parse_warnings_quiet(previous);
+    let previous = crate::config::parse_warnings_quiet();
+    crate::config::set_parse_warnings_quiet(true);
+    let loaded = crate::config::Config::load_lenient(&path);
+    crate::config::set_parse_warnings_quiet(previous);
     let Ok(cfg) = loaded else {
         return false; // cannot tell; never flag
     };
@@ -199,8 +199,8 @@ pub(crate) fn check_dead_exports(fix: bool, yes: bool) -> Vec<Check> {
                 if fname_str.starts_with("podbox-")
                     && fname_str.ends_with(".desktop")
                     && let Some(content) = read_prefix(&entry.path(), 4096)
-                    && let Some(name) = podbox::export::desktop_exec_container(&content)
-                    && podbox::config::find_by_runtime_name(&name).is_none()
+                    && let Some(name) = crate::export::desktop_exec_container(&content)
+                    && crate::config::find_by_runtime_name(&name).is_none()
                 {
                     dead.push((entry.path(), name));
                 }
@@ -216,8 +216,8 @@ pub(crate) fn check_dead_exports(fix: bool, yes: bool) -> Vec<Check> {
                     continue;
                 }
                 if let Some(content) = read_prefix(&path, 4096)
-                    && let Some(name) = podbox::export::shim_exec_container(&content)
-                    && podbox::config::find_by_runtime_name(&name).is_none()
+                    && let Some(name) = crate::export::shim_exec_container(&content)
+                    && crate::config::find_by_runtime_name(&name).is_none()
                 {
                     dead.push((path, name));
                 }
@@ -299,9 +299,9 @@ pub(crate) fn check_desktop_entries() -> Vec<Check> {
         };
         // desktop-file-validate takes a file path, so it runs per entry.
         let validate = match &validator {
-            Some(bin) => podbox::process::run_piped(
+            Some(bin) => crate::process::run_piped(
                 &bin.to_string_lossy(),
-                &podbox::process::args(&[entry.path().to_string_lossy().to_string()]),
+                &crate::process::args(&[entry.path().to_string_lossy().to_string()]),
             )
             .ok()
             .map(|o| {
@@ -365,7 +365,7 @@ fn desktop_entry_issues(content: &str, validate: Option<&str>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use podbox::config::Config;
+    use crate::config::Config;
 
     fn base() -> Config {
         Config::parse(

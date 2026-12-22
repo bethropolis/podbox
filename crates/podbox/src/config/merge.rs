@@ -12,12 +12,12 @@
 
 /// Deep-merge `child` into `base` in place.
 pub fn merge_toml_values(base: &mut toml::Value, child: toml::Value) {
-    merge_at_path(base, child, String::new());
+    merge_at_path(base, child, "");
 }
 
 /// Recursive worker tracking the dotted path (`image.run.commands`) so
 /// ordered recipe steps can merge differently from set-like lists.
-fn merge_at_path(base: &mut toml::Value, child: toml::Value, path: String) {
+fn merge_at_path(base: &mut toml::Value, child: toml::Value, path: &str) {
     match (base, child) {
         (toml::Value::Table(base_map), toml::Value::Table(child_map)) => {
             for (k, child_v) in child_map {
@@ -30,7 +30,7 @@ fn merge_at_path(base: &mut toml::Value, child: toml::Value, path: String) {
                     format!("{path}.{k}")
                 };
                 match base_map.get_mut(&k) {
-                    Some(base_v) => merge_at_path(base_v, child_v, child_path),
+                    Some(base_v) => merge_at_path(base_v, child_v, &child_path),
                     None => {
                         base_map.insert(k, child_v);
                     }

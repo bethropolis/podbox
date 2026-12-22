@@ -18,6 +18,7 @@ use super::artifacts::{emit_context, generate_containerfile};
 use super::probe::{Action, ProbeOutcome, probe_decision, resolve_base_digest};
 use super::{OutputFormat, PublishOpts};
 
+#[derive(Clone, Copy)]
 pub(super) struct PipelineInput<'a> {
     pub(super) plan: &'a Plan,
     pub(super) definitions: &'a BTreeMap<String, Config>,

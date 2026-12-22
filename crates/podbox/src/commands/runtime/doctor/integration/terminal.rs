@@ -5,12 +5,12 @@
 
 use std::path::PathBuf;
 
-use podbox::config::Config;
+use crate::config::Config;
 
 use super::super::Check;
 
 fn is_running(name: &str) -> bool {
-    podbox::podman::query_state(name).is_ok_and(|s| s == podbox::podman::ContainerState::Running)
+    crate::podman::query_state(name).is_ok_and(|s| s == crate::podman::ContainerState::Running)
 }
 
 /// Standard host terminfo directories, in search order. `$TERMINFO` and
@@ -61,7 +61,7 @@ pub(crate) fn check_terminal(config: &Config) -> Vec<Check> {
             format!(
                 "OSC features [{}] enabled; identity vars forwarded: {}",
                 osc.join(", "),
-                podbox::protocol::TERMINAL_ENV_KEYS.join(", ")
+                crate::protocol::TERMINAL_ENV_KEYS.join(", ")
             ),
         ));
     }
@@ -102,9 +102,9 @@ fn check_terminfo(config: &Config) -> Check {
         // session would forward.
         let probe = format!("infocmp {term} >/dev/null 2>&1");
         let env_arg = format!("--env=TERM={term}");
-        return match podbox::process::run_piped(
+        return match crate::process::run_piped(
             "podman",
-            &podbox::process::args(&["exec", &env_arg, name, "sh", "-c", &probe]),
+            &crate::process::args(&["exec", &env_arg, name, "sh", "-c", &probe]),
         ) {
             Ok(output) if output.status.success() => Check::new(
                 "TERM terminfo",

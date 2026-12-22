@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 
 /// Register SIGTERM/SIGINT handlers via the shared sysutil dead-simple flag.
-fn setup_signal_handler() -> Result<Arc<AtomicBool>> {
-    Ok(crate::protocol::sysutil::install_shutdown_signal_handler())
+fn setup_signal_handler() -> Arc<AtomicBool> {
+    crate::protocol::sysutil::install_shutdown_signal_handler()
 }
 
 use crate::config::Config;
@@ -57,7 +57,7 @@ pub fn run_compositor(config: &Config, name: &str) -> Result<()> {
     drop(std::fs::remove_file(&socket_path)); // best effort: stale socket cleanup; bind below surfaces any survivor
     std::fs::create_dir_all(socket_path.parent().context("socket path has no parent")?)?;
 
-    let shutdown = setup_signal_handler()?;
+    let shutdown = setup_signal_handler();
 
     let listener = UnixListener::bind(&socket_path).with_context(|| {
         format!(
@@ -67,9 +67,9 @@ pub fn run_compositor(config: &Config, name: &str) -> Result<()> {
     })?;
 
     serve_forever(
-        listener,
+        &listener,
         &host_socket,
-        config.wayland.blocked_interfaces.clone(),
+        &config.wayland.blocked_interfaces,
         &shutdown,
         MAX_CONNECTIONS,
     )
@@ -83,9 +83,9 @@ pub fn run_compositor(config: &Config, name: &str) -> Result<()> {
 /// rate-limited log line) instead of stopping the loop: short-lived
 /// clients must not exhaust a lifetime budget.
 fn serve_forever(
-    listener: UnixListener,
+    listener: &UnixListener,
     host_socket: &Path,
-    blocked: Vec<String>,
+    blocked: &[String],
     shutdown: &AtomicBool,
     max: usize,
 ) -> Result<()> {
@@ -134,7 +134,7 @@ fn serve_forever(
             }
         };
 
-        let state = Arc::new(Mutex::new(FirewallState::new(blocked.clone())));
+        let state = Arc::new(Mutex::new(FirewallState::new(blocked.to_vec())));
         let done = Arc::new(AtomicBool::new(false));
 
         // Reserve the slot before spawning: a bridge thread that finishes
@@ -165,7 +165,7 @@ fn serve_forever(
         let done_c2h = Arc::clone(&done);
 
         std::thread::spawn(move || {
-            if let Err(e) = bridge_loop(stream, host_clone, state_c2h, &done_c2h, true) {
+            if let Err(e) = bridge_loop(&stream, &host_clone, &state_c2h, &done_c2h, true) {
                 tracing::error!("compositor: client→host bridge error: {e}");
             }
             done_c2h.store(true, Ordering::Relaxed);
@@ -179,7 +179,7 @@ fn serve_forever(
         let live_h2c = Arc::clone(&live);
 
         std::thread::spawn(move || {
-            if let Err(e) = bridge_loop(host_conn, client_clone, state_h2c, &done_h2c, false) {
+            if let Err(e) = bridge_loop(&host_conn, &client_clone, &state_h2c, &done_h2c, false) {
                 tracing::error!("compositor: host→client bridge error: {e}");
             }
             done_h2c.store(true, Ordering::Relaxed);
@@ -479,9 +479,9 @@ mod tests {
         let shutdown_serve = Arc::clone(&shutdown);
         let serve = std::thread::spawn(move || {
             super::serve_forever(
-                proxy_listener,
+                &proxy_listener,
                 &host_path,
-                vec![],
+                &[],
                 &shutdown_serve,
                 super::MAX_CONNECTIONS,
             )
@@ -571,7 +571,7 @@ mod tests {
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_serve = Arc::clone(&shutdown);
         let serve_worker = std::thread::spawn(move || {
-            super::serve_forever(proxy_listener, &host_path, vec![], &shutdown_serve, 2).unwrap();
+            super::serve_forever(&proxy_listener, &host_path, &[], &shutdown_serve, 2).unwrap();
         });
 
         let held1 = UnixStream::connect(&proxy_path).unwrap();

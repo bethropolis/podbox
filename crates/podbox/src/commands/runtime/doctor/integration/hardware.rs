@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use podbox::config::{Config, GpuMode};
-use podbox::env::HostEnv;
+use crate::config::{Config, GpuMode};
+use crate::env::HostEnv;
 
 use super::super::Check;
 

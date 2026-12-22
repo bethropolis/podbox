@@ -12,7 +12,7 @@ use std::ffi::OsString;
 
 use anyhow::Result;
 
-use podbox::process;
+use crate::process;
 
 /// `SYSLOG_IDENTIFIER` of the host socket server's journal events.
 /// Wired in `main.rs::init_tracing` for the `serve` unit via
@@ -52,7 +52,7 @@ pub fn run_events(follow: bool, since: Option<&str>, dry_run: bool) -> Result<()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join(" ");
-        podbox::ui::would(&format!("journalctl {rendered}"));
+        crate::ui::would(&format!("journalctl {rendered}"));
         return Ok(());
     }
     process::spawn_interactive_checked("journalctl", &args)

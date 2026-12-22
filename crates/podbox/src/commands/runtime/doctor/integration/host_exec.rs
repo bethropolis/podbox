@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use podbox::config::{Config, MountSpec, expand_tilde};
+use crate::config::{Config, MountSpec, expand_tilde};
 
 use super::super::Check;
 
@@ -53,7 +53,7 @@ fn guest_writable_host_paths(config: &Config) -> Vec<PathBuf> {
     }
 
     // Read-write XDG dirs are bind-mounted writable.
-    if let Ok(xdg) = podbox::xdg::resolve(&config.integration.xdg_dirs) {
+    if let Ok(xdg) = crate::xdg::resolve(&config.integration.xdg_dirs) {
         for dir in [
             &xdg.documents,
             &xdg.downloads,
@@ -203,7 +203,7 @@ pub(crate) fn check_host_exec(config: &Config) -> Vec<Check> {
 #[cfg(test)]
 mod tests {
     use super::{check_host_exec, guest_writable_host_paths};
-    use podbox::config::Config;
+    use crate::config::Config;
 
     /// An executable file at `path`, so the existence checks pass and only
     /// the writable check decides.

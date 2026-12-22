@@ -2,9 +2,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use podbox::cli::OutputFormat;
-use podbox::config::Config;
-use podbox::error::PodboxError;
+use crate::cli::OutputFormat;
+use crate::config::Config;
+use crate::error::PodboxError;
 
 /// Split `table.key.path` into segments. Empty paths and empty segments
 /// (`a..b`) are rejected; array indices (`provision[0]`) are not supported.
@@ -67,9 +67,9 @@ fn insert_value(
 /// without a hand-maintained field list.
 fn effective_value(config: &Config, segments: &[&str]) -> Option<toml::Value> {
     let dotted = segments.join(".");
-    let known = podbox::config::key_paths::config_key_paths().contains(&dotted)
-        || podbox::config::schema_defaults().contains_key(&dotted)
-        || podbox::config::schema_enums().contains_key(&dotted);
+    let known = crate::config::key_paths::config_key_paths().contains(&dotted)
+        || crate::config::schema_defaults().contains_key(&dotted)
+        || crate::config::schema_enums().contains_key(&dotted);
     if !known {
         return None;
     }
@@ -77,7 +77,7 @@ fn effective_value(config: &Config, segments: &[&str]) -> Option<toml::Value> {
     if let Some(value) = lookup(&serialized, segments) {
         return Some(value.clone());
     }
-    if let Some(value) = podbox::config::schema_defaults().get(&dotted) {
+    if let Some(value) = crate::config::schema_defaults().get(&dotted) {
         if let Ok(converted) = toml::Value::try_from(value.clone()) {
             return Some(converted);
         }
@@ -118,9 +118,9 @@ pub fn run_get(config: &Config, key: &str, output: OutputFormat) -> Result<()> {
     let found =
         effective_value(config, &segments).ok_or_else(|| anyhow::anyhow!("unknown key '{key}'"))?;
     match output {
-        OutputFormat::Ndjson => return Err(podbox::contract::bail_ndjson("config get")),
+        OutputFormat::Ndjson => return Err(crate::contract::bail_ndjson("config get")),
         OutputFormat::Json => {
-            podbox::contract::print_json(serde_json::to_value(found)?)?;
+            crate::contract::print_json(serde_json::to_value(found)?)?;
         }
         OutputFormat::Text => {
             println!("{}", render_text(&found));
@@ -165,10 +165,10 @@ pub fn run_set(
     // Reject machine formats before touching the file: `ndjson` is not a
     // supported output for `config set`, and a dry-run must not write either.
     if matches!(output, OutputFormat::Ndjson) {
-        return Err(podbox::contract::bail_ndjson("config set"));
+        return Err(crate::contract::bail_ndjson("config set"));
     }
     let segments = split_key(key)?;
-    let top_levels = podbox::config::key_paths::config_key_paths();
+    let top_levels = crate::config::key_paths::config_key_paths();
     if !top_levels
         .iter()
         .any(|path| path.split('.').next() == Some(segments[0]))
@@ -192,18 +192,18 @@ pub fn run_set(
     // round-trip cannot tell a typo from a field set to its default. Use the
     // schema's own field names instead (plus the Studio's default/enum
     // paths, which include a few untagged-enum leaves).
-    let known = podbox::config::key_paths::config_key_paths();
+    let known = crate::config::key_paths::config_key_paths();
     let known = known.contains(key)
-        || podbox::config::schema_defaults().contains_key(key)
-        || podbox::config::schema_enums().contains_key(key);
+        || crate::config::schema_defaults().contains_key(key)
+        || crate::config::schema_enums().contains_key(key);
     if !known {
         anyhow::bail!("unknown key '{key}'");
     }
 
     if dry_run {
-        podbox::ui::would(&format!("set {key} = {raw_value} in {}", path.display()));
+        crate::ui::would(&format!("set {key} = {raw_value} in {}", path.display()));
         if matches!(output, OutputFormat::Json) {
-            podbox::contract::print_json(serde_json::json!({
+            crate::contract::print_json(serde_json::json!({
                 "ok": true,
                 "key": key,
                 "rebuild_required": segments[0] == "image",
@@ -212,12 +212,12 @@ pub fn run_set(
         }
         return Ok(());
     }
-    podbox::fsutil::write_atomic(path, new_text.as_bytes())?;
+    crate::fsutil::write_atomic(path, new_text.as_bytes())?;
     let rebuild_required = segments[0] == "image";
     match output {
-        OutputFormat::Ndjson => return Err(podbox::contract::bail_ndjson("config set")),
+        OutputFormat::Ndjson => return Err(crate::contract::bail_ndjson("config set")),
         OutputFormat::Json => {
-            podbox::contract::print_json(serde_json::json!({
+            crate::contract::print_json(serde_json::json!({
                 "ok": true,
                 "key": key,
                 "rebuild_required": rebuild_required,
@@ -228,7 +228,7 @@ pub fn run_set(
         }
     }
     if rebuild_required {
-        podbox::ui::warn("image configuration changed — run `podbox build` to rebuild.");
+        crate::ui::warn("image configuration changed — run `podbox build` to rebuild.");
     }
     Ok(())
 }
@@ -240,7 +240,7 @@ pub fn run_set(
 /// (inherited fields have no source line). Prints the verdict, then fails
 /// with a report-only error when invalid so JSON mode stays one document.
 pub fn run_validate(path: &Path, output: OutputFormat) -> Result<()> {
-    use podbox::contract::{find_field_line, offset_to_line_col};
+    use crate::contract::{find_field_line, offset_to_line_col};
 
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read '{}'", path.display()))?;
@@ -298,9 +298,9 @@ pub fn run_validate(path: &Path, output: OutputFormat) -> Result<()> {
 
     let valid = errors.is_empty();
     match output {
-        OutputFormat::Ndjson => return Err(podbox::contract::bail_ndjson("config validate")),
+        OutputFormat::Ndjson => return Err(crate::contract::bail_ndjson("config validate")),
         OutputFormat::Json => {
-            podbox::contract::print_json(serde_json::json!({
+            crate::contract::print_json(serde_json::json!({
                 "valid": valid,
                 "errors": errors,
             }))?;

@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::config::{Config, DotfilesCloneOn};
+use crate::env::HostEnv;
 use anyhow::{Context, Result};
-use podbox::config::{Config, DotfilesCloneOn};
-use podbox::env::HostEnv;
 
 struct DotfilesPaths {
     host_target: PathBuf,
@@ -19,9 +19,9 @@ fn target_relative(target: &str) -> &str {
     }
 }
 
-fn paths(config: &Config, env: &HostEnv) -> Result<Option<DotfilesPaths>> {
+fn paths(config: &Config, env: &HostEnv) -> Option<DotfilesPaths> {
     let Some(dotfiles) = &config.dotfiles else {
-        return Ok(None);
+        return None;
     };
     let relative = target_relative(&dotfiles.target);
     let host_target = config.container.home.join(relative);
@@ -30,11 +30,11 @@ fn paths(config: &Config, env: &HostEnv) -> Result<Option<DotfilesPaths>> {
         .join(relative)
         .to_string_lossy()
         .into_owned();
-    Ok(Some(DotfilesPaths {
+    Some(DotfilesPaths {
         host_target,
         guest_home,
         guest_target,
-    }))
+    })
 }
 
 fn run_host(command: &mut Command, description: &str) -> Result<()> {
@@ -63,7 +63,7 @@ pub fn stage(config: &Config, env: &HostEnv, dry_run: bool) -> Result<()> {
     let Some(dotfiles) = &config.dotfiles else {
         return Ok(());
     };
-    let Some(paths) = paths(config, env)? else {
+    let Some(paths) = paths(config, env) else {
         return Ok(());
     };
 
@@ -90,7 +90,7 @@ pub fn stage(config: &Config, env: &HostEnv, dry_run: bool) -> Result<()> {
 
     std::fs::create_dir_all(&config.container.home)?;
     if let Some(source) = dotfiles.source.strip_prefix("host:") {
-        let source = podbox::config::expand_tilde(source);
+        let source = crate::config::expand_tilde(source);
         if !source.is_dir() {
             anyhow::bail!(
                 "dotfiles host source '{}' is not a directory",
@@ -175,10 +175,10 @@ fn guest_exec(
         ("PODBOX_DISTRO", distro(config)),
         ("PODBOX_HOME", format!("/home/{}", env.username)),
     ];
-    if podbox::profiles::find(&config.image.name).is_some() {
+    if crate::profiles::find(&config.image.name).is_some() {
         variables.push(("PODBOX_PROFILE", config.image.name.clone()));
     }
-    if let Some(paths) = paths(config, env)? {
+    if let Some(paths) = paths(config, env) {
         variables.push(("PODBOX_DOTFILES_DIR", paths.guest_target));
     }
     for (key, value) in variables {
@@ -202,7 +202,7 @@ pub fn provision(config: &Config, env: &HostEnv, dry_run: bool) -> Result<()> {
     let Some(dotfiles) = &config.dotfiles else {
         return Ok(());
     };
-    let path = paths(config, env)?.context("dotfiles paths are unavailable")?;
+    let path = paths(config, env).context("dotfiles paths are unavailable")?;
     if !source_is_host(&dotfiles.source) && dotfiles.clone_on == DotfilesCloneOn::Container {
         let guest_target_exists = path.host_target.join(".git").is_dir();
         if guest_target_exists {
@@ -264,7 +264,7 @@ pub fn provision(config: &Config, env: &HostEnv, dry_run: bool) -> Result<()> {
     if dry_run {
         println!("touch {}/.podbox-dotfiles.done", path.guest_home);
     } else {
-        podbox::fsutil::write_atomic(
+        crate::fsutil::write_atomic(
             &config.container.home.join(".podbox-dotfiles.done"),
             b"done\n",
         )
@@ -309,7 +309,7 @@ pub fn status(config: &Config, env: &HostEnv) -> Result<()> {
             config.container.name
         );
     };
-    let path = paths(config, env)?.context("dotfiles paths are unavailable")?;
+    let path = paths(config, env).context("dotfiles paths are unavailable")?;
     let stamp = config.container.home.join(".podbox-dotfiles.done");
     println!("Container: {}", config.container.name);
     println!("Source: {}", dotfiles.source);
@@ -317,10 +317,10 @@ pub fn status(config: &Config, env: &HostEnv) -> Result<()> {
     println!("Files present: {}", path.host_target.is_dir());
     println!("Provisioned: {}", stamp.is_file());
     if path.host_target.join(".git").is_dir() {
-        let mut argv = podbox::process::args(&["-C"]);
+        let mut argv = crate::process::args(&["-C"]);
         argv.push(path.host_target.as_os_str().to_owned());
-        argv.extend(podbox::process::args(&["status", "--short", "--branch"]));
-        let output = podbox::process::run_piped("git", &argv)
+        argv.extend(crate::process::args(&["status", "--short", "--branch"]));
+        let output = crate::process::run_piped("git", &argv)
             .context("checking dotfiles repository status")?;
         if output.status.success() {
             print!("{}", String::from_utf8_lossy(&output.stdout));

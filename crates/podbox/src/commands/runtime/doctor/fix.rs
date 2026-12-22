@@ -11,14 +11,14 @@ use anyhow::Result;
 /// and a declined prompt skip the fix rather than erroring. `assume_yes`
 /// comes from `doctor --yes`.
 pub(crate) fn confirm_fix(action: &str, assume_yes: bool) -> bool {
-    let ctx = podbox::ui::Ctx::new(assume_yes, false, false);
-    podbox::ui::confirm(&ctx, &format!("Fix: {action}"), false).is_ok()
+    let ctx = crate::ui::Ctx::new(assume_yes, false, false);
+    crate::ui::confirm(&ctx, &format!("Fix: {action}"), false).is_ok()
 }
 
 /// Enable lingering for `user` so autostart units run at boot.
 pub(crate) fn enable_linger(user: &str) -> Result<()> {
-    let args = podbox::process::args(&["enable-linger", user]);
-    podbox::process::run_checked("loginctl", &args)?;
+    let args = crate::process::args(&["enable-linger", user]);
+    crate::process::run_checked("loginctl", &args)?;
     Ok(())
 }
 
@@ -32,7 +32,7 @@ pub(crate) fn rewrite_memory_raw(path: &Path, suggested: &str) -> Result<()> {
         .and_then(toml_edit::Item::as_table_mut)
         .ok_or_else(|| anyhow::anyhow!("container table not found in {}", path.display()))?;
     container.insert("memory", toml_edit::value(suggested));
-    podbox::fsutil::write_atomic(path, doc.to_string().as_bytes())?;
+    crate::fsutil::write_atomic(path, doc.to_string().as_bytes())?;
     Ok(())
 }
 
@@ -50,13 +50,13 @@ pub fn try_fix_bare_memory_for_target(
     }
     let Some(name) = target_name
         .map(|n| n.to_string())
-        .or_else(podbox::config::read_active_context)
+        .or_else(crate::config::read_active_context)
     else {
         return Ok(false);
     };
     let Some(path) = config_path
         .map(Path::to_path_buf)
-        .or_else(|| podbox::config::find_by_runtime_or_stem(&name))
+        .or_else(|| crate::config::find_by_runtime_or_stem(&name))
     else {
         return Ok(false);
     };
@@ -72,7 +72,7 @@ pub fn try_fix_bare_memory_for_target(
         return Ok(false);
     };
     let mem = mem_raw.trim().to_string();
-    if !podbox::config::validation::is_bare_memory_digits(&mem) {
+    if !crate::config::validation::is_bare_memory_digits(&mem) {
         return Ok(false);
     }
     let suggested = format!("{mem}G");
@@ -97,14 +97,14 @@ pub(crate) fn fix_wayland_socket_ownership(socket: &Path) -> Result<()> {
 
     let socket_str = socket.to_string_lossy();
     let runtime_str = runtime_dir.to_string_lossy();
-    let args = podbox::process::args(&[
+    let args = crate::process::args(&[
         "unshare",
         "chown",
         "0:0",
         socket_str.as_ref(),
         runtime_str.as_ref(),
     ]);
-    let output = podbox::process::run_piped("podman", &args)
+    let output = crate::process::run_piped("podman", &args)
         .map_err(|e| anyhow::anyhow!("Failed to run podman unshare: {e}"))?;
 
     if !output.status.success() {

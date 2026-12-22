@@ -3,14 +3,14 @@
 //! Positional-name classification, the leading-name promotion for
 //! `exec`/`run`, and a few small multi-branch command flows. Config
 //! resolution itself lives in `resolve`; the dispatch in `dispatch`. Items
-//! here are `pub(crate)` because only the binary crate consumes them.
+//! here are `pub(crate)` because only the crate's CLI consumes them.
 //
 use anyhow::{Context, Result};
 
-use podbox::cli::Command;
-use podbox::config::Config;
-use podbox::editor;
-use podbox::error::PodboxError;
+use crate::cli::Command;
+use crate::config::Config;
+use crate::editor;
+use crate::error::PodboxError;
 
 use crate::commands;
 
@@ -30,9 +30,9 @@ pub(crate) fn extract_positional_name(cmd: &Command) -> Option<String> {
         Command::Update(args) => args.name.clone(),
         Command::Diff(args) => args.name.clone(),
         Command::Snapshot(args) => match &args.snapshot_cmd {
-            podbox::cli::SnapshotCommand::Create(create) => create.name.clone(),
-            podbox::cli::SnapshotCommand::List(list) => list.name.clone(),
-            podbox::cli::SnapshotCommand::Prune(prune) => prune.name.clone(),
+            crate::cli::SnapshotCommand::Create(create) => create.name.clone(),
+            crate::cli::SnapshotCommand::List(list) => list.name.clone(),
+            crate::cli::SnapshotCommand::Prune(prune) => prune.name.clone(),
         },
         Command::Restore(args) => args.name.clone(),
         Command::Rollback(args) => args.name.clone(),
@@ -51,15 +51,15 @@ pub(crate) fn extract_positional_name(cmd: &Command) -> Option<String> {
         Command::Serve(args) => Some(args.name.clone()),
         Command::Compositor(args) => Some(args.name.clone()),
         Command::Dotfiles(args) => match &args.dotfiles_cmd {
-            podbox::cli::DotfilesCommand::Sync(sync) => sync.name.clone(),
-            podbox::cli::DotfilesCommand::Status(status) => status.name.clone(),
+            crate::cli::DotfilesCommand::Sync(sync) => sync.name.clone(),
+            crate::cli::DotfilesCommand::Status(status) => status.name.clone(),
         },
         Command::Provision(args) => match &args.provision_cmd {
-            podbox::cli::ProvisionCommand::Sync(sync) => sync.name.clone(),
-            podbox::cli::ProvisionCommand::Status(status) => status.name.clone(),
+            crate::cli::ProvisionCommand::Sync(sync) => sync.name.clone(),
+            crate::cli::ProvisionCommand::Status(status) => status.name.clone(),
         },
         Command::Config(args) => match &args.config_cmd {
-            podbox::cli::ConfigCommand::Validate(validate) => validate.name.clone(),
+            crate::cli::ConfigCommand::Validate(validate) => validate.name.clone(),
             _ => None,
         },
         _ => None,
@@ -70,7 +70,7 @@ pub(crate) fn extract_positional_name(cmd: &Command) -> Option<String> {
 /// is a managed container. Used to disambiguate the optional leading
 /// container name on `exec` / `run`.
 fn is_known_config(name: &str) -> bool {
-    !name.is_empty() && podbox::config::find_config_path(name).is_some()
+    !name.is_empty() && crate::config::find_config_path(name).is_some()
 }
 
 /// Promote an optional leading container name on `exec` / `run`, matching
@@ -111,7 +111,7 @@ fn hash_image_section(path: &std::path::Path) -> Result<String> {
 }
 
 pub(crate) fn run_snapshot_command(
-    cmd: &podbox::cli::SnapshotCommand,
+    cmd: &crate::cli::SnapshotCommand,
     config: &Config,
     resolved_name: &str,
     dry_run: bool,
@@ -121,36 +121,36 @@ pub(crate) fn run_snapshot_command(
     // file name that differs from `container.name`.
     let name = resolved_name;
     match cmd {
-        podbox::cli::SnapshotCommand::Create(args) => {
+        crate::cli::SnapshotCommand::Create(args) => {
             commands::lifecycle::run_snapshot(config, name, args.tag.as_deref(), dry_run)?;
         }
-        podbox::cli::SnapshotCommand::List(args) => {
+        crate::cli::SnapshotCommand::List(args) => {
             commands::lifecycle::run_snapshot_list(name, args.output.into())?;
         }
-        podbox::cli::SnapshotCommand::Prune(args) => {
+        crate::cli::SnapshotCommand::Prune(args) => {
             commands::lifecycle::run_snapshot_prune(name, args.keep, dry_run, args.yes)?;
         }
     }
     Ok(())
 }
 
-pub(crate) fn run_profile_command(cmd: &podbox::cli::ProfileCommand, dry_run: bool) -> Result<()> {
+pub(crate) fn run_profile_command(cmd: &crate::cli::ProfileCommand, dry_run: bool) -> Result<()> {
     match cmd {
-        podbox::cli::ProfileCommand::List => {
-            let list = podbox::profiles::all();
+        crate::cli::ProfileCommand::List => {
+            let list = crate::profiles::all();
             println!("{:<10} {:<15} DESCRIPTION", "PROFILE", "LABEL");
             println!("{}", "─".repeat(70));
             for p in &list {
                 println!("{:<10} {:<15} {}", p.name, p.label, p.description);
             }
         }
-        podbox::cli::ProfileCommand::Show(args) => {
-            let p = podbox::profiles::find(&args.name)
+        crate::cli::ProfileCommand::Show(args) => {
+            let p = crate::profiles::find(&args.name)
                 .ok_or_else(|| anyhow::anyhow!("Profile '{}' not found", args.name))?;
             println!("{}", p.toml);
         }
-        podbox::cli::ProfileCommand::Export(args) => {
-            let p = podbox::profiles::find(&args.name)
+        crate::cli::ProfileCommand::Export(args) => {
+            let p = crate::profiles::find(&args.name)
                 .ok_or_else(|| anyhow::anyhow!("Profile '{}' not found", args.name))?;
             if let Some(path) = &args.output {
                 std::fs::write(path, &p.toml)
@@ -160,7 +160,7 @@ pub(crate) fn run_profile_command(cmd: &podbox::cli::ProfileCommand, dry_run: bo
                 print!("{}", p.toml);
             }
         }
-        podbox::cli::ProfileCommand::Import(args) => {
+        crate::cli::ProfileCommand::Import(args) => {
             // Import stages and, with `--force`, deletes the target first. Both
             // are real writes; `stage_import` honors dry_run, but the delete
             // below does not, so `--force` under dry-run would lose the profile.
@@ -178,7 +178,7 @@ pub(crate) fn run_profile_command(cmd: &podbox::cli::ProfileCommand, dry_run: bo
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_default()
                 });
-                let target = podbox::config::profiles_dir().join(format!("{stem}.toml"));
+                let target = crate::config::profiles_dir().join(format!("{stem}.toml"));
                 if target.is_file() {
                     std::fs::remove_file(&target)?;
                 }
@@ -211,8 +211,8 @@ pub(crate) fn run_edit(dry_run: bool, container: Option<&str>, rebuild_after: bo
         println!("Image config changed.");
         if rebuild_after {
             let config = Config::load(&config_path)?;
-            let env = podbox::env::resolve()?;
-            let xdg = podbox::xdg::resolve(&config.integration.xdg_dirs)?;
+            let env = crate::env::resolve()?;
+            let xdg = crate::xdg::resolve(&config.integration.xdg_dirs)?;
             commands::lifecycle::run_build(
                 &config,
                 &env,
@@ -220,15 +220,15 @@ pub(crate) fn run_edit(dry_run: bool, container: Option<&str>, rebuild_after: bo
                 false,
                 false,
                 false,
-                podbox::cli::OutputFormat::Text,
+                crate::cli::OutputFormat::Text,
             )?;
-        } else if podbox::codegen::distros::is_tty() {
-            let ctx = podbox::ui::Ctx::new(false, false, dry_run);
-            match podbox::ui::confirm(&ctx, "Rebuild now?", true) {
+        } else if crate::codegen::distros::is_tty() {
+            let ctx = crate::ui::Ctx::new(false, false, dry_run);
+            match crate::ui::confirm(&ctx, "Rebuild now?", true) {
                 Ok(()) => {
                     let config = Config::load(&config_path)?;
-                    let env = podbox::env::resolve()?;
-                    let xdg = podbox::xdg::resolve(&config.integration.xdg_dirs)?;
+                    let env = crate::env::resolve()?;
+                    let xdg = crate::xdg::resolve(&config.integration.xdg_dirs)?;
                     commands::lifecycle::run_build(
                         &config,
                         &env,
@@ -236,7 +236,7 @@ pub(crate) fn run_edit(dry_run: bool, container: Option<&str>, rebuild_after: bo
                         false,
                         false,
                         false,
-                        podbox::cli::OutputFormat::Text,
+                        crate::cli::OutputFormat::Text,
                     )?;
                 }
                 Err(PodboxError::ConfirmationRequired) => {

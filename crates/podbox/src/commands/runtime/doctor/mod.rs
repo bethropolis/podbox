@@ -17,9 +17,9 @@ use anyhow::Result;
 use owo_colors::{OwoColorize, Stream};
 use serde::Serialize;
 
-use podbox::cli::OutputFormat;
-use podbox::config::Config;
-use podbox::env::HostEnv;
+use crate::cli::OutputFormat;
+use crate::config::Config;
+use crate::env::HostEnv;
 
 /// One collected check result. Collectors in the submodules return these;
 /// [`run_doctor`] assigns the group and tallies pass/fail via `check!`.
@@ -135,7 +135,7 @@ pub fn run_doctor(
 
     match output {
         OutputFormat::Json => {
-            podbox::contract::print_json(serde_json::json!({
+            crate::contract::print_json(serde_json::json!({
                 "checks": entries,
                 "summary": {
                     "passes": passes,
@@ -144,10 +144,10 @@ pub fn run_doctor(
                 }
             }))?;
         }
-        OutputFormat::Ndjson => return Err(podbox::contract::bail_ndjson("doctor")),
+        OutputFormat::Ndjson => return Err(crate::contract::bail_ndjson("doctor")),
         OutputFormat::Text => {
             // Header: which container this run is for, with active hint on default run.
-            let active = podbox::config::read_active_context();
+            let active = crate::config::read_active_context();
             let is_active = active.as_deref() == Some(config.container.name.as_str());
             if is_active {
                 println!(
@@ -186,7 +186,7 @@ pub fn run_doctor(
     }
 
     if failures > 0 {
-        Err(podbox::error::PodboxError::ChecksFailed(failures).into())
+        Err(crate::error::PodboxError::ChecksFailed(failures).into())
     } else {
         Ok(())
     }

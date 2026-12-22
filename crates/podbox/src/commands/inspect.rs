@@ -1,11 +1,11 @@
 use anyhow::Result;
 use serde_json::json;
 
-use podbox::cli::OutputFormat;
-use podbox::codegen::quadlet;
-use podbox::config::{Config, ImageSource};
-use podbox::env::HostEnv;
-use podbox::xdg::ResolvedXdgDirs;
+use crate::cli::OutputFormat;
+use crate::codegen::quadlet;
+use crate::config::{Config, ImageSource};
+use crate::env::HostEnv;
+use crate::xdg::ResolvedXdgDirs;
 
 /// Inspect container config, Quadlet, or computed env.
 #[expect(
@@ -35,8 +35,7 @@ pub fn run_inspect(
                 let q = quadlet::generate_container(config, env, xdg);
                 let s = quadlet::generate_socket(config);
                 let x11 = if config.integration.x11 {
-                    let deps =
-                        podbox::quadlet_install::preflight::resolve_x11_dependencies(config)?;
+                    let deps = crate::quadlet_install::preflight::resolve_x11_dependencies(config)?;
                     let display = env.wayland_display.as_deref().ok_or_else(|| {
                         anyhow::anyhow!("x11 requires an active WAYLAND_DISPLAY on the host")
                     })?;
@@ -100,11 +99,11 @@ pub fn run_inspect(
             }
             out.insert(
                 "schema".into(),
-                serde_json::Value::from(podbox::contract::CONTRACT_SCHEMA),
+                serde_json::Value::from(crate::contract::CONTRACT_SCHEMA),
             );
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
-        OutputFormat::Ndjson => return Err(podbox::contract::bail_ndjson("inspect")),
+        OutputFormat::Ndjson => return Err(crate::contract::bail_ndjson("inspect")),
         OutputFormat::Text => {
             if all || show_config {
                 println!("--- Config ---");
@@ -120,8 +119,7 @@ pub fn run_inspect(
                 let s = quadlet::generate_socket(config);
                 println!("{s}");
                 if config.integration.x11 {
-                    let deps =
-                        podbox::quadlet_install::preflight::resolve_x11_dependencies(config)?;
+                    let deps = crate::quadlet_install::preflight::resolve_x11_dependencies(config)?;
                     let display = env.wayland_display.as_deref().ok_or_else(|| {
                         anyhow::anyhow!("x11 requires an active WAYLAND_DISPLAY on the host")
                     })?;

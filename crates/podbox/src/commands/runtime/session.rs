@@ -2,8 +2,8 @@
 
 use anyhow::Result;
 
-use podbox::codegen::distros;
-use podbox::process::PodmanExec;
+use crate::codegen::distros;
+use crate::process::PodmanExec;
 
 use super::context::{RunContext, resolve_container_workdir};
 use super::{git_bridge, watchdog};
@@ -14,7 +14,7 @@ pub(in crate::commands) use args::args_to_string;
 use args::{append_env_args, append_forwarded_env, append_terminal_env, apply_user_path};
 
 /// Enter a shell inside the container.
-pub fn run_shell_enter(ctx: RunContext<'_>, here: bool) -> Result<()> {
+pub(crate) fn run_shell_enter(ctx: RunContext<'_>, here: bool) -> Result<()> {
     let RunContext {
         env,
         config,
@@ -49,12 +49,17 @@ pub fn run_shell_enter(ctx: RunContext<'_>, here: bool) -> Result<()> {
     apply_user_path(name, &mut exec);
     git_bridge::prepare(ctx, &env.username, here.then_some(&workdir), &mut exec);
     watchdog::spawn_stdin_watchdog();
-    let err = podbox::process::exec_replace("podman", &exec.to_argv());
+    let err = crate::process::exec_replace("podman", &exec.to_argv());
     Err(err)
 }
 
 /// Execute an arbitrary command inside the container.
-pub fn run_exec(ctx: RunContext<'_>, cmd_args: &[String], root: bool, here: bool) -> Result<()> {
+pub(crate) fn run_exec(
+    ctx: RunContext<'_>,
+    cmd_args: &[String],
+    root: bool,
+    here: bool,
+) -> Result<()> {
     let RunContext {
         env,
         config,
@@ -111,12 +116,12 @@ pub fn run_exec(ctx: RunContext<'_>, cmd_args: &[String], root: bool, here: bool
         &mut exec,
     );
     watchdog::spawn_stdin_watchdog();
-    let err = podbox::process::exec_replace("podman", &exec.to_argv());
+    let err = crate::process::exec_replace("podman", &exec.to_argv());
     Err(err)
 }
 
 /// Run an app in the background inside the container.
-pub fn run_run(ctx: RunContext<'_>, app: &str, app_args: &[String]) -> Result<()> {
+pub(crate) fn run_run(ctx: RunContext<'_>, app: &str, app_args: &[String]) -> Result<()> {
     let RunContext {
         env,
         name,
@@ -146,5 +151,5 @@ pub fn run_run(ctx: RunContext<'_>, app: &str, app_args: &[String]) -> Result<()
     // readable once the box is running.
     apply_user_path(name, &mut exec);
     git_bridge::prepare(ctx, &env.username, None, &mut exec);
-    podbox::process::spawn_interactive_checked("podman", &exec.to_argv())
+    crate::process::spawn_interactive_checked("podman", &exec.to_argv())
 }

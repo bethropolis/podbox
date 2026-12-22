@@ -13,11 +13,11 @@
 
 use std::path::PathBuf;
 
-use podbox::cli::{Cli, Command};
-use podbox::config::project::ConfigOrigin;
-use podbox::config::{self, Config};
-use podbox::error::PodboxError;
-use podbox::ui;
+use crate::cli::{Cli, Command};
+use crate::config::project::ConfigOrigin;
+use crate::config::{self, Config};
+use crate::error::PodboxError;
+use crate::ui;
 
 /// Why the chain refused to produce a definition.
 #[derive(Debug)]
@@ -231,7 +231,7 @@ pub(crate) fn resolve_config_path(
             Ok(path)
         }
         AutoChoice::Many(many) => {
-            if podbox::codegen::distros::is_tty() {
+            if crate::codegen::distros::is_tty() {
                 trace_resolve(ResolveStep::Prompt, &format!("{} configs", many.len()));
                 let selection = config::select_config_interactive(&many, "Select container")
                     .map_err(ConfigResolveError::Report)?;
@@ -345,7 +345,7 @@ fn stamp_origin(
     }
     if strict
         && config.project.effective_mount(config.project_origin)
-            == podbox::config::types::project::ProjectMount::SamePath
+            == crate::config::types::project::ProjectMount::SamePath
         && let Some(root) = &config.project_root
     {
         config::project::check_same_path_allowed(root).map_err(|err| {
@@ -393,7 +393,7 @@ fn load_resolved(
 /// raw typed error.
 pub(crate) fn resolve_config(
     cli: &Cli,
-    target_name: Option<String>,
+    target_name: Option<&str>,
 ) -> std::result::Result<(Config, String), ConfigResolveError> {
     let (config, name, _) = resolve_config_with_origin(cli, target_name)?;
     Ok((config, name))
@@ -403,7 +403,7 @@ pub(crate) fn resolve_config(
 /// in dispatch needs the origin, and codegen reads the stamped fields.
 pub(crate) fn resolve_config_with_origin(
     cli: &Cli,
-    target_name: Option<String>,
+    target_name: Option<&str>,
 ) -> std::result::Result<(Config, String, ConfigOrigin), ConfigResolveError> {
     let (path, origin, hint) = resolve_origin_path(cli, target_name)?;
     let mut config = load_resolved(&path, &origin, false, hint)?;
@@ -418,7 +418,7 @@ pub(crate) fn resolve_config_with_origin(
 /// some other box), otherwise the lookup chain.
 fn resolve_origin_path(
     cli: &Cli,
-    target_name: Option<String>,
+    target_name: Option<&str>,
 ) -> std::result::Result<(std::path::PathBuf, ConfigOrigin, bool), ConfigResolveError> {
     match &cli.global.config {
         Some(path) => {
@@ -447,7 +447,7 @@ fn resolve_origin_path(
 /// still be deleted. Structural failures refuse exactly as before.
 pub(crate) fn resolve_config_lenient(
     cli: &Cli,
-    target_name: Option<String>,
+    target_name: Option<&str>,
 ) -> std::result::Result<(Config, String), ConfigResolveError> {
     let (path, origin, hint) = resolve_origin_path(cli, target_name)?;
     let config = load_resolved(&path, &origin, true, hint)?;
@@ -460,17 +460,17 @@ pub(crate) fn resolve_config_lenient(
 /// lenient loaders share this.
 fn lookup_path_with_wizard(
     cli: &Cli,
-    target_name: Option<String>,
+    target_name: Option<&str>,
 ) -> std::result::Result<PathBuf, ConfigResolveError> {
     let mut retried_after_wizard = false;
     loop {
-        match resolve_config_path(target_name.as_deref()) {
+        match resolve_config_path(target_name) {
             Ok(path) => return Ok(path),
             Err(err @ ConfigResolveError::NotFound) if !retried_after_wizard => {
                 // No configs at all — welcome the user and offer the wizard
                 // (TTY only; scripts get the typed refusal instead of a
                 // prompt they could never answer).
-                if !podbox::codegen::distros::is_tty() {
+                if !crate::codegen::distros::is_tty() {
                     return Err(ConfigResolveError::Report(anyhow::anyhow!(
                         "No container configs found.\n\n\
                          Hint: Run `podbox init -i` to create one interactively, or\n\
@@ -536,17 +536,17 @@ fn apply_image_labels(cmd: &Command, config: &mut Config) {
         return;
     }
     let local_tag = config.local_image_tag();
-    if let Ok(true) = podbox::podman::image_exists(&local_tag)
-        && let Ok(labels) = podbox::labels::fetch(&local_tag)
+    if let Ok(true) = crate::podman::image_exists(&local_tag)
+        && let Ok(labels) = crate::labels::fetch(&local_tag)
     {
-        podbox::labels::apply_defaults(config, &labels);
+        crate::labels::apply_defaults(config, &labels);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::ConfigResolveError;
-    use podbox::error::PodboxError;
+    use crate::error::PodboxError;
 
     fn invalid_validation(details: &str) -> ConfigResolveError {
         invalid_validation_hint(details, true)

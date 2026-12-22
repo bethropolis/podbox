@@ -1,11 +1,11 @@
 use anyhow::Result;
 
 use super::super::handlers;
-use podbox::cli::{
+use crate::cli::{
     CacheCommand, Cli, Command, ConfigCommand, DotfilesCommand, ExportCommand, OutputFormat,
     ProfileCommand, ProvisionCommand, SnapshotCommand,
 };
-use podbox::config;
+use crate::config;
 
 /// How a command reaches its definition.
 #[derive(Debug)]
@@ -236,7 +236,7 @@ pub(crate) fn command_output_format(cmd: &Command) -> Option<OutputFormat> {
 
 /// Reject unsafe names before any command touches the filesystem or podman.
 pub(crate) fn validate_cli_names(cli: &Cli) -> Result<()> {
-    use podbox::config::validate_container_name as check;
+    use crate::config::validate_container_name as check;
 
     if let Some(name) = &cli.global.container {
         check("container", name)?;
@@ -294,7 +294,7 @@ pub(crate) fn validate_cli_names(cli: &Cli) -> Result<()> {
         && args.list
         && cli.global.dry_run
     {
-        return Err(podbox::error::PodboxError::InvalidOptionValue {
+        return Err(crate::error::PodboxError::InvalidOptionValue {
             option: "--list",
             value: "with --dry-run".to_string(),
             expected: "either --list or --dry-run, not both",

@@ -30,17 +30,18 @@ pub(super) fn emit_context(
     let dir = tempfile::Builder::new()
         .prefix("podbox-publish-")
         .tempdir()
-        .map_err(publish_build_failed)?;
+        .map_err(|error| publish_build_failed(&error))?;
     let path = dir.path().join(name);
-    std::fs::write(&path, containerfile).map_err(publish_build_failed)?;
-    std::fs::write(dir.path().join("podbox-guest"), guest).map_err(publish_build_failed)?;
+    std::fs::write(&path, containerfile).map_err(|error| publish_build_failed(&error))?;
+    std::fs::write(dir.path().join("podbox-guest"), guest)
+        .map_err(|error| publish_build_failed(&error))?;
     Ok(BuildContext {
         dir,
         containerfile: path,
     })
 }
 
-fn publish_build_failed(error: std::io::Error) -> PodboxError {
+fn publish_build_failed(error: &std::io::Error) -> PodboxError {
     PodboxError::PublishBuildFailed {
         key: "unknown".into(),
         details: error.to_string(),

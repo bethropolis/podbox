@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use podbox::config;
+use crate::config;
 
 /// Set or show the active context.
 pub fn run_use(name: Option<String>, clear: bool, dry_run: bool) -> Result<()> {

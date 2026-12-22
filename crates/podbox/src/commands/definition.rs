@@ -1,8 +1,8 @@
 use anyhow::Result;
 
-use podbox::cli::Shell;
-use podbox::config;
-use podbox::error::PodboxError;
+use crate::cli::Shell;
+use crate::config;
+use crate::error::PodboxError;
 
 /// Print the definition file that would be used for the given container.
 ///
@@ -34,7 +34,7 @@ pub fn run_find_definition(name: Option<&str>) -> Result<()> {
 
 /// Generate shell completions from the Usage-RS declaration.
 pub fn run_completions(shell: Shell, abbrs: bool) -> Result<()> {
-    print!("{}", podbox::cli::Cli::completion_script(shell.into()));
+    print!("{}", crate::cli::Cli::completion_script(shell.into()));
     print_fish_abbrevs(shell, abbrs);
     Ok(())
 }

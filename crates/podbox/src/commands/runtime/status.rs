@@ -2,18 +2,18 @@
 //!
 //! Extracted from `runtime.rs` with the rest of the status surface.
 
-use podbox::config::Config;
-use podbox::podman::query_state;
+use crate::config::Config;
+use crate::podman::query_state;
 
 /// Quadlet installed for `name`? Used to explain an `unbuilt` container.
 fn quadlet_installed(name: &str) -> bool {
-    podbox::quadlet_install::is_installed(name)
+    crate::quadlet_install::is_installed(name)
 }
 
 /// PSI pressure as `podbox stats` renders it: `null` when neither line
 /// carried a value, else `{some, full}` levels with `null` fields.
-fn pressure_json(pressure: &podbox::stats::Pressure) -> serde_json::Value {
-    let level = |level: &podbox::stats::PressureLevel| {
+fn pressure_json(pressure: &crate::stats::Pressure) -> serde_json::Value {
+    let level = |level: &crate::stats::PressureLevel| {
         serde_json::json!({
             "avg10": level.avg10,
             "avg60": level.avg60,
@@ -21,7 +21,7 @@ fn pressure_json(pressure: &podbox::stats::Pressure) -> serde_json::Value {
             "total_usec": level.total_usec,
         })
     };
-    let any = |level: &podbox::stats::PressureLevel| {
+    let any = |level: &crate::stats::PressureLevel| {
         level.avg10.is_some()
             || level.avg60.is_some()
             || level.avg300.is_some()
@@ -41,9 +41,9 @@ fn pressure_json(pressure: &podbox::stats::Pressure) -> serde_json::Value {
 /// (`"podman"`), then to all-nulls (`"none"`). Only called for a
 /// running container, mirroring the legacy keys' gating.
 fn structured_stats(name: &str) -> serde_json::Value {
-    let empty_pressure = podbox::stats::Pressure::default();
-    if let Some(dir) = podbox::podman::cgroup_path(name) {
-        let s = podbox::stats::read_sample(&dir);
+    let empty_pressure = crate::stats::Pressure::default();
+    if let Some(dir) = crate::podman::cgroup_path(name) {
+        let s = crate::stats::read_sample(&dir);
         return serde_json::json!({
             "name": name,
             "cpu_percent": serde_json::Value::Null,
@@ -64,7 +64,7 @@ fn structured_stats(name: &str) -> serde_json::Value {
             "source": "cgroup",
         });
     }
-    if let Some(stats) = podbox::podman::stats_sample(name) {
+    if let Some(stats) = crate::podman::stats_sample(name) {
         return serde_json::json!({
             "name": name,
             "cpu_percent": stats.cpu_percent,
@@ -111,12 +111,12 @@ pub fn run_status(
     config: &Config,
     name: &str,
     dry_run: bool,
-    output: podbox::cli::OutputFormat,
+    output: crate::cli::OutputFormat,
 ) -> anyhow::Result<()> {
-    if matches!(output, podbox::cli::OutputFormat::Ndjson) {
-        return Err(podbox::contract::bail_ndjson("status"));
+    if matches!(output, crate::cli::OutputFormat::Ndjson) {
+        return Err(crate::contract::bail_ndjson("status"));
     }
-    if matches!(output, podbox::cli::OutputFormat::Json) {
+    if matches!(output, crate::cli::OutputFormat::Json) {
         let state = query_state(name)?;
         // Canonical vocabulary shared with `podbox list --output json`:
         // running | stopped | failed | unbuilt. `installed` always answers
@@ -128,13 +128,13 @@ pub fn run_status(
         obj.insert("status".into(), serde_json::json!(status));
         obj.insert("installed".into(), serde_json::json!(installed));
         let base_image = match config.image.source() {
-            podbox::config::ImageSource::Build { base } => base.clone(),
-            podbox::config::ImageSource::Prebuilt { ref_str } => ref_str.clone(),
+            crate::config::ImageSource::Build { base } => base.clone(),
+            crate::config::ImageSource::Prebuilt { ref_str } => ref_str.clone(),
         };
         obj.insert("base_image".into(), serde_json::json!(base_image));
         // Additive: a registry-backed project box names its project here;
         // profile boxes omit the key entirely (payload shape unchanged).
-        if let Some(entry) = podbox::config::project::project_registry_entry(name) {
+        if let Some(entry) = crate::config::project::project_registry_entry(name) {
             let orphaned = !std::path::Path::new(&entry.file).is_file()
                 || !std::path::Path::new(&entry.root).is_dir();
             obj.insert(
@@ -148,11 +148,11 @@ pub fn run_status(
         }
         // Optional enrichment: present when readable, absent otherwise, so
         // a client needs one call instead of four.
-        if let Some(started) = podbox::podman::started_at(name) {
+        if let Some(started) = crate::podman::started_at(name) {
             obj.insert("started_at".into(), serde_json::json!(started));
         }
         if status == "running" {
-            if let Some(stats) = podbox::podman::stats_sample(name) {
+            if let Some(stats) = crate::podman::stats_sample(name) {
                 obj.insert("cpu_percent".into(), serde_json::json!(stats.cpu_percent));
                 obj.insert("memory_bytes".into(), serde_json::json!(stats.memory_bytes));
                 obj.insert(
@@ -168,7 +168,7 @@ pub fn run_status(
             // `source: "none"` when neither source could answer.
             obj.insert("stats".into(), structured_stats(name));
         }
-        podbox::contract::print_json(serde_json::Value::Object(obj))?;
+        crate::contract::print_json(serde_json::Value::Object(obj))?;
         return Ok(());
     }
 

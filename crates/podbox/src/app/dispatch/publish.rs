@@ -1,7 +1,7 @@
 use anyhow::Result;
 
-use podbox::cli::{Cli, Command, PublishEngine, PublishFormat};
-use podbox::publish::commands::{OutputFormat, PublishOpts};
+use crate::cli::{Cli, Command, PublishEngine, PublishFormat};
+use crate::publish::commands::{OutputFormat, PublishOpts};
 
 pub(super) fn run_publish(cli: &Cli, dry_run: bool) -> Result<()> {
     let Command::Publish(args) = &cli.command else {
@@ -36,5 +36,5 @@ pub(super) fn run_publish(cli: &Cli, dry_run: bool) -> Result<()> {
             PublishFormat::Ndjson => OutputFormat::Ndjson,
         },
     };
-    podbox::publish::commands::run(opts)
+    crate::publish::commands::run(&opts)
 }

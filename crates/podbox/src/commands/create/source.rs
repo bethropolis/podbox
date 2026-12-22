@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use podbox::codegen::distros;
-use podbox::config::Config;
-use podbox::editor;
+use crate::codegen::distros;
+use crate::config::Config;
+use crate::editor;
 
 /// Open a config file in the user's editor. Callers re-load the file after
 /// this returns, so edits (or pasted Studio TOML) take effect.
@@ -19,8 +19,8 @@ pub(in crate::commands) fn read_profile_content(profile: &str) -> Result<String>
         std::fs::read_to_string(Path::new(profile))
             .with_context(|| format!("failed to read profile '{profile}'"))
     } else {
-        let found = podbox::profiles::find(profile).ok_or_else(|| {
-            let names = podbox::profiles::list_names();
+        let found = crate::profiles::find(profile).ok_or_else(|| {
+            let names = crate::profiles::list_names();
             anyhow::anyhow!(
                 "Unknown profile '{}'. Available profiles: {}",
                 profile,
@@ -64,7 +64,7 @@ pub(in crate::commands) fn derive_container_name(image: &str, custom_name: Optio
     }
 }
 
-pub(in crate::commands) fn detect_package_manager(image: &str) -> podbox::config::PackageManager {
+pub(in crate::commands) fn detect_package_manager(image: &str) -> crate::config::PackageManager {
     distros::detect_package_manager(image)
 }
 

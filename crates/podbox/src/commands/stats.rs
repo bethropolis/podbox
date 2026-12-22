@@ -2,7 +2,7 @@
 //! (spec 14/G5).
 //!
 //! Primary source is each container's cgroup v2 directory (plain
-//! filesystem reads via [`podbox::stats`]); boxes without a readable
+//! filesystem reads via [`crate::stats`]); boxes without a readable
 //! cgroup fall back to one `podman stats` sample each. CPU% is Δ
 //! `usage_usec` over the sampling window this command itself waits
 //! (250 ms one-shot; the tick interval in `--watch`). Nothing is sampled
@@ -17,10 +17,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use podbox::cli::OutputFormat;
-use podbox::podman::ContainerStats;
-use podbox::process;
-use podbox::stats::{CgroupSample, Pressure, cpu_percent, read_sample};
+use crate::cli::OutputFormat;
+use crate::podman::ContainerStats;
+use crate::process;
+use crate::stats::{CgroupSample, Pressure, cpu_percent, read_sample};
 
 /// Options for [`run_stats`], mirroring the CLI flags.
 pub struct StatsOpts {
@@ -85,7 +85,7 @@ impl Sample {
 }
 
 fn pressure_json(pressure: &Pressure) -> serde_json::Value {
-    let level = |level: &podbox::stats::PressureLevel| {
+    let level = |level: &crate::stats::PressureLevel| {
         serde_json::json!({
             "avg10": level.avg10,
             "avg60": level.avg60,
@@ -93,7 +93,7 @@ fn pressure_json(pressure: &Pressure) -> serde_json::Value {
             "total_usec": level.total_usec,
         })
     };
-    let any = |level: &podbox::stats::PressureLevel| {
+    let any = |level: &crate::stats::PressureLevel| {
         level.avg10.is_some()
             || level.avg60.is_some()
             || level.avg300.is_some()
@@ -112,8 +112,8 @@ fn resolve_names(name: Option<String>) -> Vec<String> {
         return vec![name];
     }
     if let Ok(cwd) = std::env::current_dir()
-        && let Some(project) = podbox::config::project::ProjectLocator::find(&cwd)
-        && let Ok(config) = podbox::config::project::load_project_file(&project.path)
+        && let Some(project) = crate::config::project::ProjectLocator::find(&cwd)
+        && let Ok(config) = crate::config::project::load_project_file(&project.path)
     {
         return vec![config.runtime_name().to_string()];
     }
@@ -124,19 +124,19 @@ fn resolve_names(name: Option<String>) -> Vec<String> {
 /// mirroring the rows `podbox list` shows.
 fn managed_names() -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for path in podbox::config::list_configs() {
+    for path in crate::config::list_configs() {
         let stem = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let name = podbox::config::Config::load(&path)
+        let name = crate::config::Config::load(&path)
             .map(|cfg| cfg.container.name)
             .unwrap_or(stem);
         if !names.contains(&name) {
             names.push(name);
         }
     }
-    for (runtime, _entry) in podbox::config::project::project_registry_entries() {
+    for (runtime, _entry) in crate::config::project::project_registry_entries() {
         if !names.contains(&runtime) {
             names.push(runtime);
         }
@@ -242,7 +242,7 @@ fn collect_samples(
     let mut dirs: HashMap<String, PathBuf> = HashMap::new();
     let mut first: PrevSamples = HashMap::new();
     for name in names {
-        if let Some(dir) = podbox::podman::cgroup_path(name) {
+        if let Some(dir) = crate::podman::cgroup_path(name) {
             dirs.insert(name.clone(), dir.clone());
             first.insert(name.clone(), read_sample(&dir));
         }
@@ -289,7 +289,7 @@ fn collect_samples(
             Some(cg) => {
                 sample_from_cgroup(name, cg, cpu_map.get(name).copied(), restarts, uptime_s)
             }
-            None => match podbox::podman::stats_sample(name) {
+            None => match crate::podman::stats_sample(name) {
                 Some(fallback) => sample_from_podman(name, &fallback, restarts, uptime_s),
                 None => Sample {
                     name: name.clone(),
@@ -410,7 +410,7 @@ fn parse_interval(value: Option<&str>) -> Result<Duration> {
             .with_context(|| format!("invalid --interval '{value}'"))?;
         Duration::from_secs(secs)
     } else {
-        let secs = podbox::config::validation::parse_duration_secs(trimmed)
+        let secs = crate::config::validation::parse_duration_secs(trimmed)
             .with_context(|| format!("invalid --interval '{value}'"))?;
         Duration::from_secs(secs)
     };
@@ -505,17 +505,17 @@ fn legacy_podman_stats(names: &[String], no_stream: bool) -> Result<serde_json::
 /// installed Quadlet) — used to keep the historical error for an
 /// explicitly named box podbox does not know.
 fn box_known(name: &str) -> bool {
-    if podbox::config::find_config_path(name).is_some()
-        || podbox::config::find_by_runtime_or_stem(name).is_some()
-        || podbox::config::project::project_registry_entry(name).is_some()
-        || podbox::quadlet_install::is_installed(name)
+    if crate::config::find_config_path(name).is_some()
+        || crate::config::find_by_runtime_or_stem(name).is_some()
+        || crate::config::project::project_registry_entry(name).is_some()
+        || crate::quadlet_install::is_installed(name)
     {
         return true;
     }
     // The enclosing project's box is known by construction.
     if let Ok(cwd) = std::env::current_dir()
-        && let Some(project) = podbox::config::project::ProjectLocator::find(&cwd)
-        && let Ok(config) = podbox::config::project::load_project_file(&project.path)
+        && let Some(project) = crate::config::project::ProjectLocator::find(&cwd)
+        && let Ok(config) = crate::config::project::load_project_file(&project.path)
     {
         return config.runtime_name() == name;
     }
@@ -524,7 +524,7 @@ fn box_known(name: &str) -> bool {
 
 /// Show resource usage for one box (or all of them): one-shot table,
 /// `--watch` refresh, json/ndjson streaming. See `docs/cli.md`.
-pub fn run_stats(opts: StatsOpts) -> Result<()> {
+pub fn run_stats(opts: &StatsOpts) -> Result<()> {
     // An explicitly named box podbox does not know is the historical
     // `container_missing` error (exit 3), not an empty table row: stats
     // used to reach its definition through shared resolution, and a
@@ -532,7 +532,7 @@ pub fn run_stats(opts: StatsOpts) -> Result<()> {
     if let Some(name) = &opts.name
         && !box_known(name)
     {
-        return Err(podbox::error::PodboxError::ContainerMissing(name.clone()).into());
+        return Err(crate::error::PodboxError::ContainerMissing(name.clone()).into());
     }
     let names = resolve_names(opts.name.clone());
     let interval = if opts.watch {
@@ -578,14 +578,14 @@ pub fn run_stats(opts: StatsOpts) -> Result<()> {
             }
             OutputFormat::Ndjson => {
                 for sample in samples {
-                    podbox::contract::emit_event(sample.to_json());
+                    crate::contract::emit_event(sample.to_json());
                 }
             }
             OutputFormat::Json if opts.watch => {
                 // A watching json consumer gets the ndjson stream form:
                 // one enveloped sample per line per tick.
                 for sample in samples {
-                    podbox::contract::emit_event(sample.to_json());
+                    crate::contract::emit_event(sample.to_json());
                 }
             }
             OutputFormat::Json => {
@@ -595,7 +595,7 @@ pub fn run_stats(opts: StatsOpts) -> Result<()> {
                 if let Some(legacy) = &legacy {
                     payload["stats"] = legacy.clone();
                 }
-                podbox::contract::print_json(payload)?;
+                crate::contract::print_json(payload)?;
             }
         }
         Ok(())

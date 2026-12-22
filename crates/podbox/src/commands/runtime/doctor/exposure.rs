@@ -4,14 +4,14 @@
 
 use owo_colors::{OwoColorize, Stream};
 
-use podbox::config::{ClipboardAccess, Config};
+use crate::config::{ClipboardAccess, Config};
 
 /// Plain-language summary of what this container can reach on the host.
 /// Printed after the checks so exposure can be audited at a glance.
 /// Container-specific rows (home, network, mounts) are at the bottom.
 pub(crate) fn print_exposure_summary(config: &Config) {
     let on = |b: bool| if b { "enabled" } else { "off" }.to_string();
-    let active = podbox::config::read_active_context();
+    let active = crate::config::read_active_context();
     let is_active = active.as_deref() == Some(config.container.name.as_str());
     let title = if is_active {
         format!(
@@ -131,17 +131,17 @@ pub(crate) fn print_exposure_summary(config: &Config) {
         line("Secrets", "declared".to_string());
         for secret in &config.security.secrets {
             match secret {
-                podbox::config::SecretEntry::Simple(_) => {
+                crate::config::SecretEntry::Simple(_) => {
                     println!("    • declared secret (env, podman)");
                 }
-                podbox::config::SecretEntry::Detailed {
+                crate::config::SecretEntry::Detailed {
                     secret_type,
                     source,
                     ..
                 } => {
                     let src = match source {
-                        podbox::config::SecretSource::Podman => "podman",
-                        podbox::config::SecretSource::Systemd => "systemd",
+                        crate::config::SecretSource::Podman => "podman",
+                        crate::config::SecretSource::Systemd => "systemd",
                     };
                     println!("    • declared {secret_type:?} secret ({src})");
                 }
@@ -182,7 +182,7 @@ pub(crate) fn print_exposure_summary(config: &Config) {
     );
     line(
         "Network",
-        if config.network.mode == podbox::config::NetworkMode::Host {
+        if config.network.mode == crate::config::NetworkMode::Host {
             "host mode - container shares the host's network stack".to_string()
         } else {
             format!(

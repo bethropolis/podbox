@@ -1,7 +1,7 @@
 use anyhow::Result;
 
-use podbox::config;
-use podbox::config::Config;
+use crate::config;
+use crate::config::Config;
 
 /// Build image, install Quadlet, and start the container.
 pub(super) fn finish_create(
@@ -10,7 +10,7 @@ pub(super) fn finish_create(
     dry_run: bool,
     no_start: bool,
 ) -> Result<()> {
-    podbox::quadlet_install::preflight::resolve_x11_dependencies(cfg)?;
+    crate::quadlet_install::preflight::resolve_x11_dependencies(cfg)?;
     // The caller's name can be a file name or `--name`; the box itself is
     // installed under `container.name`, so that is what starts and exports.
     let container_name = cfg.runtime_name();
@@ -18,18 +18,18 @@ pub(super) fn finish_create(
         println!("podbox build");
     } else {
         let local_tag = cfg.local_image_tag();
-        if podbox::podman::image_exists(&local_tag).unwrap_or(false) {
+        if crate::podman::image_exists(&local_tag).unwrap_or(false) {
             println!("Image already exists, skipping build.");
         } else {
-            let env = podbox::env::resolve()?;
-            let xdg = podbox::xdg::resolve(&cfg.integration.xdg_dirs)?;
-            podbox::build::run(
+            let env = crate::env::resolve()?;
+            let xdg = crate::xdg::resolve(&cfg.integration.xdg_dirs)?;
+            crate::build::run(
                 cfg,
                 &env,
                 &xdg,
                 false,
                 false,
-                podbox::cli::OutputFormat::Text,
+                crate::cli::OutputFormat::Text,
             )?;
         }
     }
@@ -38,9 +38,9 @@ pub(super) fn finish_create(
         println!("podbox enable");
     } else {
         println!("Installing Quadlet files...");
-        let env = podbox::env::resolve()?;
-        let xdg = podbox::xdg::resolve(&cfg.integration.xdg_dirs)?;
-        podbox::quadlet_install::install(cfg, &env, &xdg, false)?;
+        let env = crate::env::resolve()?;
+        let xdg = crate::xdg::resolve(&cfg.integration.xdg_dirs)?;
+        crate::quadlet_install::install(cfg, &env, &xdg, false)?;
     }
 
     let dotfiles_pending =
@@ -48,9 +48,9 @@ pub(super) fn finish_create(
     let dotfiles_staged = if !dotfiles_pending {
         true
     } else if dry_run {
-        crate::commands::dotfiles::stage(cfg, &podbox::env::resolve()?, true).is_ok()
+        crate::commands::dotfiles::stage(cfg, &crate::env::resolve()?, true).is_ok()
     } else {
-        match crate::commands::dotfiles::stage(cfg, &podbox::env::resolve()?, false) {
+        match crate::commands::dotfiles::stage(cfg, &crate::env::resolve()?, false) {
             Ok(()) => true,
             Err(err) => {
                 eprintln!("Warning: dotfiles source setup failed: {err:#}");
@@ -68,26 +68,26 @@ pub(super) fn finish_create(
     } else if dry_run {
         println!("podman start {container_name}");
         if dotfiles_pending && dotfiles_staged {
-            crate::commands::dotfiles::provision(cfg, &podbox::env::resolve()?, true)?;
+            crate::commands::dotfiles::provision(cfg, &crate::env::resolve()?, true)?;
         }
-        crate::commands::provision::run_for_create(cfg, &podbox::env::resolve()?, true)?;
+        crate::commands::provision::run_for_create(cfg, &crate::env::resolve()?, true)?;
     } else {
-        podbox::ui::step("Starting container...");
+        crate::ui::step("Starting container...");
         // The Quadlet unit is freshly installed, so whether systemd owns the
         // start depends only on systemctl being present (see
         // `runner::Runtime::for_system`).
-        let ctx = crate::ctx::Ctx {
+        let ctx = crate::app::Ctx {
             dry_run,
             project_origin: false,
         };
         crate::commands::runner::Runtime::for_system().start(&ctx, cfg)?;
-        podbox::ui::ok(&format!("Container '{container_name}' is running"));
+        crate::ui::ok(&format!("Container '{container_name}' is running"));
         // `create` starts via systemd/podman directly, bypassing `run_start`,
         // so exports happen here rather than riding along with it.
-        podbox::export::ensure_exports(cfg, &container_name);
+        crate::export::ensure_exports(cfg, &container_name);
         if dotfiles_pending && dotfiles_staged {
             if let Err(err) =
-                crate::commands::dotfiles::provision(cfg, &podbox::env::resolve()?, false)
+                crate::commands::dotfiles::provision(cfg, &crate::env::resolve()?, false)
             {
                 eprintln!("Warning: dotfiles provisioning failed: {err:#}");
                 eprintln!(
@@ -97,7 +97,7 @@ pub(super) fn finish_create(
         }
         // Provision steps run once, after dotfiles, in declared order.
         if let Err(err) =
-            crate::commands::provision::run_for_create(cfg, &podbox::env::resolve()?, false)
+            crate::commands::provision::run_for_create(cfg, &crate::env::resolve()?, false)
         {
             eprintln!("Warning: guest provisioning failed: {err:#}");
             eprintln!(
@@ -154,7 +154,7 @@ pub(super) fn finish_create(
         if let Err(e) = config::write_active_context(&container_name) {
             tracing::debug!("failed to write active context '{container_name}': {e}");
         }
-        drop(podbox::history::record(
+        drop(crate::history::record(
             // best effort: history is telemetry; a failed write must not fail the operation it records
             &container_name,
             "create",

@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use podbox::config::Config;
-use podbox::env::HostEnv;
-use podbox::xdg::ResolvedXdgDirs;
+use crate::config::Config;
+use crate::env::HostEnv;
+use crate::xdg::ResolvedXdgDirs;
 
 /// Everything a runtime command needs to know about its target container.
 ///
@@ -70,7 +70,7 @@ pub(crate) fn mount_map(
     );
 
     if let Some(xdg) = xdg {
-        let xdg_map: &[(&Option<podbox::xdg::ResolvedXdgDir>, &str)] = &[
+        let xdg_map: &[(&Option<crate::xdg::ResolvedXdgDir>, &str)] = &[
             (&xdg.documents, "Documents"),
             (&xdg.downloads, "Downloads"),
             (&xdg.pictures, "Pictures"),
@@ -93,10 +93,10 @@ pub(crate) fn mount_map(
     }
 
     for mount in &config.container.mounts.extra {
-        let Some(spec) = podbox::config::MountSpec::parse(mount) else {
+        let Some(spec) = crate::config::MountSpec::parse(mount) else {
             continue;
         };
-        let host_path = podbox::config::expand_tilde(&spec.host);
+        let host_path = crate::config::expand_tilde(&spec.host);
         push_unique(
             &mut mounts,
             (canonical_or(&host_path), PathBuf::from(spec.container)),
@@ -108,7 +108,7 @@ pub(crate) fn mount_map(
     // workdir resolution and path translation must see the same pair or
     // `enter` here lands in the container home instead of the project.
     if let Some(root) = &config.project_root {
-        use podbox::config::types::project::ProjectMount;
+        use crate::config::types::project::ProjectMount;
         match config.project.effective_mount(config.project_origin) {
             ProjectMount::SamePath => {
                 push_unique(&mut mounts, (canonical_or(root), root.clone()));
@@ -202,8 +202,8 @@ mod tests {
     use super::{mount_map, translate_host_path};
     use std::path::PathBuf;
 
-    fn minimal_config() -> podbox::config::Config {
-        podbox::config::Config::parse(
+    fn minimal_config() -> crate::config::Config {
+        crate::config::Config::parse(
             "[image]\nbase = \"fedora:41\"\nname = \"env\"\n\
              [container]\nname = \"env\"\nhome = \"~/env\"\n",
         )
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn mount_map_includes_stamped_project_root_same_path() {
-        use podbox::config::types::project::ProjectMount;
+        use crate::config::types::project::ProjectMount;
         let root = tempfile::tempdir().unwrap();
         let root_path = root.path().to_path_buf();
         let mut cfg = minimal_config();
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn mount_map_includes_stamped_project_root_workspace() {
-        use podbox::config::types::project::ProjectMount;
+        use crate::config::types::project::ProjectMount;
         let root = tempfile::tempdir().unwrap();
         let root_path = root.path().join("myrepo");
         std::fs::create_dir_all(&root_path).unwrap();

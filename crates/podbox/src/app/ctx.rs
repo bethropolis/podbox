@@ -1,6 +1,6 @@
 //! Dispatch-level context carried into command handlers.
 
-use podbox::cli::Cli;
+use crate::cli::Cli;
 
 /// Global CLI state a command handler needs beyond its own arguments.
 ///
@@ -13,7 +13,7 @@ use podbox::cli::Cli;
 /// full `ConfigOrigin` travels on the resolve result and the config's
 /// stamped fields, which is where codegen and the gate read it.)
 #[derive(Clone, Copy)]
-pub(crate) struct Ctx {
+pub struct Ctx {
     pub dry_run: bool,
     /// True when the resolved definition came from a project file.
     pub project_origin: bool,

@@ -1,7 +1,7 @@
 use anyhow::Result;
 
-use podbox::config::{Config, ImageSource};
-use podbox::error::PodboxError;
+use crate::config::{Config, ImageSource};
+use crate::error::PodboxError;
 
 /// Pull a container image and tag it for podbox use.
 pub fn run_pull(config: &Config, image: &Option<String>, dry_run: bool) -> Result<()> {
@@ -21,11 +21,11 @@ pub fn run_pull(config: &Config, image: &Option<String>, dry_run: bool) -> Resul
     // O6: coarse progress milestones; the helper gates on tty/env and
     // the pull streams the child's own output, so no intermediate
     // percentages are invented between start and completion.
-    podbox::ui::osc_progress(0, "pull");
+    crate::ui::osc_progress(0, "pull");
     println!("Pulling {image_ref}...");
-    let status = podbox::process::spawn_interactive(
+    let status = crate::process::spawn_interactive(
         "podman",
-        &podbox::process::args(&["pull", image_ref.as_str()]),
+        &crate::process::args(&["pull", image_ref.as_str()]),
     )
     .map_err(|_| PodboxError::PullFailed {
         image: image_ref.clone(),
@@ -37,9 +37,9 @@ pub fn run_pull(config: &Config, image: &Option<String>, dry_run: bool) -> Resul
         .into());
     }
     println!("Tagging {image_ref} as {local_tag}...");
-    let tag_status = podbox::process::spawn_interactive(
+    let tag_status = crate::process::spawn_interactive(
         "podman",
-        &podbox::process::args(&["tag", image_ref.as_str(), local_tag.as_str()]),
+        &crate::process::args(&["tag", image_ref.as_str(), local_tag.as_str()]),
     )
     .map_err(|_| PodboxError::TagFailed {
         image: image_ref.clone(),
@@ -55,23 +55,20 @@ pub fn run_pull(config: &Config, image: &Option<String>, dry_run: bool) -> Resul
     // layers, so they must not leave a lock that claims the work is done.
     if image.is_none()
         && config.image.source().is_prebuilt()
-        && !podbox::codegen::containerfile::prebuilt_overlay_needed(config)
+        && !crate::codegen::containerfile::prebuilt_overlay_needed(config)
     {
-        let context_dir = podbox::env::build_context_dir(&config.container.name);
+        let context_dir = crate::env::build_context_dir(&config.container.name);
         std::fs::create_dir_all(&context_dir)?;
-        let digest = podbox::podman::image_digest(&local_tag)?;
-        let base_digest = podbox::podman::image_digest(&image_ref).ok();
-        let lock = podbox::lock::LockFile {
-            config_checksum: podbox::build::prebuilt_image_cache_key(
-                config,
-                base_digest.as_deref(),
-            ),
+        let digest = crate::podman::image_digest(&local_tag)?;
+        let base_digest = crate::podman::image_digest(&image_ref).ok();
+        let lock = crate::lock::LockFile {
+            config_checksum: crate::build::prebuilt_image_cache_key(config, base_digest.as_deref()),
             image_digest: digest,
         };
         let lock_path = context_dir.join(".podbox.lock");
-        podbox::lock::write(&lock_path, &lock)?;
+        crate::lock::write(&lock_path, &lock)?;
         println!("Lock file written to {}", lock_path.display());
     }
-    podbox::ui::osc_progress(100, "pull");
+    crate::ui::osc_progress(100, "pull");
     Ok(())
 }

@@ -9,11 +9,11 @@
 
 use anyhow::Result;
 
-use podbox::config::Config;
-use podbox::process;
-use podbox::systemd;
+use crate::config::Config;
+use crate::process;
+use crate::systemd;
 
-use crate::ctx::Ctx;
+use crate::app::Ctx;
 
 /// Check whether a container is managed by systemd (Quadlet).
 pub(crate) fn is_systemd_managed(name: &str) -> bool {
@@ -97,8 +97,7 @@ impl Runtime {
     pub fn for_installed(name: &str) -> Self {
         // Availability is never consulted here (legacy rule: installed
         // files alone), so it is passed as `false`.
-        resolve_runtime_kind(None, podbox::quadlet_install::is_installed(name), false)
-            .into_runtime()
+        resolve_runtime_kind(None, crate::quadlet_install::is_installed(name), false).into_runtime()
     }
 
     /// Start the container of a freshly installed unit (the `create`
@@ -209,10 +208,10 @@ fn wait_for_running(name: &str, timeout_secs: u64) -> Result<()> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     loop {
-        match podbox::podman::query_state(name)? {
-            podbox::podman::ContainerState::Running => return Ok(()),
+        match crate::podman::query_state(name)? {
+            crate::podman::ContainerState::Running => return Ok(()),
             _ if Instant::now() >= deadline => {
-                let state = podbox::podman::query_state(name)?;
+                let state = crate::podman::query_state(name)?;
                 anyhow::bail!(
                     "Container '{name}' did not become ready within {timeout_secs}s \
                      (final state: {state:?})",
@@ -231,7 +230,7 @@ mod tests {
 
     #[test]
     fn standalone_config_never_selects_systemd() {
-        let cfg = podbox::config::Config::parse(
+        let cfg = crate::config::Config::parse(
             "[image]\nbase = \"fedora:41\"\nname = \"env\"\n\
              [container]\nname = \"env\"\nhome = \"~/env\"\n\
              [lifecycle]\nquadlet = false\n",
@@ -240,8 +239,8 @@ mod tests {
         assert!(matches!(Runtime::for_config(&cfg), Runtime::Podman));
     }
 
-    fn config_with_quadlet(quadlet: bool) -> podbox::config::Config {
-        podbox::config::Config::parse(&format!(
+    fn config_with_quadlet(quadlet: bool) -> crate::config::Config {
+        crate::config::Config::parse(&format!(
             "[image]\nbase = \"fedora:41\"\nname = \"env\"\n\
              [container]\nname = \"env\"\nhome = \"~/env\"\n\
              [lifecycle]\nquadlet = {quadlet}\n"

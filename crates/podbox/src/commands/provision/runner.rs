@@ -1,8 +1,8 @@
 use std::process::Stdio;
 
+use crate::config::{Config, ProvisionStep};
+use crate::env::HostEnv;
 use anyhow::{Context, Result};
-use podbox::config::{Config, ProvisionStep};
-use podbox::env::HostEnv;
 
 use super::state::{
     ProvisionClassification, ProvisionEvent, ProvisionState, STAMP_VERSION, now_secs,
@@ -50,7 +50,7 @@ pub(super) fn step_exec_args(
         ("PODBOX_HOME".into(), guest_home.clone()),
         ("PODBOX_STEP".into(), step.name.clone()),
     ];
-    if podbox::profiles::find(&config.image.name).is_some() {
+    if crate::profiles::find(&config.image.name).is_some() {
         variables.push(("PODBOX_PROFILE".into(), config.image.name.clone()));
     }
     if config.dotfiles.is_some() {
@@ -90,7 +90,7 @@ pub(super) fn step_exec_args(
 /// The step's timeout, with the documented 5-minute default when the value
 /// does not parse.
 pub(super) fn step_timeout(step: &ProvisionStep) -> std::time::Duration {
-    use podbox::config::validation::parse_provision_timeout_secs;
+    use crate::config::validation::parse_provision_timeout_secs;
     let secs = parse_provision_timeout_secs(&step.timeout);
     std::time::Duration::from_secs(if secs == 0 { 300 } else { secs })
 }
@@ -108,7 +108,7 @@ pub(super) fn exec_script(args: &[std::ffi::OsString], timeout: std::time::Durat
     cmd.args(args);
     cmd.stdin(Stdio::null());
     // Timeout kills the podman client; the in-container child may linger.
-    let status = podbox::process::spawn_interactive_timeout_with_stdio(&mut cmd, timeout)
+    let status = crate::process::spawn_interactive_timeout_with_stdio(&mut cmd, timeout)
         .with_context(|| "failed to run provision command in the container")?;
     if !status.success() {
         anyhow::bail!("command failed with {status}");
@@ -192,7 +192,7 @@ pub(super) fn write_stamp(
         step_hash(step),
         now_secs()
     );
-    podbox::fsutil::write_atomic(&stamp_path(config, &step.name), content.as_bytes())
+    crate::fsutil::write_atomic(&stamp_path(config, &step.name), content.as_bytes())
         .with_context(|| format!("failed to write stamp for step '{}'", step.name))?;
     Ok(())
 }
@@ -215,7 +215,7 @@ pub(super) fn execute(
         match run_step(config, env, step, dry_run) {
             Ok(()) => {
                 write_stamp(config, step, ProvisionEvent::Succeed, dry_run)?;
-                drop(podbox::history::record(
+                drop(crate::history::record(
                     // best effort: history is telemetry; a failed write must not fail the operation it records
                     &config.container.name,
                     "provision",
@@ -229,7 +229,7 @@ pub(super) fn execute(
                         step.name
                     );
                 }
-                drop(podbox::history::record(
+                drop(crate::history::record(
                     // best effort: history is telemetry; a failed write must not fail the operation it records
                     &config.container.name,
                     "provision",
@@ -237,7 +237,7 @@ pub(super) fn execute(
                 ));
                 let is_abort = matches!(
                     step.on_failure,
-                    podbox::config::types::ProvisionOnFailure::Abort
+                    crate::config::types::ProvisionOnFailure::Abort
                 );
                 if is_abort {
                     return Err(anyhow::anyhow!(
@@ -296,7 +296,7 @@ mod tests {
             run: run.into(),
             verify: None,
             timeout: "5m".into(),
-            on_failure: podbox::config::types::ProvisionOnFailure::Warn,
+            on_failure: crate::config::types::ProvisionOnFailure::Warn,
             env: BTreeMap::new(),
             root: false,
         }
@@ -335,7 +335,7 @@ verify = "android sdk list --installed | grep -q platform-tools"
 
     #[test]
     fn timeout_parses() {
-        use podbox::config::validation::parse_provision_timeout_secs;
+        use crate::config::validation::parse_provision_timeout_secs;
         assert_eq!(parse_provision_timeout_secs("30s"), 30);
         assert_eq!(parse_provision_timeout_secs("5m"), 300);
         assert_eq!(parse_provision_timeout_secs("1h"), 3600);

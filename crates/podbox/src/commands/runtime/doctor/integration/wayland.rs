@@ -1,7 +1,7 @@
 //! Wayland socket and ownership checks.
 
-use podbox::config::Config;
-use podbox::env::HostEnv;
+use crate::config::Config;
+use crate::env::HostEnv;
 
 use super::super::Check;
 use super::super::fix::fix_wayland_socket_ownership;

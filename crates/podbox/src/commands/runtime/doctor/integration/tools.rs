@@ -1,6 +1,6 @@
 //! Host-side tool presence checks (`xdg-user-dir`, clipboard, D-Bus proxy).
 
-use podbox::config::Config;
+use crate::config::Config;
 
 use super::super::Check;
 

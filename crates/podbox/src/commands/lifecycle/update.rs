@@ -2,10 +2,10 @@
 
 use anyhow::Result;
 
-use podbox::config::Config;
-use podbox::env::HostEnv;
-use podbox::systemd;
-use podbox::xdg::ResolvedXdgDirs;
+use crate::config::Config;
+use crate::env::HostEnv;
+use crate::systemd;
+use crate::xdg::ResolvedXdgDirs;
 
 use super::checkpoint::checkpoint_previous;
 use crate::commands::runner::Runtime;
@@ -40,13 +40,13 @@ pub fn run_update(
         checkpoint_previous(config, name, false)?;
     }
 
-    podbox::build::run(
+    crate::build::run(
         config,
         env,
         xdg,
         false,
         true,
-        podbox::cli::OutputFormat::Text,
+        crate::cli::OutputFormat::Text,
     )?;
 
     if no_restart {
@@ -55,14 +55,14 @@ pub fn run_update(
     }
 
     println!("Restarting container...");
-    let ctx = crate::ctx::Ctx {
+    let ctx = crate::app::Ctx {
         dry_run: false,
         project_origin: false,
     };
     Runtime::for_config(config).restart(&ctx, config)?;
 
     println!("Update complete.");
-    drop(podbox::history::record(name, "update", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
+    drop(crate::history::record(name, "update", "")); // best effort: history is telemetry; a failed write must not fail the operation it records
     Ok(())
 }
 
@@ -74,11 +74,11 @@ pub fn run_rollback(
     name: &str,
     dry_run: bool,
 ) -> Result<()> {
-    if !dry_run && (!podbox::quadlet_install::is_installed(name) || !systemd::is_available()) {
+    if !dry_run && (!crate::quadlet_install::is_installed(name) || !systemd::is_available()) {
         anyhow::bail!("rollback requires an installed, systemd-managed Quadlet container");
     }
     let image = format!("{}:checkpoint-prev", config.image_repo());
-    if !dry_run && !podbox::podman::image_exists(&image).unwrap_or(false) {
+    if !dry_run && !crate::podman::image_exists(&image).unwrap_or(false) {
         anyhow::bail!("no previous checkpoint exists for '{name}' ({image})");
     }
     let mut rollback_config = config.clone();
@@ -89,7 +89,7 @@ pub fn run_rollback(
         println!("systemctl --user daemon-reload && systemctl --user restart {name}");
         return Ok(());
     }
-    podbox::quadlet_install::install(&rollback_config, env, xdg, false)?;
+    crate::quadlet_install::install(&rollback_config, env, xdg, false)?;
     systemd::reset_failed(name)?;
     systemd::restart_unit(name)?;
     println!("Rolled '{name}' back to {image}. Container home and TOML were unchanged.");

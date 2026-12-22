@@ -62,7 +62,7 @@ pub struct PublishOpts {
     clippy::expect_used,
     reason = "invariant: plan images come from the validated manifest built above"
 )]
-pub fn run(opts: PublishOpts) -> Result<()> {
+pub fn run(opts: &PublishOpts) -> Result<()> {
     let output = opts.output;
 
     // Build the publish context.
@@ -91,7 +91,7 @@ pub fn run(opts: PublishOpts) -> Result<()> {
         )?,
     };
     // `--owner`, `--sha`, etc. are documented as overriding `--ci github`.
-    apply_context_overrides(&mut context, &opts)?;
+    apply_context_overrides(&mut context, opts)?;
 
     // Load manifest: explicit --manifest or discovery.
     let manifest_path = opts
@@ -129,7 +129,7 @@ pub fn run(opts: PublishOpts) -> Result<()> {
     }
 
     // Build plan.
-    let is_lone_podbox_toml = manifest_source_is_lone_podbox_toml(&opts, &manifest_path)?;
+    let is_lone_podbox_toml = manifest_source_is_lone_podbox_toml(opts, &manifest_path)?;
     let plan = build_plan(&validated, &context, &opts.keys, is_lone_podbox_toml)?;
 
     // Resolve each image's Containerfile name up front so an invalid name fails
@@ -169,7 +169,7 @@ pub fn run(opts: PublishOpts) -> Result<()> {
         guest_table: crate::guest::PODBOX_GUEST_TABLE,
         host_guest: crate::guest::PODBOX_GUEST,
         context: &context,
-        opts: &opts,
+        opts,
         registry: &registry,
         engine: engine.as_ref(),
         output,

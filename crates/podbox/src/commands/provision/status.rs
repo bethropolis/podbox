@@ -1,5 +1,5 @@
+use crate::config::Config;
 use anyhow::Result;
-use podbox::config::Config;
 use serde::Serialize;
 
 use super::state::classify;
@@ -16,7 +16,7 @@ pub struct StatusRow {
 }
 
 /// `provision status`: one row per step plus orphans.
-pub fn status(config: &Config, output: podbox::cli::OutputFormat, check: bool) -> Result<()> {
+pub fn status(config: &Config, output: crate::cli::OutputFormat, check: bool) -> Result<()> {
     // One classification: still report orphans when the config dropped all
     // steps, but don't walk the stamp directory twice.
     let rows = classify(config);
@@ -27,7 +27,7 @@ pub fn status(config: &Config, output: podbox::cli::OutputFormat, check: bool) -
         );
     }
     match output {
-        podbox::cli::OutputFormat::Json => {
+        crate::cli::OutputFormat::Json => {
             let out: Vec<StatusRow> = rows
                 .iter()
                 .map(|row| StatusRow {
@@ -37,12 +37,12 @@ pub fn status(config: &Config, output: podbox::cli::OutputFormat, check: bool) -
                     updated_at: row.updated_at,
                 })
                 .collect();
-            podbox::contract::print_json(serde_json::json!({ "steps": out }))?;
+            crate::contract::print_json(serde_json::json!({ "steps": out }))?;
         }
-        podbox::cli::OutputFormat::Ndjson => {
-            return Err(podbox::contract::bail_ndjson("provision status"));
+        crate::cli::OutputFormat::Ndjson => {
+            return Err(crate::contract::bail_ndjson("provision status"));
         }
-        podbox::cli::OutputFormat::Text => {
+        crate::cli::OutputFormat::Text => {
             println!("Container: {}", config.container.name);
             for row in &rows {
                 match (row.state, row.applied_at, row.updated_at) {
@@ -60,7 +60,7 @@ pub fn status(config: &Config, output: podbox::cli::OutputFormat, check: bool) -
     if check {
         let bad = rows.iter().any(|row| !row.state.is_complete());
         if bad {
-            return Err(podbox::error::PodboxError::StepsPending.into());
+            return Err(crate::error::PodboxError::StepsPending.into());
         }
     }
     Ok(())

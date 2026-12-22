@@ -37,17 +37,17 @@ const EXEC_CHUNK_LEN: usize = 16 * 1024;
 pub(in crate::socket_host) fn handle_host_exec(
     stream: &mut UnixStream,
     config: &IntegrationConfig,
-    cmd: String,
-    args: Vec<String>,
+    cmd: &str,
+    args: &[String],
     streaming: bool,
 ) -> anyhow::Result<()> {
-    let canonical_path = match resolve_host_exec_request(config, &cmd, &args) {
+    let canonical_path = match resolve_host_exec_request(config, cmd, args) {
         Ok(p) => p,
         Err(msg) => return host_exec_failed(stream, &msg),
     };
 
     match Command::new(&canonical_path)
-        .args(&args)
+        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

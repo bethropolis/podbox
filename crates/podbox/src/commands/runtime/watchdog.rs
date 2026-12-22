@@ -21,7 +21,7 @@
 
 use anyhow::Result;
 
-use podbox::codegen::distros;
+use crate::codegen::distros;
 
 /// Spawn a background watchdog that terminates the `podman exec` client when the
 /// user's terminal hangs up.
@@ -88,7 +88,7 @@ pub fn run_stdin_watchdog(parent_pid: u32) -> Result<()> {
         std::process::exit(1);
     };
 
-    let Ok(parent_fd) = podbox::process::open_pidfd(parent_pid.as_raw_pid()) else {
+    let Ok(parent_fd) = crate::process::open_pidfd(parent_pid.as_raw_pid()) else {
         std::process::exit(1);
     };
 

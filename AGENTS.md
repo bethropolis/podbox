@@ -31,10 +31,15 @@ scripts/             install/uninstall, version bump, wasm build, asset generato
 website/             Astro + React + Tailwind site (bun); has its own CLAUDE.md
 ```
 
-Inside `crates/podbox/src`: `config/` (schema, defaults, validation, file
-lookup), `codegen/` (Containerfile + `quadlet/`), `commands/` (one module per
-CLI verb), `socket_host/` (per-connection handling, handlers), `main/`
-(dispatch, config resolution), `profiles/` (built-in profile TOMLs).
+Inside `crates/podbox/src`: `main.rs` is a thin shim over the library's
+`app/` (entry, dispatch, config resolution, last-error) and `commands/` (one
+module per CLI verb); `cli/` parses arguments (the `Command` root enum plus
+per-verb-group argument files), `config/` (schema, defaults, validation, file
+lookup), `codegen/` (Containerfile + `quadlet/`), `socket_host/`
+(per-connection handling, handlers), `export/` (app/bin/inventory/desktop),
+`commands/runtime/doctor/` (host/integration/container checks split per
+group) and `profiles/` (built-in profile TOMLs). Host CLI modules are behind
+the default `cli` feature so the wasm Studio can share the pure core.
 
 ## Commands
 

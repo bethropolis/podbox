@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use podbox::cli::OutputFormat;
+use crate::cli::OutputFormat;
 
 /// Show podbox/podman versions and client-contract capabilities.
 ///
@@ -8,33 +8,29 @@ use podbox::cli::OutputFormat;
 /// a client runs. `podman` is best-effort — a missing podman reports null,
 /// it never fails the command.
 pub fn run_info(output: OutputFormat) -> Result<()> {
-    let podman = podbox::podman::podman_version()
+    let podman = crate::podman::podman_version()
         .ok()
         .map(|v| format!("{}.{}.{}", v.major, v.minor, v.patch));
     match output {
         OutputFormat::Json => {
-            podbox::contract::print_json(serde_json::json!({
-                "podbox": podbox::VERSION,
-                "build": podbox::BUILD_VERSION,
+            crate::contract::print_json(serde_json::json!({
+                "podbox": crate::VERSION,
+                "build": crate::BUILD_VERSION,
                 "podman": podman,
-                "features": podbox::contract::CONTRACT_FEATURES,
+                "features": crate::contract::CONTRACT_FEATURES,
             }))?;
         }
-        OutputFormat::Ndjson => return Err(podbox::contract::bail_ndjson("info")),
+        OutputFormat::Ndjson => return Err(crate::contract::bail_ndjson("info")),
         OutputFormat::Text => {
-            println!(
-                "podbox {} (build {})",
-                podbox::VERSION,
-                podbox::BUILD_VERSION
-            );
+            println!("podbox {} (build {})", crate::VERSION, crate::BUILD_VERSION);
             match &podman {
                 Some(v) => println!("podman {v}"),
                 None => println!("podman not installed"),
             }
-            println!("contract schema {}", podbox::contract::CONTRACT_SCHEMA);
+            println!("contract schema {}", crate::contract::CONTRACT_SCHEMA);
             println!(
                 "features: {}",
-                podbox::contract::CONTRACT_FEATURES.join(", ")
+                crate::contract::CONTRACT_FEATURES.join(", ")
             );
         }
     }

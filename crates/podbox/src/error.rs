@@ -235,6 +235,72 @@ impl PodboxError {
         }
     }
 
+    /// Process exit status for this error's client-contract class
+    /// (`docs/cli.md` exit-code table, `docs/clients.md` "Errors and exit
+    /// codes"). Exhaustive on purpose: a new variant must choose a class
+    /// here rather than inherit a catch-all.
+    ///
+    /// `ChildExit` is the one dynamic arm — the child's own status clamped
+    /// to `u8`, falling back to 1; `EngineUnavailable` exits 5 only for
+    /// `podman`, matching "podman not installed", and 1 for any other
+    /// publish engine.
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            // 2: definition file missing/unreadable/invalid, plus the
+            // publish definition errors that mean the same thing.
+            Self::DefinitionNotFound { .. }
+            | Self::ConfigFileMissing { .. }
+            | Self::ProjectUntrusted { .. }
+            | Self::DefinitionReadFailed(_)
+            | Self::DefinitionParseFailed(_)
+            | Self::ManifestMissing { .. }
+            | Self::ManifestInvalid { .. }
+            | Self::PublishDefinitionLoad { .. }
+            | Self::ContainerfileNameInvalid { .. }
+            | Self::InvalidOptionValue { .. } => 2,
+            Self::ContainerMissing(_) | Self::ImageMissing { .. } => 3,
+            Self::BuildFailed(_) | Self::PodmanInspectFailed { .. } => 4,
+            Self::PodmanNotFound | Self::RegistryProbeUnavailable => 5,
+            // 64 is EX_USAGE: a name that cannot be used. Not 2, which is
+            // the definition-file code above.
+            Self::InvalidName { .. } => 64,
+            Self::ChildExit(code) => u8::try_from(*code).unwrap_or(1),
+            Self::PullFailed { .. }
+            | Self::TagFailed { .. }
+            | Self::BaseUnresolved { .. }
+            | Self::RegistryProbeFailed { .. }
+            | Self::AuthFailed { .. }
+            | Self::PublishPushFailed { .. } => 6,
+            Self::EngineUnavailable { engine, .. } => {
+                if engine == "podman" {
+                    5
+                } else {
+                    1
+                }
+            }
+            // 1: everything else — operational refusals, checks, build/push
+            // failures that already printed their own report, context errors.
+            Self::HomeCreateFailed { .. }
+            | Self::ExportFailed { .. }
+            | Self::XdgUserDirNotFound
+            | Self::ProtocolMismatch { .. }
+            | Self::Cancelled
+            | Self::ConfirmationRequired
+            | Self::ConfigValidationFailed { .. }
+            | Self::StepsPending
+            | Self::ChecksFailed(_)
+            | Self::ConfigInvalid(_)
+            | Self::GuestBinaryUnavailable
+            | Self::NoTags { .. }
+            | Self::NotBuildable { .. }
+            | Self::PublishBuildFailed { .. }
+            | Self::PublishFailed { .. }
+            | Self::MissingContextField(_)
+            | Self::MissingEnv(_)
+            | Self::InvalidEnv(..) => 1,
+        }
+    }
+
     /// Presentable form of this error: stable `code`, one-line `summary`,
     /// an optional actionable `hint`, and the subsystem it came from.
     /// `detail` stays `None` here; raw stderr / the anyhow chain is attached
@@ -413,6 +479,264 @@ fn chain_detail(err: &anyhow::Error) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_variant_has_a_stable_code_and_exit_status() {
+        use std::path::PathBuf;
+
+        // One sample per `PodboxError` variant, paired with its contract
+        // code (`docs/clients.md`) and exit status (`docs/cli.md`). The
+        // length tripwire makes adding a variant force a row here; the
+        // exhaustive matches in `code`/`exit_code` keep production total.
+        let samples: Vec<(PodboxError, &str, u8)> = vec![
+            (
+                PodboxError::ContainerMissing("x".into()),
+                "container_missing",
+                3,
+            ),
+            (
+                PodboxError::ConfigFileMissing {
+                    path: PathBuf::from("x"),
+                },
+                "config_missing",
+                2,
+            ),
+            (
+                PodboxError::DefinitionNotFound {
+                    path: PathBuf::from("x"),
+                },
+                "definition_missing",
+                2,
+            ),
+            (
+                PodboxError::DefinitionReadFailed(io::Error::other("x")),
+                "definition_unreadable",
+                2,
+            ),
+            (
+                PodboxError::DefinitionParseFailed(toml::from_str::<toml::Value>("=").unwrap_err()),
+                "definition_invalid",
+                2,
+            ),
+            (PodboxError::PodmanNotFound, "podman_missing", 5),
+            (
+                PodboxError::HomeCreateFailed {
+                    path: PathBuf::from("x"),
+                    source: io::Error::other("x"),
+                },
+                "home_create_failed",
+                1,
+            ),
+            (
+                PodboxError::PodmanInspectFailed {
+                    name: "x".into(),
+                    stderr: "x".into(),
+                },
+                "inspect_failed",
+                4,
+            ),
+            (PodboxError::BuildFailed("x".into()), "build_failed", 4),
+            (
+                PodboxError::ExportFailed {
+                    details: "x".into(),
+                },
+                "export_failed",
+                1,
+            ),
+            (PodboxError::XdgUserDirNotFound, "xdg_user_dir_missing", 1),
+            (
+                PodboxError::PullFailed { image: "x".into() },
+                "image_pull_failed",
+                6,
+            ),
+            (
+                PodboxError::TagFailed { image: "x".into() },
+                "image_tag_failed",
+                6,
+            ),
+            (
+                PodboxError::ProtocolMismatch {
+                    expected: 1,
+                    got: 2,
+                },
+                "protocol_mismatch",
+                1,
+            ),
+            (
+                PodboxError::ProjectUntrusted {
+                    path: PathBuf::from("x"),
+                },
+                "project_untrusted",
+                2,
+            ),
+            (
+                PodboxError::InvalidName {
+                    kind: "container",
+                    name: "x".into(),
+                },
+                "invalid_name",
+                64,
+            ),
+            (PodboxError::ChildExit(42), "child_exit", 42),
+            (PodboxError::Cancelled, "cancelled", 1),
+            (
+                PodboxError::ConfirmationRequired,
+                "confirmation_required",
+                1,
+            ),
+            (
+                PodboxError::ConfigValidationFailed {
+                    details: "x".into(),
+                },
+                "definition_invalid",
+                1,
+            ),
+            (PodboxError::StepsPending, "steps_pending", 1),
+            (PodboxError::ChecksFailed(1), "checks_failed", 1),
+            (PodboxError::ConfigInvalid(1), "config_invalid", 1),
+            (
+                PodboxError::GuestBinaryUnavailable,
+                "guest_binary_unavailable",
+                1,
+            ),
+            (
+                PodboxError::ManifestMissing { dir: "x".into() },
+                "manifest_missing",
+                2,
+            ),
+            (
+                PodboxError::ManifestInvalid {
+                    details: "x".into(),
+                },
+                "manifest_invalid",
+                2,
+            ),
+            (
+                PodboxError::PublishDefinitionLoad {
+                    key: "x".into(),
+                    details: "x".into(),
+                },
+                "publish_definition_load",
+                2,
+            ),
+            (
+                PodboxError::ImageMissing { key: "x".into() },
+                "image_missing",
+                3,
+            ),
+            (
+                PodboxError::NoTags {
+                    key: "x".into(),
+                    context: "x".into(),
+                },
+                "no_tags",
+                1,
+            ),
+            (
+                PodboxError::NotBuildable { key: "x".into() },
+                "not_buildable",
+                1,
+            ),
+            (
+                PodboxError::EngineUnavailable {
+                    engine: "podman".into(),
+                },
+                "engine_unavailable",
+                5,
+            ),
+            (
+                PodboxError::BaseUnresolved { image: "x".into() },
+                "base_unresolved",
+                6,
+            ),
+            (
+                PodboxError::RegistryProbeFailed {
+                    reference: "x".into(),
+                    details: "x".into(),
+                },
+                "registry_probe_failed",
+                6,
+            ),
+            (
+                PodboxError::RegistryProbeUnavailable,
+                "registry_probe_unavailable",
+                5,
+            ),
+            (
+                PodboxError::PublishBuildFailed {
+                    key: "x".into(),
+                    details: "x".into(),
+                },
+                "build_failed",
+                1,
+            ),
+            (
+                PodboxError::ContainerfileNameInvalid {
+                    name: "x".into(),
+                    reason: "x".into(),
+                },
+                "containerfile_name_invalid",
+                2,
+            ),
+            (
+                PodboxError::PublishFailed { failed: 1 },
+                "publish_failed",
+                1,
+            ),
+            (
+                PodboxError::InvalidOptionValue {
+                    option: "x",
+                    value: "x".into(),
+                    expected: "x",
+                },
+                "invalid_option_value",
+                2,
+            ),
+            (
+                PodboxError::AuthFailed {
+                    registry: "x".into(),
+                },
+                "auth_failed",
+                6,
+            ),
+            (
+                PodboxError::PublishPushFailed {
+                    key: "x".into(),
+                    details: "x".into(),
+                },
+                "push_failed",
+                6,
+            ),
+            (
+                PodboxError::MissingContextField("x"),
+                "publish_context_missing",
+                1,
+            ),
+            (PodboxError::MissingEnv("X"), "publish_env_missing", 1),
+            (PodboxError::InvalidEnv("X", "x"), "publish_env_invalid", 1),
+        ];
+        assert_eq!(
+            samples.len(),
+            43,
+            "one row per PodboxError variant; add a row for a new variant"
+        );
+        for (err, code, exit) in &samples {
+            assert_eq!(err.code(), *code, "code for {err:?}");
+            assert_eq!(err.exit_code(), *exit, "exit code for {err:?}");
+        }
+
+        // Dynamic arms: negative / out-of-range child statuses fall back to
+        // 1, and a non-podman publish engine is not "podman not installed".
+        assert_eq!(PodboxError::ChildExit(-1).exit_code(), 1);
+        assert_eq!(PodboxError::ChildExit(i32::from(u8::MAX)).exit_code(), 255);
+        assert_eq!(
+            PodboxError::EngineUnavailable {
+                engine: "buildah".into()
+            }
+            .exit_code(),
+            1
+        );
+    }
 
     #[test]
     fn podman_not_found_problem_carries_install_hint() {

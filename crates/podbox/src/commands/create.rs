@@ -12,8 +12,8 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use podbox::config::{self, Config};
-use podbox::error::PodboxError;
+use crate::config::{self, Config};
+use crate::error::PodboxError;
 
 use finish::finish_create;
 use source::{edit_config_file, ensure_runtime_name_free};
@@ -59,7 +59,7 @@ pub fn run_create(
     };
     let is_profile = !image.contains('/') && !image.contains('\\');
 
-    if is_profile && podbox::profiles::find(image).is_some() {
+    if is_profile && crate::profiles::find(image).is_some() {
         let profile_content = read_profile_content(image)?;
         let template = Config::parse(&profile_content)?;
         let container_name = name.unwrap_or(&template.container.name).to_string();
@@ -90,15 +90,15 @@ pub fn run_create(
             return finish_create(&cfg, &container_name, dry_run, no_start);
         }
 
-        let shell_info = podbox::wizard::detect_host_shell();
+        let shell_info = crate::wizard::detect_host_shell();
         if !shell_info.detected {
             eprintln!("Note: $SHELL not set or unrecognized, defaulting to bash.");
         }
 
         let mut cfg = template;
-        podbox::wizard::apply_shell_defaults(&mut cfg, &shell_info);
+        crate::wizard::apply_shell_defaults(&mut cfg, &shell_info);
         if let Some(pkgs) = packages {
-            for pkg in podbox::config::parse_package_list(pkgs) {
+            for pkg in crate::config::parse_package_list(pkgs) {
                 if !cfg.image.packages.install.contains(&pkg) {
                     cfg.image.packages.install.push(pkg);
                 }
@@ -119,7 +119,7 @@ pub fn run_create(
         } else {
             let config_toml = toml::to_string_pretty(&cfg)?;
             std::fs::create_dir_all(&config_dir)?;
-            podbox::fsutil::write_atomic(&config_path, config_toml.as_bytes())?;
+            crate::fsutil::write_atomic(&config_path, config_toml.as_bytes())?;
             println!("Created config: {}", config_path.display());
         }
 
@@ -135,7 +135,7 @@ pub fn run_create(
         eprintln!(
             "Note: '{}' is not a known profile (available: {}). Treating it as an image reference to pull.",
             image,
-            podbox::profiles::list_names().join(", ")
+            crate::profiles::list_names().join(", ")
         );
     }
 
@@ -182,7 +182,7 @@ pub fn run_create(
 
     println!("Pulling image...");
     let status =
-        podbox::process::spawn_interactive("podman", &podbox::process::args(&["pull", image]))
+        crate::process::spawn_interactive("podman", &crate::process::args(&["pull", image]))
             .map_err(|_| PodboxError::PullFailed {
                 image: image.into(),
             })?;
@@ -213,17 +213,17 @@ pub fn run_create(
             println!("Image '{image}' pulled and configured.");
             return finish_create(&cfg, &container_name, dry_run, no_start);
         }
-        let shell_info = podbox::wizard::detect_host_shell();
+        let shell_info = crate::wizard::detect_host_shell();
         let mut cfg = Config::embedded();
         cfg.image.base = image.to_string();
         cfg.image.name.clone_from(&container_name);
         cfg.container.name.clone_from(&container_name);
-        cfg.container.home = podbox::config::default_home(&container_name);
+        cfg.container.home = crate::config::default_home(&container_name);
         cfg.image.packages.manager = Some(detect_package_manager(image));
         cfg.container.shell.clear();
-        podbox::wizard::apply_shell_defaults(&mut cfg, &shell_info);
+        crate::wizard::apply_shell_defaults(&mut cfg, &shell_info);
         if let Some(pkgs) = packages {
-            for pkg in podbox::config::parse_package_list(pkgs) {
+            for pkg in crate::config::parse_package_list(pkgs) {
                 if !cfg.image.packages.install.contains(&pkg) {
                     cfg.image.packages.install.push(pkg);
                 }
@@ -242,7 +242,7 @@ pub fn run_create(
         } else {
             std::fs::create_dir_all(&config_dir)?;
             let toml_str = toml::to_string_pretty(&cfg)?;
-            podbox::fsutil::write_atomic(&config_path, toml_str.as_bytes())?;
+            crate::fsutil::write_atomic(&config_path, toml_str.as_bytes())?;
             println!("Created config: {}", config_path.display());
         }
 

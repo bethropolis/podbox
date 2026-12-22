@@ -271,13 +271,13 @@ pub fn config_to_toml(config: JsValue) -> Result<String, JsError> {
         Ok(config) => config,
         Err(e) => return Err(JsError::new(&format!("{e:#}"))),
     };
-    write_config_toml(config).map_err(|e| JsError::new(&format!("{e:#}")))
+    write_config_toml(&config).map_err(|e| JsError::new(&format!("{e:#}")))
 }
 
 /// Serialize an already-resolved `Config`; the wasm entry point wraps the
 /// error in `JsError`, the native tests keep the typed `anyhow`.
-fn write_config_toml(config: Config) -> anyhow::Result<String> {
-    podbox::config::toml_string(&config)
+fn write_config_toml(config: &Config) -> anyhow::Result<String> {
+    podbox::config::toml_string(config)
 }
 
 #[cfg(test)]
@@ -336,7 +336,8 @@ mod tests {
     // Native stand-in for `config_to_toml`: same serde types, but the input
     // arrives as `serde_json` because `JsValue` panics off-wasm.
     fn emit_json(json: serde_json::Value) -> anyhow::Result<String> {
-        write_config_toml(serde_json::from_value(json)?)
+        let config: Config = serde_json::from_value(json)?;
+        write_config_toml(&config)
     }
 
     #[test]

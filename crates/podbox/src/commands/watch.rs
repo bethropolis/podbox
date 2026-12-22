@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
 
-use podbox::cli::OutputFormat;
+use crate::cli::OutputFormat;
 
 /// Stream container status changes until stopped.
 ///
@@ -17,8 +17,8 @@ use podbox::cli::OutputFormat;
 /// `name`, `status`); `text` prints human transitions. Pretty `json` is
 /// rejected: a multi-line document per event would break line parsers.
 pub fn run_watch(
-    name: Option<String>,
-    config_path: Option<PathBuf>,
+    name: Option<&str>,
+    config_path: Option<&Path>,
     interval_secs: u64,
     output: OutputFormat,
     dry_run: bool,
@@ -27,10 +27,10 @@ pub fn run_watch(
         anyhow::bail!("`podbox watch` streams ndjson or text, not pretty json");
     }
     let interval = Duration::from_secs(interval_secs.max(1));
-    let targets = resolve_targets(name.clone(), config_path.clone())?;
+    let targets = resolve_targets(name, config_path)?;
     if dry_run {
         if matches!(output, OutputFormat::Ndjson) {
-            podbox::contract::emit_event(serde_json::json!({
+            crate::contract::emit_event(serde_json::json!({
                 "event": "plan",
                 "containers": targets.len(),
                 "interval_secs": interval.as_secs(),
@@ -49,7 +49,7 @@ pub fn run_watch(
     // per-box inspect (plus systemd fallbacks) on every poll.
     let poll = |targets: &[String]| {
         let names: Vec<&str> = targets.iter().map(String::as_str).collect();
-        podbox::podman::states_for(&names)
+        crate::podman::states_for(&names)
     };
 
     let mut last: BTreeMap<String, String> = BTreeMap::new();
@@ -77,13 +77,13 @@ pub fn run_watch(
 /// batch somehow carries no entry for it (the same degradation
 /// `state_label` applied to a failed per-box query).
 fn label_of(
-    states: &std::collections::HashMap<String, podbox::podman::ContainerState>,
+    states: &std::collections::HashMap<String, crate::podman::ContainerState>,
     target: &str,
 ) -> String {
     states
         .get(target)
         .copied()
-        .unwrap_or(podbox::podman::ContainerState::Unknown)
+        .unwrap_or(crate::podman::ContainerState::Unknown)
         .label()
         .to_string()
 }
@@ -93,19 +93,19 @@ fn label_of(
 /// A `--config` path wins; otherwise a name resolves through the config
 /// lookup (unknown names fail fast instead of streaming `unbuilt` forever);
 /// with no filter every config on disk is watched by runtime name.
-fn resolve_targets(only: Option<String>, config_path: Option<PathBuf>) -> Result<Vec<String>> {
+fn resolve_targets(only: Option<&str>, config_path: Option<&Path>) -> Result<Vec<String>> {
     if let Some(path) = config_path {
-        let cfg = podbox::config::Config::load(&path)?;
+        let cfg = crate::config::Config::load(path)?;
         return Ok(vec![cfg.container.name]);
     }
     match only {
         Some(name) => {
-            let path = podbox::config::find_by_runtime_or_stem(&name)
-                .ok_or_else(|| podbox::error::PodboxError::ContainerMissing(name.clone()))?;
-            let cfg = podbox::config::Config::load(&path)?;
+            let path = crate::config::find_by_runtime_or_stem(name)
+                .ok_or_else(|| crate::error::PodboxError::ContainerMissing(name.to_string()))?;
+            let cfg = crate::config::Config::load(&path)?;
             Ok(vec![cfg.container.name])
         }
-        None => Ok(podbox::config::list_configs()
+        None => Ok(crate::config::list_configs()
             .iter()
             .map(|p| {
                 let stem = p
@@ -113,7 +113,7 @@ fn resolve_targets(only: Option<String>, config_path: Option<PathBuf>) -> Result
                     .unwrap_or_default()
                     .to_string_lossy()
                     .to_string();
-                podbox::config::Config::load(p)
+                crate::config::Config::load(p)
                     .map(|cfg| cfg.container.name)
                     .unwrap_or(stem)
             })
@@ -124,7 +124,7 @@ fn resolve_targets(only: Option<String>, config_path: Option<PathBuf>) -> Result
 fn emit(name: &str, previous: Option<&String>, status: &str, output: OutputFormat) {
     match output {
         OutputFormat::Ndjson => {
-            podbox::contract::emit_event(serde_json::json!({
+            crate::contract::emit_event(serde_json::json!({
                 "event": "status",
                 "name": name,
                 "status": status,

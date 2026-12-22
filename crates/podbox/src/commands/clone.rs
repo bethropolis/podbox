@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use podbox::config::{self, Config};
+use crate::config::{self, Config};
 
 /// Clone an existing container config to a new name.
 pub fn run_clone(src: &str, dst: &str, copy_home: bool, dry_run: bool) -> Result<()> {
@@ -39,7 +39,7 @@ pub fn run_clone(src: &str, dst: &str, copy_home: bool, dry_run: bool) -> Result
     let new_home = src_home
         .parent()
         .map(|p| p.join(dst))
-        .unwrap_or_else(|| podbox::config::default_home(dst));
+        .unwrap_or_else(|| crate::config::default_home(dst));
     cfg.image.name = dst.to_string();
     cfg.container.name = dst.to_string();
     cfg.container.home.clone_from(&new_home);
@@ -48,7 +48,7 @@ pub fn run_clone(src: &str, dst: &str, copy_home: bool, dry_run: bool) -> Result
     if let Some(parent) = dst_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    podbox::fsutil::write_atomic(&dst_path, new_content.as_bytes())?;
+    crate::fsutil::write_atomic(&dst_path, new_content.as_bytes())?;
     println!("Created config: {}", dst_path.display());
 
     if copy_home {
@@ -60,9 +60,9 @@ pub fn run_clone(src: &str, dst: &str, copy_home: bool, dry_run: bool) -> Result
             std::fs::create_dir_all(&new_home)?;
             // Copy the *contents*: `cp -a src dst` nests (`dst/src`) when
             // dst exists and fails when its parent is missing.
-            let status = podbox::process::run_checked(
+            let status = crate::process::run_checked(
                 "cp",
-                &podbox::process::args(&[
+                &crate::process::args(&[
                     "-a",
                     &src_home.join(".").to_string_lossy(),
                     &new_home.to_string_lossy(),

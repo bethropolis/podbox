@@ -22,9 +22,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use podbox::cli::OutputFormat;
-use podbox::config::Config;
-use podbox::process;
+use crate::cli::OutputFormat;
+use crate::config::Config;
+use crate::process;
 
 /// Section names `--only`/`--skip` accept, in collection order.
 pub(crate) const DEBUG_SECTIONS: &[&str] = &[
@@ -83,7 +83,7 @@ impl Resolved {
 
 /// Collect and emit the debug evidence (or, for `NAME == "last"`, just
 /// the captured `last-error.log`).
-pub fn run_debug(opts: DebugOpts) -> Result<()> {
+pub fn run_debug(opts: &DebugOpts) -> Result<()> {
     let wanted = section_filter(&opts.only, &opts.skip)?;
     if opts.name.as_deref() == Some("last") && opts.bundle.is_none() {
         return run_last(opts.output, opts.no_redact_paths);
@@ -102,7 +102,7 @@ pub fn run_debug(opts: DebugOpts) -> Result<()> {
         |sections: &mut Vec<Section>, name: &'static str, pair: (String, serde_json::Value)| {
             sections.push(redact_section(
                 name,
-                pair.0,
+                &pair.0,
                 pair.1,
                 home.as_deref(),
                 opts.no_redact_paths,
@@ -163,7 +163,7 @@ pub fn run_debug(opts: DebugOpts) -> Result<()> {
 
     if let Some(bundle_path) = &opts.bundle {
         if opts.dry_run {
-            podbox::ui::would(&format!("write debug bundle to {}", bundle_path.display()));
+            crate::ui::would(&format!("write debug bundle to {}", bundle_path.display()));
         } else {
             let mut files: Vec<(String, String)> = vec![("debug.txt".into(), summary.clone())];
             for section in &sections {
@@ -234,15 +234,15 @@ fn print_debug_json(
         payload["bundle"] = serde_json::json!(bundle.display().to_string());
         payload["written"] = serde_json::json!(written);
     }
-    podbox::contract::print_json(payload)
+    crate::contract::print_json(payload)
 }
 
 fn summary_text(name: Option<&str>, sections: &[Section], redacted: &[&str]) -> String {
     let mut out = format!(
         "podbox debug bundle\ntime: {}\npodbox: {} (build {})\ncontainer: {}\nsections: {}\n",
-        podbox::history::now_rfc3339(),
-        podbox::VERSION,
-        podbox::BUILD_VERSION,
+        crate::history::now_rfc3339(),
+        crate::VERSION,
+        crate::BUILD_VERSION,
         name.unwrap_or("(none selected)"),
         sections
             .iter()
@@ -307,7 +307,7 @@ fn run_last(output: OutputFormat, no_redact_paths: bool) -> Result<()> {
         }
     });
     match output {
-        OutputFormat::Json => podbox::contract::print_json(serde_json::json!({
+        OutputFormat::Json => crate::contract::print_json(serde_json::json!({
             "last_error": contents,
             "path": path.display().to_string(),
         })),
@@ -379,7 +379,7 @@ fn read_first_line(path: &Path) -> Option<String> {
 }
 
 fn versions_section(ctx: &DebugCtx<'_>) -> (String, serde_json::Value) {
-    let embedded = podbox::guest::PODBOX_GUEST.is_some();
+    let embedded = crate::guest::PODBOX_GUEST.is_some();
     let podman_version = run_capture("podman", &["--version"], Duration::from_secs(5))
         .map(|text| first_line(&text))
         .filter(|line| !line.is_empty());
@@ -399,14 +399,14 @@ fn versions_section(ctx: &DebugCtx<'_>) -> (String, serde_json::Value) {
     let mut guest_label: Option<String> = None;
     let mut protocol_label: Option<String> = None;
     if let Some(config) = &ctx.resolved.config
-        && let Ok(labels) = podbox::labels::fetch(&config.local_image_tag())
+        && let Ok(labels) = crate::labels::fetch(&config.local_image_tag())
     {
         guest_label = labels.get("podbox.guest_version").cloned();
         protocol_label = labels.get("podbox.protocol_version").cloned();
     }
     let mut guest_running: Option<String> = None;
     if let Some(name) = ctx.name
-        && podbox::podman::query_state(name).is_ok_and(|state| state.is_running())
+        && crate::podman::query_state(name).is_ok_and(|state| state.is_running())
     {
         guest_running = run_capture(
             "podman",
@@ -421,10 +421,10 @@ fn versions_section(ctx: &DebugCtx<'_>) -> (String, serde_json::Value) {
     };
     let text = format!(
         "podbox: {} (build {})\nembedded guest: {}\nguest in image (label): {}\nguest protocol (label): {}\nguest in running container: {}\npodman: {}\nsystemd: {}\nkernel: {}\nos: {}",
-        podbox::VERSION,
-        podbox::BUILD_VERSION,
+        crate::VERSION,
+        crate::BUILD_VERSION,
         if embedded {
-            format!("embedded (guest version {})", podbox::VERSION)
+            format!("embedded (guest version {})", crate::VERSION)
         } else {
             "not embedded in this build".to_string()
         },
@@ -437,8 +437,8 @@ fn versions_section(ctx: &DebugCtx<'_>) -> (String, serde_json::Value) {
         opt(&os_name),
     );
     let json = serde_json::json!({
-        "podbox": podbox::VERSION,
-        "podbox_build": podbox::BUILD_VERSION,
+        "podbox": crate::VERSION,
+        "podbox_build": crate::BUILD_VERSION,
         "embedded_guest": embedded,
         "guest_in_image": guest_label,
         "guest_protocol_in_image": protocol_label,
@@ -637,10 +637,10 @@ fn state_section(ctx: &DebugCtx<'_>) -> (String, serde_json::Value) {
     let Some(name) = ctx.name else {
         return ("no container selected".to_string(), serde_json::json!({}));
     };
-    let state = podbox::podman::query_state(name)
+    let state = crate::podman::query_state(name)
         .map(|state| state.label().to_string())
         .unwrap_or_else(|_| "unavailable".to_string());
-    let installed = podbox::quadlet_install::is_installed(name);
+    let installed = crate::quadlet_install::is_installed(name);
     let units = unit_names(name);
     let mut args: Vec<std::ffi::OsString> = vec![
         "--user".into(),
@@ -704,7 +704,7 @@ fn socket_section(ctx: &DebugCtx<'_>) -> (String, serde_json::Value) {
     let Some(name) = ctx.name else {
         return ("no container selected".to_string(), serde_json::json!({}));
     };
-    let path = podbox::protocol::sysutil::xdg_runtime_dir()
+    let path = crate::protocol::sysutil::xdg_runtime_dir()
         .join("podbox")
         .join(format!("{name}.sock"));
     let metadata = std::fs::metadata(&path).ok();
@@ -828,9 +828,9 @@ fn exposure_section(ctx: &DebugCtx<'_>) -> (String, serde_json::Value) {
     lines.push(format!(
         "clipboard: {}",
         match config.integration.clipboard {
-            podbox::config::ClipboardAccess::Off => "off",
-            podbox::config::ClipboardAccess::WriteOnly => "write-only",
-            podbox::config::ClipboardAccess::Full => "full",
+            crate::config::ClipboardAccess::Off => "off",
+            crate::config::ClipboardAccess::WriteOnly => "write-only",
+            crate::config::ClipboardAccess::Full => "full",
         }
     ));
     lines.push(format!("notify: {}", on(config.integration.notify)));
@@ -1026,7 +1026,7 @@ fn resolve_for_debug(name: Option<&str>, config_hint: Option<&Path>) -> Resolved
             None => (None, format!("not found for '{name}'")),
         }
     } else if let Ok(cwd) = std::env::current_dir()
-        && let Some(project) = podbox::config::project::ProjectLocator::find(&cwd)
+        && let Some(project) = crate::config::project::ProjectLocator::find(&cwd)
     {
         (
             Some(project.path.clone()),
@@ -1051,7 +1051,7 @@ fn resolve_for_debug(name: Option<&str>, config_hint: Option<&Path>) -> Resolved
     };
     let is_project = path.file_name().is_some_and(|name| name == ".podbox.toml");
     let loaded = if is_project {
-        podbox::config::project::load_project_file(&path)
+        crate::config::project::load_project_file(&path)
     } else {
         Config::load(&path)
     };
@@ -1096,10 +1096,10 @@ fn classify_origin(path: &Path) -> String {
 }
 
 fn debug_config_path(name: &str) -> Option<PathBuf> {
-    podbox::config::find_config_path(name)
-        .or_else(|| podbox::config::find_by_runtime_or_stem(name))
+    crate::config::find_config_path(name)
+        .or_else(|| crate::config::find_by_runtime_or_stem(name))
         .or_else(|| {
-            podbox::config::project::project_registry_entry(name)
+            crate::config::project::project_registry_entry(name)
                 .map(|entry| PathBuf::from(entry.file))
                 .filter(|path| path.is_file())
         })
@@ -1153,7 +1153,7 @@ fn extends_chain(path: &Path) -> Vec<String> {
 fn resolve_extends_target(target: &str, dir: &Path) -> (String, Option<(PathBuf, String)>) {
     if let Some(name) = target.strip_prefix("builtin:") {
         let name = name.trim().to_lowercase();
-        return match podbox::profiles::find_builtin(&name) {
+        return match crate::profiles::find_builtin(&name) {
             Some(profile) => (
                 format!("extends = \"builtin:{name}\""),
                 Some((
@@ -1166,7 +1166,7 @@ fn resolve_extends_target(target: &str, dir: &Path) -> (String, Option<(PathBuf,
     }
     if let Some(name) = target.strip_prefix("profile:") {
         let name = name.trim();
-        return match podbox::profiles::find(name) {
+        return match crate::profiles::find(name) {
             Some(profile) => (
                 format!("extends = \"profile:{name}\""),
                 Some((
@@ -1191,7 +1191,7 @@ fn resolve_extends_target(target: &str, dir: &Path) -> (String, Option<(PathBuf,
             dir.join(target)
         }
     } else {
-        match podbox::config::find_config_path(target) {
+        match crate::config::find_config_path(target) {
             Some(path) => path,
             None => return (format!("extends = \"{target}\" (unresolved)"), None),
         }
@@ -1229,17 +1229,17 @@ fn env_value_allowed(key: &str) -> bool {
 
 fn redact_section(
     name: &'static str,
-    text: String,
+    text: &str,
     mut json: serde_json::Value,
     home: Option<&str>,
     no_redact_paths: bool,
 ) -> Section {
     let redacted_text = if no_redact_paths {
-        redact_secrets(&text)
+        redact_secrets(text)
     } else {
-        redact_text(&text, home)
+        redact_text(text, home)
     };
-    let text_changed = redacted_text != text;
+    let text_changed = redacted_text.as_str() != text;
     let json_changed = redact_json_value(&mut json, home.filter(|_| !no_redact_paths));
     Section {
         name,

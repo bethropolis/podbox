@@ -2,8 +2,8 @@
 
 use anyhow::{Context, Result};
 
-use podbox::config::Config;
-use podbox::systemd;
+use crate::config::Config;
+use crate::systemd;
 
 /// Remove a container and optionally its home directory.
 pub fn run_remove(
@@ -22,20 +22,20 @@ pub fn run_remove(
             println!("systemctl --user reset-failed {name}.service");
         }
         if remove_config {
-            let p = podbox::config::find_config_path(name)
-                .unwrap_or_else(|| podbox::config::profiles_dir().join(format!("{name}.toml")));
+            let p = crate::config::find_config_path(name)
+                .unwrap_or_else(|| crate::config::profiles_dir().join(format!("{name}.toml")));
             println!("rm {}", p.display());
         }
         if home {
             println!("rm -rf {}", config.container.home.display());
         }
-        podbox::ui::would(&format!("remove project registry entry for '{name}'"));
+        crate::ui::would(&format!("remove project registry entry for '{name}'"));
         return Ok(());
     }
 
     if !force {
-        let ctx = podbox::ui::Ctx::new(false, force, dry_run);
-        if let Err(e) = podbox::ui::confirm(&ctx, &format!("Remove container '{name}'?"), false) {
+        let ctx = crate::ui::Ctx::new(false, force, dry_run);
+        if let Err(e) = crate::ui::confirm(&ctx, &format!("Remove container '{name}'?"), false) {
             return Err(e.into());
         }
     }
@@ -43,16 +43,15 @@ pub fn run_remove(
     // 1. Stop and remove the podman container (best-effort)
     // `--ignore`: a container that was never created (or already gone) is
     // not a failure here — removal proceeds to rm, which is also --ignore.
-    if let Err(e) = podbox::process::run_checked(
-        "podman",
-        &podbox::process::args(&["stop", "--ignore", name]),
-    ) {
+    if let Err(e) =
+        crate::process::run_checked("podman", &crate::process::args(&["stop", "--ignore", name]))
+    {
         eprintln!("Warning: failed to stop container '{name}': {e}");
     }
     // `--ignore`: a container that was never created is not an error here.
-    if let Err(e) = podbox::process::run_checked(
+    if let Err(e) = crate::process::run_checked(
         "podman",
-        &podbox::process::args(&["rm", "-f", "--ignore", name]),
+        &crate::process::args(&["rm", "-f", "--ignore", name]),
     ) {
         eprintln!("Warning: failed to remove container '{name}': {e}");
     }
@@ -62,7 +61,7 @@ pub fn run_remove(
         if let Err(e) = systemd::stop_unit(name) {
             eprintln!("Warning: failed to stop systemd unit '{name}': {e}");
         }
-        if let Err(e) = podbox::quadlet_install::uninstall(name) {
+        if let Err(e) = crate::quadlet_install::uninstall(name) {
             eprintln!("Warning: failed to uninstall Quadlet files for '{name}': {e}");
         }
         if let Err(e) = systemd::reset_failed(name) {
@@ -72,7 +71,7 @@ pub fn run_remove(
 
     // 3. Optionally delete the TOML definition
     if remove_config {
-        if let Some(config_path) = podbox::config::find_config_path(name) {
+        if let Some(config_path) = crate::config::find_config_path(name) {
             std::fs::remove_file(&config_path)?;
             println!("Config '{}' removed.", config_path.display());
         }
@@ -81,18 +80,18 @@ pub fn run_remove(
     println!("Container '{name}' removed.");
     // Project boxes forget their registry entry with the container; a
     // stale record would resurface as an orphaned list row forever.
-    if let Err(e) = podbox::config::project::remove_project(name) {
+    if let Err(e) = crate::config::project::remove_project(name) {
         eprintln!("Warning: failed to remove project registry entry for '{name}': {e}");
     }
-    drop(podbox::history::record(name, "remove", "container removed")); // best effort: history is telemetry; a failed write must not fail the operation it records
+    drop(crate::history::record(name, "remove", "container removed")); // best effort: history is telemetry; a failed write must not fail the operation it records
 
     // 4. Optionally remove the home directory
     if home {
         let home = &config.container.home;
         if home.exists() {
             if !force {
-                let ctx = podbox::ui::Ctx::new(false, force, dry_run);
-                if podbox::ui::confirm(
+                let ctx = crate::ui::Ctx::new(false, force, dry_run);
+                if crate::ui::confirm(
                     &ctx,
                     &format!("Remove home directory '{}'?", home.display()),
                     false,
@@ -103,9 +102,9 @@ pub fn run_remove(
                     return Ok(());
                 }
             }
-            let mut argv = podbox::process::args(&["unshare", "rm", "-rf"]);
+            let mut argv = crate::process::args(&["unshare", "rm", "-rf"]);
             argv.push(home.as_os_str().to_owned());
-            let status = podbox::process::spawn_interactive("podman", &argv)
+            let status = crate::process::spawn_interactive("podman", &argv)
                 .context("failed to run podman unshare")?;
             if !status.success() {
                 anyhow::bail!(
@@ -128,8 +127,8 @@ pub fn run_remove(
 fn find_stale_containers() -> Vec<String> {
     let mut stale = Vec::new();
 
-    for name in podbox::quadlet_install::list_installed_names() {
-        if podbox::config::find_by_runtime_name(&name).is_none() {
+    for name in crate::quadlet_install::list_installed_names() {
+        if crate::config::find_by_runtime_name(&name).is_none() {
             stale.push(name);
         }
     }
@@ -154,8 +153,8 @@ pub fn run_remove_stale(dry_run: bool, force: bool) -> Result<()> {
     }
 
     if !force {
-        let ctx = podbox::ui::Ctx::new(false, force, dry_run);
-        if let Err(e) = podbox::ui::confirm(&ctx, "Remove these?", false) {
+        let ctx = crate::ui::Ctx::new(false, force, dry_run);
+        if let Err(e) = crate::ui::confirm(&ctx, "Remove these?", false) {
             return Err(e.into());
         }
     }
@@ -166,14 +165,14 @@ pub fn run_remove_stale(dry_run: bool, force: bool) -> Result<()> {
             continue;
         }
 
-        if let Err(e) = podbox::quadlet_install::uninstall(name) {
+        if let Err(e) = crate::quadlet_install::uninstall(name) {
             eprintln!("Warning: failed to uninstall '{name}': {e}");
         }
 
         // `--ignore`: the stale runtime may have no container left to remove.
-        if let Err(e) = podbox::process::run_checked(
+        if let Err(e) = crate::process::run_checked(
             "podman",
-            &podbox::process::args(&["rm", "-f", "--ignore", name]),
+            &crate::process::args(&["rm", "-f", "--ignore", name]),
         ) {
             eprintln!("Warning: failed to remove container '{name}': {e}");
         }
@@ -183,7 +182,7 @@ pub fn run_remove_stale(dry_run: bool, force: bool) -> Result<()> {
         }
         // A stale registry entry would resurrect a ghost box in `list`;
         // warn like the sibling cleanup steps above instead of hiding it.
-        if let Err(e) = podbox::config::project::remove_project(name) {
+        if let Err(e) = crate::config::project::remove_project(name) {
             eprintln!("Warning: failed to remove project registry entry for '{name}': {e}");
         }
 

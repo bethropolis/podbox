@@ -74,23 +74,23 @@ pub(in crate::socket_host) fn handle_notify(
     stream: &mut UnixStream,
     actions: &dyn HostActions,
     container_name: &str,
-    summary: String,
-    body: String,
-    urgency: String,
-    app_name: String,
-    choices: Vec<crate::protocol::NotifyAction>,
+    summary: &str,
+    body: &str,
+    urgency: &str,
+    app_name: &str,
+    choices: &[crate::protocol::NotifyAction],
     notification_id: u32,
 ) -> anyhow::Result<()> {
     let (summary, body, app_name, choices) =
-        sanitize_notify(container_name, &summary, &body, &app_name, &choices);
+        sanitize_notify(container_name, summary, body, app_name, choices);
     if choices.is_empty() {
-        if let Err(e) = actions.notify(&summary, &body, &urgency, &app_name, &choices) {
+        if let Err(e) = actions.notify(&summary, &body, urgency, &app_name, &choices) {
             tracing::debug!("notification not shown: {e:#}");
         }
         return Ok(());
     }
     let action_key = actions
-        .notify(&summary, &body, &urgency, &app_name, &choices)
+        .notify(&summary, &body, urgency, &app_name, &choices)
         .unwrap_or_else(|e| {
             tracing::warn!("notification with actions not shown: {e:#}");
             String::new()
@@ -192,9 +192,9 @@ pub(in crate::socket_host) fn handle_xdg_open(
     stream: &mut UnixStream,
     actions: &dyn HostActions,
     allowed: &[String],
-    uri: String,
+    uri: &str,
 ) -> anyhow::Result<()> {
-    match validate_uri(&uri, allowed) {
+    match validate_uri(uri, allowed) {
         Ok(validated) => actions.open_uri(&validated)?,
         Err(e) => {
             tracing::warn!("refused xdg-open request: {e}");
@@ -217,7 +217,7 @@ pub(in crate::socket_host) fn handle_xdg_open(
 pub(in crate::socket_host) fn handle_clipboard_set(
     stream: &mut UnixStream,
     actions: &dyn HostActions,
-    text: String,
+    text: &str,
 ) -> anyhow::Result<()> {
     if text.len() > crate::protocol::MAX_CLIPBOARD_BYTES {
         write_frame(
@@ -232,7 +232,7 @@ pub(in crate::socket_host) fn handle_clipboard_set(
         )?;
         return Ok(());
     }
-    actions.clipboard_set(&text)
+    actions.clipboard_set(text)
 }
 
 /// Handle a `ClipboardGet` message from the guest.

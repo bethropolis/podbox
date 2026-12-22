@@ -48,6 +48,9 @@ pub mod xdg;
 // default) so `podbox-wasm` can depend on this crate with
 // `default-features = false`.
 #[cfg(feature = "cli")]
+#[doc(hidden)]
+pub mod app;
+#[cfg(feature = "cli")]
 #[expect(
     clippy::print_stdout,
     clippy::print_stderr,
@@ -58,6 +61,14 @@ pub mod build;
 #[cfg(feature = "cli")]
 #[doc(hidden)]
 pub mod cli;
+#[cfg(feature = "cli")]
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "command data output, dry-run previews, and progress confirmations are intentional stdout; warnings go to stderr"
+)]
+#[doc(hidden)]
+pub mod commands;
 #[cfg(feature = "cli")]
 #[doc(hidden)]
 pub mod compositor;

@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use podbox::config::Config;
-use podbox::xdg::ResolvedXdgDirs;
+use crate::config::Config;
+use crate::xdg::ResolvedXdgDirs;
 
 use crate::commands::runtime::mount_map;
 

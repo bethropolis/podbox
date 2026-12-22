@@ -10,10 +10,10 @@
 
 use anyhow::Result;
 
-use podbox::config::Config;
-use podbox::config::project::{ConfigOrigin, record_project};
-use podbox::env::HostEnv;
-use podbox::xdg::ResolvedXdgDirs;
+use crate::config::Config;
+use crate::config::project::{ConfigOrigin, record_project};
+use crate::env::HostEnv;
+use crate::xdg::ResolvedXdgDirs;
 
 /// `podbox up [NAME] [--no-enter]`.
 pub fn run_up(
@@ -28,13 +28,13 @@ pub fn run_up(
     // Build first when stale: `build::run` with `rebuild = false` is the
     // cache-aware entry point (lock-file fingerprint + image digest), so
     // a fresh image is a fast no-op here rather than a forced rebuild.
-    podbox::build::run(
+    crate::build::run(
         config,
         env,
         xdg,
         dry_run,
         false,
-        podbox::cli::OutputFormat::Text,
+        crate::cli::OutputFormat::Text,
     )?;
     // `run_start` covers the remaining auto-healing: image missing →
     // build (now present), Quadlet missing → install, then start.
@@ -49,7 +49,7 @@ pub fn run_up(
 
     if let Some(project) = origin.project_file() {
         if dry_run {
-            podbox::ui::would(&format!(
+            crate::ui::would(&format!(
                 "record project '{name}' in the registry ({} bytes)",
                 project.path.display().to_string().len()
             ));
@@ -82,7 +82,7 @@ pub fn run_down(config: &Config, name: &str, dry_run: bool, rm: bool) -> Result<
     if rm {
         crate::commands::lifecycle::run_remove(config, name, dry_run, false, true, false)?;
         if dry_run {
-            podbox::ui::would(&format!("remove project registry entry for '{name}'"));
+            crate::ui::would(&format!("remove project registry entry for '{name}'"));
         }
     }
     Ok(())

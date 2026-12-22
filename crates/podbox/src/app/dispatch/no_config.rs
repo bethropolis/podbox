@@ -3,8 +3,8 @@ use anyhow::{Context, Result};
 use super::super::ctx::Ctx;
 use super::super::handlers;
 use super::super::resolve::{self, ConfigResolveError};
+use crate::cli::{CacheCommand, Cli, Command, ConfigCommand};
 use crate::commands;
-use podbox::cli::{CacheCommand, Cli, Command, ConfigCommand};
 
 use super::doctor::dispatch_doctor;
 use super::publish;
@@ -16,7 +16,7 @@ use super::publish;
 /// (`config set`, `doctor`), or are flagged modes that must not depend on a
 /// target that could be gone (`disable --force`, `remove --stale`,
 /// `stop --all`).
-pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -> Result<()> {
+pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<&str>) -> Result<()> {
     let dry = ctx.dry_run;
     match &cli.command {
         Command::InternalStdinWatchdog(args) => {
@@ -26,7 +26,7 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
         Command::Completions(args) => commands::definition::run_completions(args.shell, args.abbrs),
 
         Command::History(args) => {
-            commands::history::run_history(args.name.clone(), args.limit, args.output.into())
+            commands::history::run_history(args.name.as_deref(), args.limit, args.output.into())
         }
 
         Command::Cache(args) => {
@@ -82,8 +82,8 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
         // so a broken definition still yields a bundle) instead of going
         // through shared resolution. `target` already carries the
         // positional → -C → env → active-context chain.
-        Command::Debug(args) => commands::debug::run_debug(commands::debug::DebugOpts {
-            name: target.clone(),
+        Command::Debug(args) => commands::debug::run_debug(&commands::debug::DebugOpts {
+            name: target.map(str::to_owned),
             bundle: args.bundle.clone(),
             only: args.only.clone(),
             skip: args.skip.clone(),
@@ -99,8 +99,8 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
 
         Command::Top(args) => commands::stats::run_top(&args.name),
 
-        Command::Stats(args) => commands::stats::run_stats(commands::stats::StatsOpts {
-            name: target.clone(),
+        Command::Stats(args) => commands::stats::run_stats(&commands::stats::StatsOpts {
+            name: target.map(str::to_owned),
             no_stream: args.no_stream,
             watch: args.watch,
             interval: args.interval.clone(),
@@ -111,8 +111,8 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
         Command::Info(args) => commands::info::run_info(args.output.into()),
 
         Command::Watch(args) => commands::watch::run_watch(
-            args.name.clone().or_else(|| cli.global.container.clone()),
-            cli.global.config.clone(),
+            args.name.as_deref().or(cli.global.container.as_deref()),
+            cli.global.config.as_deref(),
             args.interval,
             args.output.into(),
             dry,
@@ -154,7 +154,7 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
             force: args.force,
         }),
 
-        Command::Edit(args) => handlers::run_edit(dry, target.as_deref(), args.rebuild),
+        Command::Edit(args) => handlers::run_edit(dry, target, args.rebuild),
 
         // Systemd runs these with the box name in the unit. They load that
         // config directly: generic resolution would ignore the name and
@@ -164,17 +164,16 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<String>) -
         }
 
         Command::Compositor(args) => {
-            let config_path = podbox::config::find_by_runtime_or_stem(&args.name)
-                .ok_or_else(|| podbox::config::missing_config_error(&args.name))?;
-            let config = podbox::config::Config::load(&config_path)?;
-            podbox::compositor::run_compositor(&config, &args.name)
+            let config_path = crate::config::find_by_runtime_or_stem(&args.name)
+                .ok_or_else(|| crate::config::missing_config_error(&args.name))?;
+            let config = crate::config::Config::load(&config_path)?;
+            crate::compositor::run_compositor(&config, &args.name)
         }
 
-        Command::FindDefinition(_) => commands::definition::run_find_definition(target.as_deref()),
+        Command::FindDefinition(_) => commands::definition::run_find_definition(target),
 
         Command::Disable(args) if args.force => {
             let name = target
-                .as_deref()
                 .context("--force requires a container name (positional, -C, PODBOX_CONTAINER env, or active context)")?
                 .to_string();
             commands::lifecycle::run_disable(&name, dry)
