@@ -846,11 +846,19 @@ fn exposure_section(ctx: &DebugCtx<'_>) -> (String, serde_json::Value) {
         let mut entries: Vec<_> = allowlist.iter().collect();
         entries.sort_by_key(|(alias, _)| *alias);
         for (alias, entry) in entries {
+            let guard = match entry.args_policy() {
+                Some(policy) => format!(
+                    "args: allow=[{}] deny=[{}]",
+                    policy.allow.join(", "),
+                    policy.deny.join(", ")
+                ),
+                None if entry.filter_enabled() => "filter: on".into(),
+                None => "filter: off".into(),
+            };
             lines.push(format!(
-                "  host_exec[{alias}]: {} (shim: {}, filter: {})",
+                "  host_exec[{alias}]: {} (shim: {}, {guard})",
                 entry.path(),
                 if entry.shim_enabled() { "yes" } else { "no" },
-                if entry.filter_enabled() { "on" } else { "off" },
             ));
         }
     }

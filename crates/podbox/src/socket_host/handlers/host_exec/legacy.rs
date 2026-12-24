@@ -4,9 +4,11 @@ use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::config::IntegrationConfig;
+use crate::config::Config;
 use crate::protocol::{ExecStream, HostMessage, write_frame};
+use crate::socket_host::HostActions;
 
+use super::approval::authorize_host_exec;
 use super::{exit_code_and_signal, host_exec_failed, resolve_host_exec_request};
 
 /// How long a legacy (non fd-passing) host-exec child may run before it
@@ -36,15 +38,26 @@ const EXEC_CHUNK_LEN: usize = 16 * 1024;
 )]
 pub(in crate::socket_host) fn handle_host_exec(
     stream: &mut UnixStream,
-    config: &IntegrationConfig,
+    config: &Config,
+    actions: &dyn HostActions,
+    container: &str,
     cmd: &str,
     args: &[String],
     streaming: bool,
 ) -> anyhow::Result<()> {
-    let canonical_path = match resolve_host_exec_request(config, cmd, args) {
+    let canonical_path = match resolve_host_exec_request(&config.integration, cmd, args) {
         Ok(p) => p,
         Err(msg) => return host_exec_failed(stream, &msg),
     };
+    let Some(entry) = config.integration.host_exec.resolve(cmd) else {
+        return host_exec_failed(
+            stream,
+            &format!("Permission denied: '{cmd}' is not in the host-exec allowlist"),
+        );
+    };
+    if let Err(msg) = authorize_host_exec(config, actions, container, cmd, entry, args) {
+        return host_exec_failed(stream, &msg);
+    }
 
     match Command::new(&canonical_path)
         .args(args)

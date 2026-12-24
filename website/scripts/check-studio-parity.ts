@@ -136,6 +136,22 @@ const cases: Array<[string, Partial<StudioValues>]> = [
         { alias: "host-tool", path: "/usr/local/bin/host-tool", refuseHome: false },
       ],
       hostExecCwd: "home",
+      hostExecApproval: "first-use",
+    },
+  ],
+  [
+    "host-exec-args-policy",
+    {
+      hostExecEnabled: true,
+      hostExecApproval: "always",
+      hostExecList: [
+        {
+          alias: "git",
+          path: "/usr/bin/git",
+          argsAllow: "status, log *",
+          argsDeny: "-c, --exec-path*",
+        },
+      ],
     },
   ],
   // [security.secrets]: all source kinds plus mount env export and

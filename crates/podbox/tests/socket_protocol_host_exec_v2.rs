@@ -64,6 +64,7 @@ fn home_allowed(path: String) -> HostExecEntry {
         shim: true,
         refuse_home: false,
         timeout: None,
+        args: None,
     }
 }
 
@@ -259,6 +260,7 @@ fn host_exec_v2_per_entry_timeout_kills_and_reports_signal_death() {
                 shim: false,
                 refuse_home: false,
                 timeout: Some(1),
+                args: None,
             },
         );
     let (mut c, h) = start(cfg, Arc::default());
@@ -305,6 +307,7 @@ fn host_exec_v2_per_entry_timeout_spares_a_command_that_finishes_in_time() {
                 shim: false,
                 refuse_home: false,
                 timeout: Some(5),
+                args: None,
             },
         );
     let (mut c, h) = start(cfg, Arc::default());
@@ -511,6 +514,7 @@ fn host_exec_v2_tty_sessions_are_never_time_limited() {
                 // Smaller than the child's actual runtime: a deadline
                 // kill would report 137 + SIGKILL instead of this exit.
                 timeout: Some(1),
+                args: None,
             },
         );
     let (mut c, h) = start(cfg, Arc::default());

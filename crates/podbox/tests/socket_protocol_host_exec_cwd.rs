@@ -122,6 +122,7 @@ impl CwdFixture {
                 shim: true,
                 refuse_home: false,
                 timeout: None,
+                args: None,
             }
         };
         cfg.integration

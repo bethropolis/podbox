@@ -79,18 +79,22 @@ pub(crate) fn print_exposure_summary(config: &Config) {
             entries.sort_by_key(|(k, _)| *k);
             for (alias, entry) in entries {
                 let shim = if entry.shim_enabled() { "yes" } else { "no" };
-                let filter = if entry.filter_enabled() {
-                    "ON (sanitized)"
-                } else {
-                    "OFF (unfiltered)"
+                let guard = match entry.args_policy() {
+                    Some(policy) => format!(
+                        "args: allow=[{}] deny=[{}]",
+                        policy.allow.join(", "),
+                        policy.deny.join(", ")
+                    ),
+                    None if entry.filter_enabled() => "filter: ON (sanitized)".into(),
+                    None => "filter: OFF (unfiltered)".into(),
                 };
                 // Keep alignment pleasant without over-formatting: bullet line
                 println!(
-                    "    • {:<12} → {:<28} [shim: {}, filter: {}]",
+                    "    • {:<12} → {:<28} [shim: {}, {}]",
                     alias,
                     entry.path(),
                     shim,
-                    filter
+                    guard
                 );
             }
         }

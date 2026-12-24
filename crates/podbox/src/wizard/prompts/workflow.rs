@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 
 use crate::config::{
-    BuiltinCaches, Config, HostExecConfig, HostExecCwd, HostExecEntry, SharedCachesConfig,
-    builtin_cache_list,
+    BuiltinCaches, Config, HostExecApproval, HostExecConfig, HostExecCwd, HostExecEntry,
+    SharedCachesConfig, builtin_cache_list,
 };
 
 use super::{confirm_risky, print_list, split_csv, split_list};
@@ -176,6 +176,7 @@ pub(crate) fn prompt_host_exec(
         enabled: true,
         allowlist: Some(allowlist),
         cwd,
+        approval: HostExecApproval::Never,
     })
 }
 

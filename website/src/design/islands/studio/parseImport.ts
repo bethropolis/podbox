@@ -97,6 +97,12 @@ function parseAllowlist(rec: unknown): HostExecItem[] | undefined {
           filter: bool(detail.filter),
           shim: bool(detail.shim),
           refuseHome: bool(detail.refuse_home),
+          argsAllow: Array.isArray((detail.args as any)?.allow)
+            ? ((detail.args as any).allow as unknown[]).filter((x): x is string => typeof x === 'string').join(', ')
+            : undefined,
+          argsDeny: Array.isArray((detail.args as any)?.deny)
+            ? ((detail.args as any).deny as unknown[]).filter((x): x is string => typeof x === 'string').join(', ')
+            : undefined,
         };
       }
       return { alias, path: '', timeout: undefined };
@@ -272,6 +278,7 @@ export function tomlToPatch(doc: Record<string, any>): Patch {
   if (hostExec && typeof hostExec === 'object') {
     if (bool(hostExec.enabled) !== undefined) patch.hostExecEnabled = hostExec.enabled;
     if (typeof hostExec.cwd === 'string') patch.hostExecCwd = hostExec.cwd;
+    if (typeof hostExec.approval === 'string') patch.hostExecApproval = hostExec.approval;
     const allow = parseAllowlist(hostExec.allowlist);
     if (allow) patch.hostExecList = allow;
   }

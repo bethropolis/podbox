@@ -4,6 +4,51 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::defaults::{default_true, is_true};
 
+/// Declarative argument policy for one host-exec allowlist entry.
+///
+/// - `deny`: any single argument matching one of these globs is rejected.
+/// - `allow`: when non-empty, the whole argument sequence must match at
+///   least one pattern. A pattern is whitespace-separated tokens; each token
+///   is a glob matched against one argument, and a bare `*` token matches
+///   zero or more arguments (so `"log *"` matches `log` with any tail).
+///
+/// `*` matches any characters, `?` matches one character. Setting `args`
+/// replaces the legacy substring `filter` blocklist for that entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostExecArgsPolicy {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny: Vec<String>,
+}
+
+/// Whether a host-exec request asks the user before running.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, strum::VariantNames,
+)]
+#[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
+pub enum HostExecApproval {
+    /// Run allowlisted requests without prompting (default, historical).
+    #[default]
+    Never,
+    /// Prompt once per container + command + entry policy; remember in state.
+    FirstUse,
+    /// Prompt on every request, even if approved before.
+    Always,
+}
+
+impl HostExecApproval {
+    /// Stable config spelling, used in docs and the project risk surface.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Never => "never",
+            Self::FirstUse => "first-use",
+            Self::Always => "always",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum HostExecEntry {
@@ -31,6 +76,9 @@ pub enum HostExecEntry {
         /// `timeout_secs` docs in `docs/config.md`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout: Option<u32>,
+        /// Declarative argument allow/deny globs; replaces `filter` when set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        args: Option<HostExecArgsPolicy>,
     },
 }
 
@@ -74,6 +122,14 @@ impl HostExecEntry {
             Self::Detailed { timeout, .. } => timeout.map(u64::from),
         }
     }
+
+    /// The declarative argument policy, when set on a detailed entry.
+    pub fn args_policy(&self) -> Option<&HostExecArgsPolicy> {
+        match self {
+            Self::Simple(_) => None,
+            Self::Detailed { args, .. } => args.as_ref(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -87,6 +143,13 @@ pub struct HostExecConfig {
     /// per request, so no generated unit carries it.
     #[serde(default, skip_serializing_if = "is_default_host_exec_cwd")]
     pub cwd: HostExecCwd,
+    /// Whether host-exec requests prompt the user before running.
+    #[serde(default, skip_serializing_if = "is_default_host_exec_approval")]
+    pub approval: HostExecApproval,
+}
+
+fn is_default_host_exec_approval(v: &HostExecApproval) -> bool {
+    *v == HostExecApproval::default()
 }
 
 /// What the host does with the `cwd` a fd-passing request carries.

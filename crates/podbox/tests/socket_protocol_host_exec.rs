@@ -101,6 +101,7 @@ fn host_exec_refuses_argument_injection_patterns() {
                 shim: true,
                 refuse_home: true,
                 timeout: None,
+                args: None,
             },
         );
     let (mut c, h) = start(cfg, Arc::default());

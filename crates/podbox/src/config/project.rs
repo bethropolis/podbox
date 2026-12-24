@@ -710,11 +710,22 @@ pub fn risk_surface(config: &Config, project_root: &Path) -> Result<String> {
         "integration.host_exec.cwd={}",
         host_exec_cwd_token(host_exec.cwd)
     ));
+    push(format!(
+        "integration.host_exec.approval={}",
+        host_exec.approval.as_str()
+    ));
     if let Some(allowlist) = &host_exec.allowlist {
         // BTreeMap iteration is alias-sorted by construction.
         for (alias, entry) in allowlist {
+            let policy = entry.args_policy().map_or_else(String::new, |p| {
+                format!(
+                    "|allow={}|deny={}",
+                    p.allow.join("\x1f"),
+                    p.deny.join("\x1f")
+                )
+            });
             push(format!(
-                "integration.host_exec.allowlist.{alias}={}|filter={}|shim={}|refuse_home={}|timeout={}",
+                "integration.host_exec.allowlist.{alias}={}|filter={}|shim={}|refuse_home={}|timeout={}{policy}",
                 entry.path(),
                 entry.filter_enabled(),
                 entry.shim_enabled(),

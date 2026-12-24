@@ -27,7 +27,7 @@ import {
 } from '../schema';
 import type { StudioState } from '../useStudioState';
 
-type IntegrationPanelProps = Pick<StudioState, 'exportAppsList' | 'exportBinsList' | 'hostExecCwd' | 'hostExecEnabled' | 'hostExecList' | 'hwJoystick' | 'hwKvm' | 'hwSerial' | 'hwUsb' | 'hwWebcam' | 'hwYubikey' | 'intAudio' | 'intClipboard' | 'intDbus' | 'intGitIdentity' | 'intGpgAgent' | 'intGpu' | 'intNotify' | 'intSshAgent' | 'intSyncFonts' | 'intSyncIcons' | 'intSyncThemes' | 'intTerminalOsc' | 'intTerminalPathMap' | 'intWayland' | 'intX11' | 'intXdgOpen' | 'intXdgOpenSchemes' | 'packagesInstallList' | 'setExportAppsList' | 'setExportBinsList' | 'setHostExecCwd' | 'setHostExecEnabled' | 'setHostExecList' | 'setHwJoystick' | 'setHwKvm' | 'setHwSerial' | 'setHwUsb' | 'setHwWebcam' | 'setHwYubikey' | 'setIntAudio' | 'setIntClipboard' | 'setIntDbus' | 'setIntGitIdentity' | 'setIntGpgAgent' | 'setIntGpu' | 'setIntNotify' | 'setIntSshAgent' | 'setIntSyncFonts' | 'setIntSyncIcons' | 'setIntSyncThemes' | 'setIntTerminalOsc' | 'setIntTerminalPathMap' | 'setIntWayland' | 'setIntX11' | 'setIntXdgOpen' | 'setIntXdgOpenSchemes' | 'setXdgDesktop' | 'setXdgDocuments' | 'setXdgDownloads' | 'setXdgMusic' | 'setXdgPictures' | 'setXdgProjects' | 'setXdgVideos' | 'xdgDesktop' | 'xdgDocuments' | 'xdgDownloads' | 'xdgMusic' | 'xdgPictures' | 'xdgProjects' | 'xdgVideos'>;
+type IntegrationPanelProps = Pick<StudioState, 'exportAppsList' | 'exportBinsList' | 'hostExecApproval' | 'hostExecCwd' | 'hostExecEnabled' | 'hostExecList' | 'hwJoystick' | 'hwKvm' | 'hwSerial' | 'hwUsb' | 'hwWebcam' | 'hwYubikey' | 'intAudio' | 'intClipboard' | 'intDbus' | 'intGitIdentity' | 'intGpgAgent' | 'intGpu' | 'intNotify' | 'intSshAgent' | 'intSyncFonts' | 'intSyncIcons' | 'intSyncThemes' | 'intTerminalOsc' | 'intTerminalPathMap' | 'intWayland' | 'intX11' | 'intXdgOpen' | 'intXdgOpenSchemes' | 'packagesInstallList' | 'setExportAppsList' | 'setExportBinsList' | 'setHostExecApproval' | 'setHostExecCwd' | 'setHostExecEnabled' | 'setHostExecList' | 'setHwJoystick' | 'setHwKvm' | 'setHwSerial' | 'setHwUsb' | 'setHwWebcam' | 'setHwYubikey' | 'setIntAudio' | 'setIntClipboard' | 'setIntDbus' | 'setIntGitIdentity' | 'setIntGpgAgent' | 'setIntGpu' | 'setIntNotify' | 'setIntSshAgent' | 'setIntSyncFonts' | 'setIntSyncIcons' | 'setIntSyncThemes' | 'setIntTerminalOsc' | 'setIntTerminalPathMap' | 'setIntWayland' | 'setIntX11' | 'setIntXdgOpen' | 'setIntXdgOpenSchemes' | 'setXdgDesktop' | 'setXdgDocuments' | 'setXdgDownloads' | 'setXdgMusic' | 'setXdgPictures' | 'setXdgProjects' | 'setXdgVideos' | 'xdgDesktop' | 'xdgDocuments' | 'xdgDownloads' | 'xdgMusic' | 'xdgPictures' | 'xdgProjects' | 'xdgVideos'>;
 
 /** Resolve a FIELDS entry by TOML path; a miss is schema drift, so throw. */
 function fieldByPath(tomlPath: string): FieldDef {
@@ -80,7 +80,7 @@ function CompactCheck({
 }
 
 export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; errorMap?: Record<string, string> }) {
-  const { exportAppsList, exportBinsList, hostExecCwd, hostExecEnabled, hostExecList, hwJoystick, hwKvm, hwSerial, hwUsb, hwWebcam, hwYubikey, intAudio, packagesInstallList, intClipboard, intDbus, intGitIdentity, intGpgAgent, intGpu, intNotify, intSshAgent, intSyncFonts, intSyncIcons, intSyncThemes, intTerminalOsc, intTerminalPathMap, intWayland, intX11, intXdgOpen, intXdgOpenSchemes, setExportAppsList, setExportBinsList, setHostExecCwd, setHostExecEnabled, setHostExecList, setHwJoystick, setHwKvm, setHwSerial, setHwUsb, setHwWebcam, setHwYubikey, setIntAudio, setIntClipboard, setIntDbus, setIntGitIdentity, setIntGpgAgent, setIntGpu, setIntNotify, setIntSshAgent, setIntSyncFonts, setIntSyncIcons, setIntSyncThemes, setIntTerminalOsc, setIntTerminalPathMap, setIntWayland, setIntX11, setIntXdgOpen, setIntXdgOpenSchemes, setXdgDesktop, setXdgDocuments, setXdgDownloads, setXdgMusic, setXdgPictures, setXdgProjects, setXdgVideos, xdgDesktop, xdgDocuments, xdgDownloads, xdgMusic, xdgPictures, xdgProjects, xdgVideos } = st;
+  const { exportAppsList, exportBinsList, hostExecApproval, hostExecCwd, hostExecEnabled, hostExecList, hwJoystick, hwKvm, hwSerial, hwUsb, hwWebcam, hwYubikey, intAudio, packagesInstallList, intClipboard, intDbus, intGitIdentity, intGpgAgent, intGpu, intNotify, intSshAgent, intSyncFonts, intSyncIcons, intSyncThemes, intTerminalOsc, intTerminalPathMap, intWayland, intX11, intXdgOpen, intXdgOpenSchemes, setExportAppsList, setExportBinsList, setHostExecApproval, setHostExecCwd, setHostExecEnabled, setHostExecList, setHwJoystick, setHwKvm, setHwSerial, setHwUsb, setHwWebcam, setHwYubikey, setIntAudio, setIntClipboard, setIntDbus, setIntGitIdentity, setIntGpgAgent, setIntGpu, setIntNotify, setIntSshAgent, setIntSyncFonts, setIntSyncIcons, setIntSyncThemes, setIntTerminalOsc, setIntTerminalPathMap, setIntWayland, setIntX11, setIntXdgOpen, setIntXdgOpenSchemes, setXdgDesktop, setXdgDocuments, setXdgDownloads, setXdgMusic, setXdgPictures, setXdgProjects, setXdgVideos, xdgDesktop, xdgDocuments, xdgDownloads, xdgMusic, xdgPictures, xdgProjects, xdgVideos } = st;
   const err = (field: string) => errorMap?.[field];
   const XDG_DIRS = [
     { id: 'documents', label: 'Documents', mode: xdgDocuments, setter: setXdgDocuments },
@@ -496,6 +496,22 @@ export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; 
       ),
       options: enumOptions('integration.host_exec.cwd'),
     },
+    {
+      field: fieldByPath('integration.host_exec.approval'),
+      value: hostExecApproval,
+      onChange: (v) => setHostExecApproval(v as string),
+      label: (
+        <div className="flex items-center">
+          <span>Approval</span>
+          <StudioTooltip
+            section="[integration.host_exec]"
+            title='approval = "never" (default) | "first-use" | "always"'
+            description="Ask through a desktop notification with Allow/Deny actions before host commands run. First-use remembers the decision per container + command + entry policy; failures and timeouts refuse the request (fail-closed)."
+          />
+        </div>
+      ),
+      options: enumOptions('integration.host_exec.approval'),
+    },
   ];
   const terminalFields: SchemaFieldProps[] = [
     {
@@ -837,6 +853,26 @@ export function IntegrationPanel({ st, errorMap }: { st: IntegrationPanelProps; 
                 />
                 <span>s</span>
               </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={e.argsAllow ?? ''}
+                aria-label={`Host exec ${idx + 1} allow args`}
+                spellCheck={false}
+                onChange={(ev) => updateHostExecEntry(idx, { argsAllow: ev.target.value })}
+                placeholder="allow args (comma): status, log *"
+                className={`${STUDIO_FIELD} px-2 py-1.5 text-[10px] font-mono`}
+              />
+              <input
+                type="text"
+                value={e.argsDeny ?? ''}
+                aria-label={`Host exec ${idx + 1} deny args`}
+                spellCheck={false}
+                onChange={(ev) => updateHostExecEntry(idx, { argsDeny: ev.target.value })}
+                placeholder="deny args (comma): -c, --exec-path*"
+                className={`${STUDIO_FIELD} px-2 py-1.5 text-[10px] font-mono`}
+              />
             </div>
           </div>
         ))}

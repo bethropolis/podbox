@@ -74,6 +74,18 @@ fn guest_writable_host_paths(config: &Config) -> Vec<PathBuf> {
     out
 }
 
+fn describe_guard(entry: &crate::config::HostExecEntry) -> String {
+    match entry.args_policy() {
+        Some(policy) => format!(
+            "args: allow=[{}] deny=[{}]",
+            policy.allow.join(", "),
+            policy.deny.join(", ")
+        ),
+        None if entry.filter_enabled() => "filter: ON (sanitized)".into(),
+        None => "filter: OFF (unfiltered)".into(),
+    }
+}
+
 pub(crate) fn check_host_exec(config: &Config) -> Vec<Check> {
     let mut out = Vec::new();
     // ── host-exec allowlist paths: existence + executable ──
@@ -114,11 +126,7 @@ pub(crate) fn check_host_exec(config: &Config) -> Vec<Check> {
                                         ),
                                     ));
                                 } else {
-                                    let filter = if entry.filter_enabled() {
-                                        "filter: ON (sanitized)"
-                                    } else {
-                                        "filter: OFF (unfiltered)"
-                                    };
+                                    let filter = describe_guard(entry);
                                     let shim = if entry.shim_enabled() {
                                         "shim: yes"
                                     } else {
@@ -133,11 +141,7 @@ pub(crate) fn check_host_exec(config: &Config) -> Vec<Check> {
                             }
                             #[cfg(not(unix))]
                             {
-                                let filter = if entry.filter_enabled() {
-                                    "filter: ON (sanitized)"
-                                } else {
-                                    "filter: OFF (unfiltered)"
-                                };
+                                let filter = describe_guard(entry);
                                 let shim = if entry.shim_enabled() {
                                     "shim: yes"
                                 } else {

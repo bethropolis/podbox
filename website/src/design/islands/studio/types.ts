@@ -20,6 +20,10 @@ export interface HostExecItem {
   shim?: boolean;
   /** Refuse to start the command in host $HOME; on by default. */
   refuseHome?: boolean;
+  /** Comma-separated allow glob patterns for the argument sequence. */
+  argsAllow?: string;
+  /** Comma-separated deny glob patterns matched against any argument. */
+  argsDeny?: string;
 }
 
 export interface ServiceItem {

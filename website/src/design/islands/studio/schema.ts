@@ -153,6 +153,11 @@ export const ENUM_LABELS: Record<string, SelectLabelMeta> = {
     },
     refuse: { label: 'refuse', sublabel: 'error on an unusable cwd' },
   },
+  'integration.host_exec.approval': {
+    never: { label: 'never', sublabel: 'no prompt (default)' },
+    'first-use': { label: 'first-use', sublabel: 'prompt once, remember approval' },
+    always: { label: 'always', sublabel: 'prompt every request' },
+  },
   'project.mount': {
     unset: { label: 'unset', sublabel: 'auto (same-path for project files, none for profiles)' },
     'same-path': { label: 'same-path', sublabel: 'mount the project root at its host path' },
@@ -469,6 +474,8 @@ export interface StudioDefaults {
   hostExecEnabled: boolean;
   /** What the fd-passing session does with the guest cwd (`map`/`home`/`refuse`). */
   hostExecCwd: string;
+  /** host-exec approval prompt policy (`never`/`first-use`/`always`). */
+  hostExecApproval: string;
   hostExecList: HostExecItem[];
   // [integration.hardware] — host device passthrough
   hwKvm: boolean;
@@ -544,6 +551,7 @@ const FROM_ENGINE: Partial<Record<keyof StudioDefaults, string>> = {
   intTerminalOsc: 'integration.terminal.osc',
   intTerminalPathMap: 'integration.terminal.path_map',
   hostExecCwd: 'integration.host_exec.cwd',
+  hostExecApproval: 'integration.host_exec.approval',
   lifeIdleTimeout: 'lifecycle.idle_timeout',
   lifeOnStop: 'lifecycle.on_stop',
   waylandFirewall: 'wayland.firewall',
@@ -654,6 +662,7 @@ export function initialStudioValues(): StudioDefaults {
     intGpgAgent: false,
     hostExecEnabled: false,
     hostExecCwd: 'map',
+    hostExecApproval: 'never',
     hostExecList: [],
     provisionSteps: [],
     hwKvm: false,
@@ -771,6 +780,7 @@ export const FIELDS: FieldDef[] = [
   { stateKey: 'intTerminalOsc', tomlPath: 'integration.terminal.osc', kind: 'string-list' },
   { stateKey: 'intTerminalPathMap', tomlPath: 'integration.terminal.path_map', kind: 'select' },
   { stateKey: 'hostExecCwd', tomlPath: 'integration.host_exec.cwd', kind: 'select' },
+  { stateKey: 'hostExecApproval', tomlPath: 'integration.host_exec.approval', kind: 'select' },
   { stateKey: 'intSyncFonts', tomlPath: 'integration.sync_fonts', kind: 'boolean' },
   { stateKey: 'intSyncIcons', tomlPath: 'integration.sync_icons', kind: 'boolean' },
   { stateKey: 'intSyncThemes', tomlPath: 'integration.sync_themes', kind: 'boolean' },

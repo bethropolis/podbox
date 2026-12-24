@@ -17,8 +17,8 @@ use strum::VariantNames;
 use super::defaults;
 use super::enums::{CapPreset, NetworkMode, OnStop, PackageManager, ServiceRestart, UsernsMode};
 use super::types::{
-    ClipboardAccess, DbusPreset, DotfilesCloneOn, HostExecCwd, ProjectMount, ProvisionOnFailure,
-    SecretSource, SecretType, TerminalPathMap,
+    ClipboardAccess, DbusPreset, DotfilesCloneOn, HostExecApproval, HostExecCwd, ProjectMount,
+    ProvisionOnFailure, SecretSource, SecretType, TerminalPathMap,
 };
 
 /// Field defaults the Studio may prefill, keyed by dotted config path.
@@ -70,6 +70,10 @@ pub fn schema_defaults() -> Map<String, Value> {
     put(
         "integration.host_exec.cwd",
         json!(super::types::HostExecCwd::Map),
+    );
+    put(
+        "integration.host_exec.approval",
+        json!(super::types::HostExecApproval::Never.as_str()),
     );
     // The token, not the TOML bool: the Studio select's value is the access
     // name (`off`/`write-only`/`full`), and the Rust deserializer accepts
@@ -129,6 +133,7 @@ pub fn schema_enums() -> Map<String, Value> {
     put("security.secrets.source", SecretSource::VARIANTS);
     put("container.services.restart", ServiceRestart::VARIANTS);
     put("integration.host_exec.cwd", HostExecCwd::VARIANTS);
+    put("integration.host_exec.approval", HostExecApproval::VARIANTS);
     put("integration.clipboard", ClipboardAccess::VARIANTS);
     put("integration.terminal.path_map", TerminalPathMap::VARIANTS);
     put("project.mount", ProjectMount::VARIANTS);

@@ -20,7 +20,9 @@ pub use container::{
     ServiceDetailConfig,
 };
 pub use desktop::{DbusConfig, DbusPreset, WaylandConfig, dbus_preset_talk};
-pub use host_exec::{HostExecConfig, HostExecCwd, HostExecEntry};
+pub use host_exec::{
+    HostExecApproval, HostExecArgsPolicy, HostExecConfig, HostExecCwd, HostExecEntry,
+};
 pub use image::{ImageConfig, PackageConfig, RunConfig};
 pub use integration::{
     ClipboardAccess, ExportConfig, HardwareConfig, IntegrationConfig, TERMINAL_OSC_ALIASES,

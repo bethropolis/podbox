@@ -317,6 +317,7 @@ fn host_exec_filter_defaults_to_off_and_can_be_opted_in() {
         shim: true,
         refuse_home: true,
         timeout: None,
+        args: None,
     };
     assert!(!default_entry.filter_enabled());
     assert!(filtered.filter_enabled());

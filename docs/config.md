@@ -547,8 +547,9 @@ storage — wider than `serial`, so enable it deliberately.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `enabled` | bool | `false` | Allow container to execute commands on the host |
-| `allowlist` | table | (required when enabled) | Allowed commands as alias → path pairs. Only these commands may run; enabling host-exec without at least one entry is rejected. Each value may also be a detailed table `{ path = "/usr/bin/…", filter = false, shim = true, refuse_home = true, timeout = 30 }` |
+| `allowlist` | table | (required when enabled) | Allowed commands as alias → path pairs. Only these commands may run; enabling host-exec without at least one entry is rejected. Each value may also be a detailed table `{ path = "/usr/bin/…", filter = false, shim = true, refuse_home = true, timeout = 30, args = { allow = ["status", "log *"], deny = ["-c", "--exec-path*"] } }` |
 | `cwd` | string | `"map"` | What the fd-passing session does with the guest working directory (see [cwd handling](#cwd-handling) below) |
+| `approval` | string | `"never"` | `"never"` runs allowlisted requests without prompting; `"first-use"` prompts once per container + command + entry policy and remembers the decision in `$XDG_STATE_HOME/podbox/host_exec_approvals`; `"always"` prompts every request. Approval uses a desktop notification with Allow/Deny actions and **fails closed**: deny, dismissal, timeout, or no notification service refuses the request |
 
 #### cwd handling
 
@@ -617,6 +618,41 @@ fd-passing session — keeps the historical behaviour. TTY sessions are
 never time-limited by it: an interactive child outliving its request is
 correct behaviour, not a leak.
 
+**Argument policy (`args`)**
+
+Each detailed entry may carry a declarative argument policy that replaces
+the legacy substring `filter` blocklist for that entry:
+
+- `deny` patterns are globs checked against every argument; a match
+  rejects the request (`*` matches any run of characters, `?` one).
+- `allow` patterns: when the list is non-empty the whole argument sequence
+  must match at least one pattern. A pattern is whitespace-separated tokens,
+  one glob per argument, and a bare `*` token matches zero or more
+  arguments — `"log *"` accepts `log` with any tail, `"status"` accepts
+  exactly `status`.
+
+```toml
+[integration.host_exec.allowlist.git]
+path = "/usr/bin/git"
+args = { allow = ["status", "log *", "diff *"], deny = ["-c", "-C", "--exec-path*"] }
+```
+
+An allowlisted binary still keeps its full host powers for whatever the
+policy permits; prefer wrapper scripts that pin arguments.
+
+**Approval**
+
+With `approval = "first-use"` or `"always"`, a host-exec request first
+shows a notification through the host notification service
+(`org.freedesktop.Notifications`) with **Allow** and **Deny** actions. Only
+an explicit Allow runs the command; any other outcome (Deny, timeout,
+dismissed notification, no notification daemon) refuses it. `first-use`
+records the approved key (`container + command + resolved entry policy`) in
+`$XDG_STATE_HOME/podbox/host_exec_approvals` (mode 0600); editing the
+entry's path, argument policy, timeout, or home guard changes the key and
+asks again. Both the plain and fd-passing host-exec paths enforce the
+policy and approval gate before the child is spawned.
+
 **Example — restrict to `git` and `systemctl`:**
 ```toml
 [integration.host_exec]
@@ -628,9 +664,12 @@ allowlist = { git = "/usr/bin/git", systemctl = "/usr/bin/systemctl" }
 injection can't happen. The per-entry argument filter is **off by default**
 because the allowlist is already the trust boundary; set `filter = true`
 on an entry to reject arguments containing shell metacharacters, globs or
-parentheses. Either way, **an allowlisted binary keeps its full host
-powers** (`git -C /root …`, `find -exec …`, `python -c …`). Prefer wrapper
-scripts that pin the exact arguments over general-purpose tools.
+parentheses, or use the declarative `args` policy described above. Either
+way, **an allowlisted binary keeps its full host powers**
+(`git -C /root …`, `find -exec …`, `python -c …`). Prefer wrapper scripts
+that pin the exact arguments over general-purpose tools. Host-exec runs
+with your user's full host permissions: combine `approval` with a tight
+`args` policy when the allowlist includes an interactive or general tool.
 
 ### `[integration.terminal]`
 

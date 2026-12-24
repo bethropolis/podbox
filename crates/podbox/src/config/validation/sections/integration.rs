@@ -19,6 +19,22 @@ pub fn validate_host_exec_allowlist(config: &Config, errors: &mut Vec<String>) {
                     ));
                 }
             }
+            if let Some(policy) = entry.args_policy() {
+                if policy.allow.is_empty() && policy.deny.is_empty() {
+                    errors.push(format!(
+                        "integration.host_exec.allowlist.{alias}.args: define allow and/or deny patterns"
+                    ));
+                }
+                for (kind, patterns) in [("allow", &policy.allow), ("deny", &policy.deny)] {
+                    for (i, pattern) in patterns.iter().enumerate() {
+                        if pattern.trim().is_empty() {
+                            errors.push(format!(
+                                "integration.host_exec.allowlist.{alias}.args.{kind}[{i}]: pattern must not be empty"
+                            ));
+                        }
+                    }
+                }
+            }
             if alias.is_empty()
                 || alias.contains('/')
                 || alias.contains("..")

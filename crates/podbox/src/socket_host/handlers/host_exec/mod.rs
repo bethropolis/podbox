@@ -1,8 +1,9 @@
 use std::os::unix::net::UnixStream;
 
-use crate::config::IntegrationConfig;
+use crate::config::{HostExecArgsPolicy, IntegrationConfig};
 use crate::protocol::{HostMessage, write_frame};
 
+mod approval;
 mod legacy;
 mod v2;
 
@@ -43,9 +44,14 @@ pub(super) fn resolve_host_exec_request(
         }
     };
 
-    // Conditional argument filtering: when `filter = false` the blocklist is
-    // bypassed for this command (execution still uses execve, not a shell).
-    if entry.filter_enabled() {
+    // Declarative `args` policy replaces the legacy substring blocklist;
+    // `filter = true` still opts into that blocklist when no policy is set.
+    // When neither is set, execution still uses execve, not a shell.
+    if let Some(policy) = entry.args_policy() {
+        if let Err(msg) = validate_args_policy(args, policy) {
+            return Err(format!("Security violation: {msg}"));
+        }
+    } else if entry.filter_enabled() {
         if let Err(msg) = validate_host_exec_args(args) {
             return Err(format!("Security violation: {msg}"));
         }
@@ -203,4 +209,157 @@ pub(in crate::socket_host) fn validate_host_exec_args(args: &[String]) -> Result
         }
     }
     Ok(())
+}
+
+/// Glob match with `*` (any run, including empty) and `?` (one char).
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut match_from = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            pi += 1;
+            match_from = ti;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            match_from += 1;
+            ti = match_from;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn allow_pattern_matches(tokens: &[&str], args: &[String]) -> bool {
+    fn go(tokens: &[&str], args: &[String], ti: usize, ai: usize) -> bool {
+        if ti == tokens.len() {
+            return ai == args.len();
+        }
+        if tokens[ti] == "*" {
+            return (ai..=args.len()).any(|next| go(tokens, args, ti + 1, next));
+        }
+        ai < args.len() && glob_match(tokens[ti], &args[ai]) && go(tokens, args, ti + 1, ai + 1)
+    }
+    go(tokens, args, 0, 0)
+}
+
+/// Validate a guest request's argv against a declarative allow/deny policy.
+///
+/// `deny` patterns are checked against every single argument (a match
+/// rejects the request). When `allow` is non-empty the whole argument
+/// sequence must match at least one allow pattern: whitespace-separated
+/// tokens, one glob per argument, with a bare `*` token matching zero or
+/// more arguments.
+pub(super) fn validate_args_policy(
+    args: &[String],
+    policy: &HostExecArgsPolicy,
+) -> Result<(), String> {
+    for arg in args {
+        for deny in &policy.deny {
+            if glob_match(deny, arg) {
+                return Err(format!("argument {arg:?} matches denied pattern {deny:?}"));
+            }
+        }
+    }
+    if !policy.allow.is_empty() {
+        let matched = policy.allow.iter().any(|pattern| {
+            let tokens: Vec<&str> = pattern.split_whitespace().collect();
+            allow_pattern_matches(&tokens, args)
+        });
+        if !matched {
+            return Err(format!(
+                "arguments do not match any allow pattern (allowed: {})",
+                policy.allow.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::config::{HostExecApproval, HostExecConfig, HostExecCwd, HostExecEntry};
+
+    fn policy(allow: &[&str], deny: &[&str]) -> HostExecArgsPolicy {
+        HostExecArgsPolicy {
+            allow: allow.iter().map(|s| (*s).to_string()).collect(),
+            deny: deny.iter().map(|s| (*s).to_string()).collect(),
+        }
+    }
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn glob_matches_stars_and_question_marks() {
+        assert!(glob_match("--exec-path*", "--exec-path=/tmp"));
+        assert!(glob_match("-c", "-c"));
+        assert!(!glob_match("-c", "-C"));
+        assert!(glob_match("log *", "log --oneline"));
+        assert!(glob_match("*", ""));
+        assert!(glob_match("a?c", "abc"));
+        assert!(!glob_match("a?c", "ac"));
+    }
+
+    #[test]
+    fn allow_patterns_match_argument_sequences() {
+        let p = policy(&["status", "log *"], &["-c", "-C", "--exec-path*"]);
+        assert!(validate_args_policy(&args(&["status"]), &p).is_ok());
+        assert!(validate_args_policy(&args(&["log"]), &p).is_ok());
+        assert!(validate_args_policy(&args(&["log", "--oneline"]), &p).is_ok());
+        assert!(validate_args_policy(&args(&["push"]), &p).is_err());
+        assert!(validate_args_policy(&args(&["status", "extra"]), &p).is_err());
+        // Deny is checked against any single argument.
+        assert!(validate_args_policy(&args(&["log", "-c"]), &p).is_err());
+        let err = validate_args_policy(&args(&["-C", "/root"]), &p).expect_err("deny");
+        assert!(err.contains("denied pattern \"-C\""), "{err}");
+    }
+
+    #[test]
+    fn deny_only_policy_allows_everything_else() {
+        let p = policy(&[], &["--upload-pack*"]);
+        assert!(validate_args_policy(&args(&["push", "origin"]), &p).is_ok());
+        assert!(validate_args_policy(&args(&["fetch", "--upload-pack=evil"]), &p).is_err());
+    }
+
+    #[test]
+    fn resolve_applies_the_policy_before_path_resolution() {
+        let mut allowlist = BTreeMap::new();
+        allowlist.insert(
+            "git".to_string(),
+            HostExecEntry::Detailed {
+                path: "/usr/bin/git".to_string(),
+                filter: false,
+                shim: true,
+                refuse_home: true,
+                timeout: None,
+                args: Some(policy(&["status"], &["-c"])),
+            },
+        );
+        let cfg = IntegrationConfig {
+            host_exec: HostExecConfig {
+                enabled: true,
+                allowlist: Some(allowlist),
+                cwd: HostExecCwd::Map,
+                approval: HostExecApproval::Never,
+            },
+            ..IntegrationConfig::default()
+        };
+        let err = resolve_host_exec_request(&cfg, "git", &args(&["push"])).expect_err("denied");
+        assert!(err.contains("do not match any allow pattern"), "{err}");
+    }
 }

@@ -9,8 +9,10 @@ use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use crate::config::{Config, HostExecCwd};
 use crate::process::FdCapturingReader;
 use crate::protocol::{FrameRead, FrameReader, GuestMessage, HostMessage, write_frame};
+use crate::socket_host::HostActions;
 use crate::socket_host::{CwdMap, PING_INTERVAL};
 
+use super::approval::authorize_host_exec;
 use super::{
     allowlisted_exec_env, exit_code_and_signal, host_exec_failed, resolve_host_exec_request,
 };
@@ -157,6 +159,8 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     stream: &mut UnixStream,
     config: &Config,
     cwd_map: &CwdMap,
+    actions: &dyn HostActions,
+    container: &str,
     request: HostExecV2Request,
     fds: Vec<OwnedFd>,
 ) -> anyhow::Result<()> {
@@ -210,6 +214,15 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
         Ok(p) => p,
         Err(msg) => return host_exec_failed(stream, &msg),
     };
+    let Some(entry) = config.integration.host_exec.resolve(&cmd) else {
+        return host_exec_failed(
+            stream,
+            &format!("Permission denied: '{cmd}' is not in the host-exec allowlist"),
+        );
+    };
+    if let Err(msg) = authorize_host_exec(config, actions, container, &cmd, entry, &args) {
+        return host_exec_failed(stream, &msg);
+    }
     let ok_fds = match <Vec<OwnedFd> as TryInto<[OwnedFd; EXEC_FD_COUNT]>>::try_into(fds) {
         Ok(f) => f,
         Err(_) => {

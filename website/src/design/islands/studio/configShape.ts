@@ -231,6 +231,7 @@ export function stateToConfig(s: StudioValues): V {
     // The cwd policy is runtime behaviour, but it is config: written only
     // when it differs from the engine default (`map`).
     if (s.hostExecCwd !== 'map') hostExec.cwd = s.hostExecCwd;
+    if (s.hostExecApproval !== 'never') hostExec.approval = s.hostExecApproval;
     const allowList: V = {};
     for (const e of s.hostExecList) {
       // A plain alias → path pair stays the simple form when every field is
@@ -239,14 +240,27 @@ export function stateToConfig(s: StudioValues): V {
       const alias = e.alias.trim();
       const path = e.path.trim();
       if (!alias || !path) continue;
+      const argsAllow = (e.argsAllow ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+      const argsDeny = (e.argsDeny ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+      const hasArgs = argsAllow.length > 0 || argsDeny.length > 0;
       const detailed =
-        e.timeout !== undefined || e.filter === true || e.shim === false || e.refuseHome === false;
+        e.timeout !== undefined ||
+        e.filter === true ||
+        e.shim === false ||
+        e.refuseHome === false ||
+        hasArgs;
       if (detailed) {
         const entry: V = { path };
         if (e.filter === true) entry.filter = true;
         if (e.shim === false) entry.shim = false;
         if (e.refuseHome === false) entry.refuse_home = false;
         if (e.timeout !== undefined) entry.timeout = e.timeout;
+        if (hasArgs) {
+          const args: V = {};
+          if (argsAllow.length > 0) args.allow = argsAllow;
+          if (argsDeny.length > 0) args.deny = argsDeny;
+          entry.args = args;
+        }
         allowList[alias] = entry;
       } else {
         allowList[alias] = path;

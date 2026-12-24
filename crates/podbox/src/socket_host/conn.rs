@@ -617,9 +617,15 @@ pub(crate) fn handle_connection(
                 // capability: a guest that never asked for it gets buffered
                 // frames, which it already understands.
                 let streaming = conn.has_cap(crate::protocol::CAP_HOST_EXEC_STREAM);
-                if let Err(err) =
-                    handlers::handle_host_exec(stream, &config.integration, &cmd, &args, streaming)
-                {
+                if let Err(err) = handlers::handle_host_exec(
+                    stream,
+                    config,
+                    actions,
+                    &state.container_name,
+                    &cmd,
+                    &args,
+                    streaming,
+                ) {
                     audit_event(
                         &state.container_name,
                         cap,
@@ -690,9 +696,15 @@ pub(crate) fn handle_connection(
                 // The full field set is consumed by the handler; the
                 // descriptors already arrived with the frame.
                 let request = handlers::HostExecV2Request::from_message(cmd, args, env, cwd, tty);
-                if let Err(err) =
-                    handlers::handle_host_exec_v2(stream, config, cwd_map, request, attached_fds)
-                {
+                if let Err(err) = handlers::handle_host_exec_v2(
+                    stream,
+                    config,
+                    cwd_map,
+                    actions,
+                    &state.container_name,
+                    request,
+                    attached_fds,
+                ) {
                     audit_event(
                         &state.container_name,
                         cap,
