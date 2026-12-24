@@ -299,3 +299,114 @@ path = "/etc/credstore/db_key.encrypted"
         "{q}"
     );
 }
+
+#[test]
+fn quadlet_file_secret_mount_exports_path_variable() {
+    let config = config_with_secret(
+        r#"
+[[security.secrets]]
+name = "deploy_key"
+type = "mount"
+source = "file"
+path = "/etc/credstore/deploy_key"
+env = "DEPLOY_KEY_FILE"
+"#,
+    );
+    let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
+    assert!(
+        q.contains("LoadCredential=deploy_key:/etc/credstore/deploy_key"),
+        "{q}"
+    );
+    assert!(
+        q.contains("Volume=%d/deploy_key:/run/secrets/deploy_key:ro,z"),
+        "{q}"
+    );
+    assert!(
+        q.contains("Environment=DEPLOY_KEY_FILE=/run/secrets/deploy_key"),
+        "{q}"
+    );
+}
+
+#[test]
+fn quadlet_podman_mount_exports_container_path_in_env() {
+    let config = config_with_secret(
+        r#"
+[[security.secrets]]
+name = "aws"
+type = "mount"
+target = "/run/secrets/aws"
+env = "AWS_FILE"
+"#,
+    );
+    let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
+    assert!(
+        q.contains("Secret=aws,type=mount,target=/run/secrets/aws"),
+        "{q}"
+    );
+    assert!(q.contains("Environment=AWS_FILE=/run/secrets/aws"), "{q}");
+
+    let bare = config_with_secret(
+        r#"
+[[security.secrets]]
+name = "aws"
+type = "mount"
+env = "AWS_FILE"
+"#,
+    );
+    let q = quadlet::generate_container(&bare, &default_env(), &default_xdg());
+    assert!(q.contains("Environment=AWS_FILE=/run/secrets/aws"), "{q}");
+}
+
+#[test]
+fn quadlet_env_and_cmd_sources_use_podman_secret_store() {
+    let config = config_with_secret(
+        r#"
+[[security.secrets]]
+name = "api"
+source = "env"
+path = "API_TOKEN"
+
+[[security.secrets]]
+name = "cmdsec"
+source = "cmd"
+path = "pass show cmdsec"
+target = "CMD_SEC"
+"#,
+    );
+    let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
+    assert!(q.contains("Secret=api,type=env"), "{q}");
+    assert!(q.contains("Secret=cmdsec,type=env,target=CMD_SEC"), "{q}");
+    assert!(!q.contains("LoadCredential=api"), "{q}");
+    assert!(!q.contains("LoadCredential=cmdsec"), "{q}");
+}
+
+#[test]
+fn quadlet_secret_sources_validate_their_inputs() {
+    for (secret_toml, field) in [
+        (
+            "[[security.secrets]]\nname = \"k\"\nsource = \"file\"\n",
+            "security.secrets[0].path",
+        ),
+        (
+            "[[security.secrets]]\nname = \"k\"\nsource = \"env\"\npath = \"not a var\"\n",
+            "security.secrets[0].path",
+        ),
+        (
+            "[[security.secrets]]\nname = \"k\"\nsource = \"cmd\"\n",
+            "security.secrets[0].path",
+        ),
+        (
+            "[[security.secrets]]\nname = \"k\"\ntype = \"env\"\nenv = \"K_FILE\"\n",
+            "security.secrets[0].env",
+        ),
+        (
+            "[[security.secrets]]\nname = \"k\"\ntype = \"mount\"\nenv = \"bad var\"\n",
+            "security.secrets[0].env",
+        ),
+    ] {
+        let err = podbox::config::Config::parse(&format!("{SECRET_BASE}\n{secret_toml}"))
+            .expect_err("invalid secret config must fail");
+        let msg = err.to_string();
+        assert!(msg.contains(field), "{field} in: {msg}");
+    }
+}

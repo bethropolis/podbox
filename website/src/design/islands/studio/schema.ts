@@ -98,8 +98,11 @@ export const ENUM_LABELS: Record<string, SelectLabelMeta> = {
     mount: { label: 'mount', sublabel: 'file in the container' },
   },
   'security.secrets.source': {
-    podman: { label: 'podman secret', sublabel: 'podman secret show' },
-    systemd: { label: 'systemd', sublabel: 'LoadCredential' },
+    podman: { label: 'podman secret', sublabel: 'existing podman secret' },
+    systemd: { label: 'systemd', sublabel: 'LoadCredential host file' },
+    file: { label: 'file', sublabel: 'host credential file' },
+    env: { label: 'env', sublabel: 'host environment variable' },
+    cmd: { label: 'cmd', sublabel: 'host command stdout' },
   },
   'network.mode': {
     private: { label: 'private (Isolated loopback namespace)' },

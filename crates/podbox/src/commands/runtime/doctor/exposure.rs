@@ -142,6 +142,9 @@ pub(crate) fn print_exposure_summary(config: &Config) {
                     let src = match source {
                         crate::config::SecretSource::Podman => "podman",
                         crate::config::SecretSource::Systemd => "systemd",
+                        crate::config::SecretSource::File => "file",
+                        crate::config::SecretSource::Env => "env",
+                        crate::config::SecretSource::Cmd => "cmd",
                     };
                     println!("    • declared {secret_type:?} secret ({src})");
                 }

@@ -9,6 +9,7 @@ use crate::xdg::ResolvedXdgDirs;
 
 use super::paths::{quadlet_dir, systemd_user_dir};
 use super::preflight::preflight_check;
+use super::secrets;
 use super::transaction::InstallTransaction;
 use super::units::{
     finalize_units, podman_quadlet_install_application, podman_quadlet_install_files,
@@ -36,6 +37,9 @@ pub fn install_with_ctx(
 ) -> Result<()> {
     let dry_run = ctx.dry_run;
     let name = &config.container.name;
+    // Materialize host-sourced secrets before units are installed, so the
+    // container can start right after enable/create.
+    secrets::materialize(config, dry_run)?;
     let x11_dependencies = preflight::resolve_x11_dependencies(config)?;
     let ver = podman_version().unwrap_or(PodmanVersion {
         major: 5,

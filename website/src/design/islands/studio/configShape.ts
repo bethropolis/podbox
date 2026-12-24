@@ -50,6 +50,9 @@ function secretToConfig(secret: SecretItem, allBare: boolean): unknown {
   if (secret.source !== 'podman') out.source = secret.source;
   if (secret.target.trim()) out.target = secret.target.trim();
   if (secret.mode.trim()) out.mode = secret.mode.trim();
+  if (secret.path.trim()) out.path = secret.path.trim();
+  if (secret.env.trim()) out.env = secret.env.trim();
+  if (secret.encrypted) out.encrypted = true;
   return out;
 }
 
@@ -331,5 +334,13 @@ export function emittedToml(values: StudioValues): string {
 
 /** True when the entry is exactly what `secrets = ["name"]` expands to. */
 function isBareSecret(s: SecretItem): boolean {
-  return s.secretType === 'env' && !s.target.trim() && !s.mode.trim() && s.source === 'podman';
+  return (
+    s.secretType === 'env' &&
+    !s.target.trim() &&
+    !s.mode.trim() &&
+    s.source === 'podman' &&
+    !s.path.trim() &&
+    !s.env.trim() &&
+    !s.encrypted
+  );
 }

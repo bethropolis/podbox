@@ -138,6 +138,45 @@ const cases: Array<[string, Partial<StudioValues>]> = [
       hostExecCwd: "home",
     },
   ],
+  // [security.secrets]: all source kinds plus mount env export and
+  // encrypted credentials round-trip through the detailed table form.
+  [
+    "secrets-sources",
+    {
+      secrets: [
+        {
+          name: "api",
+          secretType: "env",
+          target: "",
+          mode: "",
+          source: "env",
+          path: "API_TOKEN",
+          env: "",
+          encrypted: false,
+        },
+        {
+          name: "deploy",
+          secretType: "mount",
+          target: "/run/secrets/deploy",
+          mode: "0400",
+          source: "file",
+          path: "/etc/credstore/deploy",
+          env: "DEPLOY_KEY_FILE",
+          encrypted: true,
+        },
+        {
+          name: "cmdsecret",
+          secretType: "env",
+          target: "CMD_SECRET",
+          mode: "",
+          source: "cmd",
+          path: "pass show cmdsecret",
+          env: "",
+          encrypted: false,
+        },
+      ],
+    },
+  ],
 ];
 
 let failed = 0;

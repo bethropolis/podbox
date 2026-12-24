@@ -35,18 +35,38 @@ pub(super) fn validate_safety(config: &Config) -> Vec<String> {
         fields.push((format!("image.packages.install[{i}]"), pkg));
     }
     for (i, entry) in config.security.secrets.iter().enumerate() {
-        let (name, target, mode) = match entry {
-            SecretEntry::Simple(name) => (name, None, None),
+        match entry {
+            SecretEntry::Simple(name) => {
+                fields.push((format!("security.secrets[{i}].name"), name));
+            }
             SecretEntry::Detailed {
-                name, target, mode, ..
-            } => (name, target.as_ref(), mode.as_ref()),
-        };
-        fields.push((format!("security.secrets[{i}].name"), name));
-        if let Some(t) = target {
-            fields.push((format!("security.secrets[{i}].target"), t));
-        }
-        if let Some(m) = mode {
-            fields.push((format!("security.secrets[{i}].mode"), m));
+                name,
+                target,
+                mode,
+                source,
+                path,
+                encrypted,
+                env,
+                ..
+            } => {
+                fields.push((format!("security.secrets[{i}].name"), name));
+                fields.push((format!("security.secrets[{i}].source"), source.as_str()));
+                if let Some(t) = target {
+                    fields.push((format!("security.secrets[{i}].target"), t));
+                }
+                if let Some(m) = mode {
+                    fields.push((format!("security.secrets[{i}].mode"), m));
+                }
+                if let Some(p) = path {
+                    fields.push((format!("security.secrets[{i}].path"), p));
+                }
+                if let Some(e) = env {
+                    fields.push((format!("security.secrets[{i}].env"), e));
+                }
+                if *encrypted {
+                    fields.push((format!("security.secrets[{i}].encrypted"), "true"));
+                }
+            }
         }
     }
     for (i, svc) in config.dbus.talk.iter().enumerate() {

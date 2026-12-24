@@ -130,6 +130,32 @@ pub fn run_piped(bin: &str, args: &[OsString]) -> anyhow::Result<Output> {
     Ok(output)
 }
 
+/// Run a command with `input` written to stdin, capturing stdout/stderr.
+///
+/// Used to feed secret material to `podman secret create` without putting it
+/// in argv (so it never reaches the xtrace log) or in error messages.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "process/ is the sanctioned spawn home (AGENTS.md); raw Command::new is confined to this module"
+)]
+pub fn run_piped_with_stdin(bin: &str, args: &[OsString], input: &[u8]) -> anyhow::Result<Output> {
+    let started = Instant::now();
+    let mut child = Command::new(bin)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // Best effort: a child that exits early makes this a broken pipe;
+        // the exit status and stderr below are the real report.
+        drop(stdin.write_all(input));
+    }
+    let output = child.wait_with_output()?;
+    note_spawn(bin, args, started, output.status);
+    Ok(output)
+}
+
 /// Spawn a command attached to the current terminal.
 ///
 /// Returns the exit status without judging it. Mutating callers should use

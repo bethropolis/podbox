@@ -2,6 +2,7 @@
 
 pub mod paths;
 pub mod preflight;
+mod secrets;
 pub mod targets;
 pub mod units;
 

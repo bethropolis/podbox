@@ -136,7 +136,7 @@ fn secret_container_path(name: &str) -> String {
 }
 
 pub fn emit_secrets(lines: &mut Vec<String>, config: &Config, warnings: &mut Vec<String>) {
-    use crate::config::{SecretEntry, SecretSource, SecretType};
+    use crate::config::{SecretEntry, SecretType};
 
     let mut emitted = false;
     for secret in &config.security.secrets {
@@ -158,8 +158,9 @@ pub fn emit_secrets(lines: &mut Vec<String>, config: &Config, warnings: &mut Vec
                 source,
                 path: _,
                 encrypted: _,
-            } => match source {
-                SecretSource::Podman => {
+                env,
+            } => {
+                if source.is_podman_store() {
                     let mut opts = vec![name.clone()];
                     match secret_type {
                         SecretType::Env => {
@@ -181,13 +182,18 @@ pub fn emit_secrets(lines: &mut Vec<String>, config: &Config, warnings: &mut Vec
                         }
                     }
                     value::push_raw(lines, warnings, "Secret", &opts.join(","));
-                }
-                SecretSource::Systemd => {
-                    // systemd credentials live in the service's
+                    if *secret_type == SecretType::Mount
+                        && let Some(var) = env
+                    {
+                        let container_path = mount_container_path(name, target.as_deref());
+                        value::push_env(lines, warnings, var, &container_path);
+                    }
+                } else {
+                    // systemd/file host credentials live in the service's
                     // $CREDENTIALS_DIRECTORY (%d); the matching
-                    // LoadCredential= line is emitted under [Service].
-                    // Mount the credential file into the container at a
-                    // fixed path and point env vars at the container path.
+                    // LoadCredential= line is emitted under [Service]. Mount
+                    // the credential file into the container at a fixed path
+                    // and point env vars at the container path.
                     match (value::raw(name), value::raw(&secret_container_path(name))) {
                         (Ok(name_escaped), Ok(container_path)) => {
                             value::push_composed(
@@ -201,17 +207,29 @@ pub fn emit_secrets(lines: &mut Vec<String>, config: &Config, warnings: &mut Vec
                                     target.as_deref().unwrap_or(name),
                                     &container_path,
                                 );
+                            } else if let Some(var) = env {
+                                value::push_env(lines, warnings, var, &container_path);
                             }
                         }
-                        _ => {
-                            warnings.push(format!("skipping systemd secret '{name}': invalid name"))
-                        }
+                        _ => warnings
+                            .push(format!("skipping credential secret '{name}': invalid name")),
                     }
                 }
-            },
+            }
         }
     }
     if emitted {
         lines.push(String::new());
+    }
+}
+
+/// Container-side path of a `type = "mount"` secret when an `env` name
+/// exposes it: absolute targets pass through, bare names sit under
+/// `/run/secrets/`, and no target means the conventional `/run/secrets/<name>`.
+fn mount_container_path(name: &str, target: Option<&str>) -> String {
+    match target.map(str::trim) {
+        Some(t) if t.starts_with('/') => t.to_string(),
+        Some(t) if !t.is_empty() => format!("/run/secrets/{t}"),
+        _ => secret_container_path(name),
     }
 }

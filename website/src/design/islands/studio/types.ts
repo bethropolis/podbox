@@ -59,10 +59,22 @@ export interface SecretItem {
   target: string;
   /** File mode for mounts, e.g. `0400`. */
   mode: string;
-  /** `podman` reads `podman secret`; `systemd` reads a credential from systemd. */
-  source: 'podman' | 'systemd';
+  /** Source of the value (see `[security].secrets` in docs/config.md). */
+  source: 'podman' | 'systemd' | 'file' | 'env' | 'cmd';
+  /** Source-specific input: host file path (systemd/file), env var (env), or command (cmd). */
+  path: string;
+  /** For mounts: env var that receives the container path of the secret. */
+  env: string;
+  /** Read the host credential with LoadCredentialEncrypted= (systemd/file). */
+  encrypted: boolean;
 }
 
 /** True when the entry is exactly what `secrets = ["name"]` expands to. */
 export const isBareSecret = (s: SecretItem): boolean =>
-  s.secretType === 'env' && !s.target.trim() && !s.mode.trim() && s.source === 'podman';
+  s.secretType === 'env' &&
+  !s.target.trim() &&
+  !s.mode.trim() &&
+  s.source === 'podman' &&
+  !s.path.trim() &&
+  !s.env.trim() &&
+  !s.encrypted;

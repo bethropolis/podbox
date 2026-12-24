@@ -259,28 +259,57 @@ secrets = ["openai_key"]              # Secret=openai_key,type=env,target=openai
 ```
 
 Use the long form for a different target, a file instead of a variable,
-a mode, or a systemd credential source:
+a mode, or a host source:
 
 ```toml
 [[security.secrets]]
 name = "aws_creds"
 type = "mount"                        # env (default) or mount
-target = "/run/secrets/aws"           # destination name inside the container
+target = "/run/secrets/aws"           # destination inside the container
 mode = "0400"
+env = "AWS_CREDS_FILE"                # optional (mount): expose the path in this env var
 
 [[security.secrets]]
 name = "gh_token"
-source = "systemd"                    # podman (default) or systemd
+source = "systemd"                    # podman (default), systemd, file, env, or cmd
 target = "GH_TOKEN"                   # Environment=GH_TOKEN=/run/secrets/gh_token
-path = "/etc/credstore/gh_token"      # host-side credential file (required for systemd)
+path = "/etc/credstore/gh_token"      # host credential file (required for systemd/file)
 # encrypted = true                    # read path with LoadCredentialEncrypted=
+
+[[security.secrets]]
+name = "npm_token"
+source = "env"                        # read host $NPM_TOKEN on `podbox enable`/create
+path = "NPM_TOKEN"                    # host environment variable name (required)
+
+[[security.secrets]]
+name = "deploy_key"
+source = "file"                       # plain host credential file
+path = "/home/you/.config/deploy_key"   # LoadCredential=deploy_key:<path>
+encrypted = false
+
+[[security.secrets]]
+name = "api_token"
+source = "cmd"                        # stdout of a host command, materialized on enable
+path = "pass show api/token"          # run with `sh -c`; only for trusted definitions
 ```
 
-A `systemd` secret emits `LoadCredential=<name>:<path>` under `[Service]`
-(so `%d`/`$CREDENTIALS_DIRECTORY` is populated), mounts
+`systemd` and `file` secrets emit `LoadCredential=<name>:<path>` under
+`[Service]` (so `%d`/`$CREDENTIALS_DIRECTORY` is populated), mount
 `Volume=%d/<name>:/run/secrets/<name>:ro,z`, and — for `type = "env"` —
-sets the target variable to the container path. `mount` secrets expose only
-the file. The credential name must be a safe filename (no `/` or `..`).
+set the target variable to the container path; `env = "VAR"` on a
+`mount` secret exposes the container path in `VAR` without making the
+value an env variable itself. The credential name must be a safe filename
+(no `/` or `..`).
+
+`env` and `cmd` sources are materialized into the podman secret store by
+`podbox enable` and `podbox create` (`podman secret create --replace
+<name> -`, value on stdin; never in argv, logs, or the image). Changing
+the host variable/command requires re-running `podbox enable`. `cmd`
+executes a host command as your user: only configure it in files you
+trust — project definitions still require `podbox trust` before anything
+runs. `podbox doctor` checks the host side (store membership, `env`
+variable set) and warns when secrets are combined with
+`network.mode = "host"` or `integration.host_exec.enabled`.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -288,9 +317,10 @@ the file. The credential name must be a safe filename (no `/` or `..`).
 | `type` | string | `"env"` | `env` (environment variable) or `mount` (file in the container) |
 | `target` | string | secret name | Destination name inside the container |
 | `mode` | string | — | File mode for `mount` secrets |
-| `source` | string | `"podman"` | `podman` reads `podman secret`; `systemd` reads a systemd credential |
-| `path` | string | — | Host-side credential file. Required with `source = "systemd"` |
-| `encrypted` | bool | `false` | Read `path` with `LoadCredentialEncrypted=` instead of `LoadCredential=`. Only meaningful with `source = "systemd"` |
+| `source` | string | `"podman"` | `podman` (existing store entry), `systemd`/`file` (host credential file), `env` (host env variable), `cmd` (host command stdout) |
+| `path` | string | — | Source-specific: host credential file for `systemd`/`file`, environment variable name for `env`, or command line for `cmd` (required for those sources) |
+| `encrypted` | bool | `false` | Read `path` with `LoadCredentialEncrypted=` instead of `LoadCredential=` (only for `systemd`/`file`) |
+| `env` | string | — | For `mount` secrets: also export the container path of the secret in this environment variable |
 
 Don't mix forms: all bare strings, or all tables. `podbox doctor` checks
 the named secrets exist.

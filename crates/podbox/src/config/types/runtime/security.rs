@@ -18,14 +18,20 @@ pub enum SecretEntry {
         mode: Option<String>,
         #[serde(default = "default_secret_source")]
         source: SecretSource,
-        /// Host-side credential file for `source = "systemd"`, as passed to
-        /// `LoadCredential=` / `LoadCredentialEncrypted=`. Required then.
+        /// Source-specific input. Host credential file for `systemd`/`file`
+        /// (`LoadCredential=` / `LoadCredentialEncrypted=`), the host
+        /// environment variable name for `env`, or the host shell command
+        /// for `cmd`. Required for those sources.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
         /// Read `path` with `LoadCredentialEncrypted=` instead of
-        /// `LoadCredential=`. Only meaningful with `source = "systemd"`.
+        /// `LoadCredential=`. Only meaningful with `systemd`/`file`.
         #[serde(default, skip_serializing_if = "is_false")]
         encrypted: bool,
+        /// For `type = "mount"`: also expose the container path of the
+        /// mounted secret in this environment variable (never the value).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        env: Option<String>,
     },
 }
 
@@ -53,9 +59,44 @@ pub enum SecretType {
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum SecretSource {
+    /// Read an existing entry from the podman secret store.
     #[default]
     Podman,
+    /// `LoadCredential=` from a host-side credential file.
     Systemd,
+    /// `LoadCredential=` from a plain host file path (`path`).
+    File,
+    /// Materialize the value of host environment variable `path` into the
+    /// podman secret store on `podbox enable`.
+    Env,
+    /// Materialize the standard output of host command `path` into the
+    /// podman secret store on `podbox enable` (trusted definitions only).
+    Cmd,
+}
+
+impl SecretSource {
+    /// Stable lowercase spelling used in config files, docs, and the
+    /// project trust surface.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Podman => "podman",
+            Self::Systemd => "systemd",
+            Self::File => "file",
+            Self::Env => "env",
+            Self::Cmd => "cmd",
+        }
+    }
+
+    /// True when the container reads the value from the podman secret
+    /// store (as-is or materialized by `podbox enable`).
+    pub fn is_podman_store(self) -> bool {
+        matches!(self, Self::Podman | Self::Env | Self::Cmd)
+    }
+
+    /// True when codegen maps a host credential file via `LoadCredential=`.
+    pub fn is_host_file(self) -> bool {
+        matches!(self, Self::Systemd | Self::File)
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]

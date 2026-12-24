@@ -42,19 +42,37 @@ function parseSecrets(rec: unknown): SecretItem[] | undefined {
   const out: SecretItem[] = [];
   for (const entry of rec) {
     if (typeof entry === 'string') {
-      if (entry.trim()) out.push({ name: entry, secretType: 'env', target: '', mode: '', source: 'podman' });
+      if (entry.trim())
+        out.push({
+          name: entry,
+          secretType: 'env',
+          target: '',
+          mode: '',
+          source: 'podman',
+          path: '',
+          env: '',
+          encrypted: false,
+        });
       continue;
     }
     if (entry && typeof entry === 'object') {
       const t = entry as Record<string, unknown>;
       const name = str(t.name);
       if (!name) continue;
+      const rawSource = str(t.source);
+      const source =
+        rawSource === 'systemd' || rawSource === 'file' || rawSource === 'env' || rawSource === 'cmd'
+          ? rawSource
+          : 'podman';
       out.push({
         name,
         secretType: t.type === 'mount' ? 'mount' : 'env',
         target: str(t.target) ?? '',
         mode: str(t.mode) ?? '',
-        source: t.source === 'systemd' ? 'systemd' : 'podman',
+        source,
+        path: str(t.path) ?? '',
+        env: str(t.env) ?? '',
+        encrypted: bool(t.encrypted) ?? false,
       });
     }
   }

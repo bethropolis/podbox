@@ -8,18 +8,31 @@ pub fn validate_secrets(config: &Config, errors: &mut Vec<String>) {
     // parent references, require the host-side path, and require a
     // valid variable name when the target becomes Environment=KEY=….
     for (i, entry) in config.security.secrets.iter().enumerate() {
-        let (name, secret_type, target, source, path) = match entry {
-            SecretEntry::Simple(name) => {
-                (name, &SecretType::Env, None, &SecretSource::Podman, None)
-            }
+        let (name, secret_type, target, source, path, env) = match entry {
+            SecretEntry::Simple(name) => (
+                name,
+                &SecretType::Env,
+                None,
+                &SecretSource::Podman,
+                None,
+                None,
+            ),
             SecretEntry::Detailed {
                 name,
                 secret_type,
                 target,
                 source,
                 path,
+                env,
                 ..
-            } => (name, secret_type, target.as_ref(), source, path.as_ref()),
+            } => (
+                name,
+                secret_type,
+                target.as_ref(),
+                source,
+                path.as_ref(),
+                env.as_ref(),
+            ),
         };
         let prefix = format!("security.secrets[{i}]");
         if name.is_empty()
@@ -31,19 +44,52 @@ pub fn validate_secrets(config: &Config, errors: &mut Vec<String>) {
                 "{prefix}.name: '{name}' is not a safe credential filename (no '/', '\\\\' or '..')"
             ));
         }
-        if *source == SecretSource::Systemd {
-            match path {
+        if *secret_type == SecretType::Env
+            && let Some(t) = target
+            && !is_valid_env_key(t)
+        {
+            errors.push(format!(
+                "{prefix}.target: '{t}' must be a valid environment variable name"
+            ));
+        }
+        match source {
+            SecretSource::Podman => {}
+            SecretSource::Systemd | SecretSource::File => match path {
                 Some(p) if !p.trim().is_empty() => {}
                 _ => errors.push(format!(
-                    "{prefix}.path: required with source = \"systemd\" (host-side credential file)"
+                    "{prefix}.path: required with source = \"{}\" (host-side credential file)",
+                    if *source == SecretSource::Systemd {
+                        "systemd"
+                    } else {
+                        "file"
+                    }
                 )),
-            }
-            if *secret_type == SecretType::Env
-                && let Some(t) = target
-                && !is_valid_env_key(t)
-            {
+            },
+            SecretSource::Env => match path {
+                Some(p) if is_valid_env_key(p.trim()) => {}
+                Some(p) => errors.push(format!(
+                    "{prefix}.path: '{p}' must be a valid host environment variable name with source = \"env\""
+                )),
+                None => errors.push(format!(
+                    "{prefix}.path: required with source = \"env\" (host environment variable name)"
+                )),
+            },
+            SecretSource::Cmd => match path {
+                Some(p) if !p.trim().is_empty() => {}
+                _ => errors.push(format!(
+                    "{prefix}.path: required with source = \"cmd\" (host command whose stdout is the secret)"
+                )),
+            },
+        }
+        if let Some(var) = env {
+            if *secret_type != SecretType::Mount {
                 errors.push(format!(
-                    "{prefix}.target: '{t}' must be a valid environment variable name"
+                    "{prefix}.env: only valid for type = \"mount\" (env secrets already name their variable in target)"
+                ));
+            }
+            if !is_valid_env_key(var) {
+                errors.push(format!(
+                    "{prefix}.env: '{var}' must be a valid environment variable name"
                 ));
             }
         }

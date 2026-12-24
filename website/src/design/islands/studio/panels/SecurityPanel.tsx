@@ -221,14 +221,26 @@ export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
         <StudioTooltip
           section="[security].secrets"
           title='secrets = ["openai_key"]'
-          description="Secrets the image must never contain. A bare name becomes an env var from podman secret; or mount it as a file, or source a systemd credential."
+          description="Secrets the image must never contain. A bare name becomes an env var from a podman secret; also sources from a host credential file (systemd/file), host environment variable (env), or host command (cmd) materialized on enable."
           quadlet="Secret=openai_key,type=env,target=openai_key"
         />
       </div>
       <button
         type="button"
         onClick={() =>
-          setSecrets([...secrets, { name: '', secretType: 'env', target: '', mode: '', source: 'podman' }])
+          setSecrets([
+            ...secrets,
+            {
+              name: '',
+              secretType: 'env',
+              target: '',
+              mode: '',
+              source: 'podman',
+              path: '',
+              env: '',
+              encrypted: false,
+            },
+          ])
         }
         className="text-xs text-[var(--accent-mauve)] hover:text-white flex items-center gap-1 cursor-pointer"
       >
@@ -244,6 +256,12 @@ export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
           next[idx] = { ...next[idx], ...patch };
           setSecrets(next);
         };
+        const pathPlaceholder =
+          sec.source === 'env'
+            ? 'host environment variable (e.g. NPM_TOKEN)'
+            : sec.source === 'cmd'
+              ? 'host command (stdout becomes the secret)'
+              : 'host credential file path';
         return (
           <div key={idx} className="space-y-2 rounded-field border border-[var(--border)] bg-[var(--bg-mantle)] p-2">
             <div className="flex items-center gap-2">
@@ -288,16 +306,48 @@ export function SecurityPanel({ st }: { st: SecurityPanelProps }) {
                 className={`${STUDIO_FIELD} px-2 py-1.5 text-xs`}
               />
             </div>
-            {sec.secretType === 'mount' && (
+            {sec.source !== 'podman' && (
               <input
                 type="text"
-                value={sec.mode}
-                aria-label={`Secret ${idx + 1} mode`}
+                value={sec.path}
+                aria-label={`Secret ${idx + 1} source path`}
                 spellCheck={false}
-                onChange={(e) => update({ mode: e.target.value })}
-                placeholder="mode (e.g. 0400)"
-                className={`${STUDIO_FIELD} w-32`}
+                onChange={(e) => update({ path: e.target.value })}
+                placeholder={pathPlaceholder}
+                className={`${STUDIO_FIELD} w-full px-2 py-1.5 text-xs`}
               />
+            )}
+            {sec.secretType === 'mount' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={sec.mode}
+                  aria-label={`Secret ${idx + 1} mode`}
+                  spellCheck={false}
+                  onChange={(e) => update({ mode: e.target.value })}
+                  placeholder="mode (e.g. 0400)"
+                  className={`${STUDIO_FIELD} px-2 py-1.5 text-xs`}
+                />
+                <input
+                  type="text"
+                  value={sec.env}
+                  aria-label={`Secret ${idx + 1} path env var`}
+                  spellCheck={false}
+                  onChange={(e) => update({ env: e.target.value })}
+                  placeholder="env var for container path (optional)"
+                  className={`${STUDIO_FIELD} px-2 py-1.5 text-xs`}
+                />
+              </div>
+            )}
+            {(sec.source === 'systemd' || sec.source === 'file') && (
+              <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-subtext)]">
+                <input
+                  type="checkbox"
+                  checked={sec.encrypted}
+                  onChange={(e) => update({ encrypted: e.target.checked })}
+                />
+                LoadCredentialEncrypted
+              </label>
             )}
           </div>
         );

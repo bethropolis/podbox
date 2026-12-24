@@ -20,13 +20,13 @@ pub(super) fn emit_service_section(
     lines.push(String::new());
 }
 
-/// `LoadCredential=` lines for systemd-credential secrets.
+/// `LoadCredential=` lines for systemd/file credential secrets.
 ///
 /// Without these, `%d` (`$CREDENTIALS_DIRECTORY`) is empty and the
 /// `Volume=%d/…` lines in `[Container]` mount nothing. The host-side `path`
 /// is required by validation; `encrypted` selects the encrypted variant.
 fn emit_service_credentials(lines: &mut Vec<String>, config: &Config, warnings: &mut Vec<String>) {
-    use crate::config::{SecretEntry, SecretSource};
+    use crate::config::SecretEntry;
     for secret in &config.security.secrets {
         let SecretEntry::Detailed {
             name,
@@ -38,7 +38,7 @@ fn emit_service_credentials(lines: &mut Vec<String>, config: &Config, warnings: 
         else {
             continue;
         };
-        if *source != SecretSource::Systemd {
+        if !source.is_host_file() {
             continue;
         }
         match (value::raw(name), path.as_deref().map(value::raw)) {
