@@ -147,8 +147,9 @@ fn profiles_in(dir: &Path, origin: ProfileOrigin) -> Vec<Profile> {
     if dir.is_dir()
         && let Ok(entries) = std::fs::read_dir(dir)
     {
-        for entry in entries.flatten() {
-            let path = entry.path();
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
             if path.extension().map(|e| e == "toml").unwrap_or(false)
                 && let Ok(content) = std::fs::read_to_string(&path)
             {
@@ -286,6 +287,24 @@ mod tests {
         assert!(find_system_at(&system, "cachy").is_none());
         write_profile(&user, "user-only", "x");
         assert!(find_system_at(&system, "user-only").is_none());
+    }
+
+    #[test]
+    fn profiles_in_sorts_entries_by_file_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("user");
+        write_profile(&user, "zeta", "z");
+        write_profile(&user, "alpha", "a");
+        write_profile(&user, "mid", "m");
+
+        let names: Vec<String> = profiles_in(&user, ProfileOrigin::User)
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(
+            names,
+            vec!["alpha".to_string(), "mid".to_string(), "zeta".to_string()]
+        );
     }
 
     #[test]

@@ -126,13 +126,12 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<&str>) -> 
             ConfigCommand::Set(set) => {
                 let path = match &cli.global.config {
                     Some(path) => path.clone(),
-                    None => resolve::resolve_config_path(cli.global.container.as_deref())
+                    None => resolve::resolve_config_path(target)
                         .map_err(ConfigResolveError::into_report)?,
                 };
                 commands::config::run_set(&path, &set.key, &set.value, dry, set.output.into())
             }
             ConfigCommand::Validate(validate) => {
-                let target = validate.name.as_deref().or(cli.global.container.as_deref());
                 let path = match &cli.global.config {
                     Some(path) => path.clone(),
                     None => resolve::resolve_config_path(target)
@@ -154,7 +153,7 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<&str>) -> 
             force: args.force,
         }),
 
-        Command::Edit(args) => handlers::run_edit(dry, target, args.rebuild),
+        Command::Edit(args) => handlers::run_edit(dry, cli, target, args.rebuild),
 
         // Systemd runs these with the box name in the unit. They load that
         // config directly: generic resolution would ignore the name and
@@ -166,7 +165,7 @@ pub(crate) fn dispatch_no_config(ctx: &Ctx, cli: &Cli, target: Option<&str>) -> 
         Command::Compositor(args) => {
             let config_path = crate::config::find_by_runtime_or_stem(&args.name)
                 .ok_or_else(|| crate::config::missing_config_error(&args.name))?;
-            let config = crate::config::Config::load(&config_path)?;
+            let config = crate::config::project::load_definition(&config_path)?;
             crate::compositor::run_compositor(&config, &args.name)
         }
 

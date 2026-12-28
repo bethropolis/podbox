@@ -91,6 +91,42 @@ fn profile_export_output_writes_file() {
     assert!(body.contains("fedora:41"), "exported body:\n{body}");
 }
 
+/// `profile export --output` under `--dry-run` reports on stderr and writes
+/// nothing.
+#[test]
+fn profile_export_output_respects_dry_run() {
+    let sb = Sandbox::new(&["myenv"]);
+    let dest = sb.dir.join("exported.toml");
+    let out = sb
+        .cmd()
+        .args([
+            "--dry-run",
+            "profile",
+            "export",
+            "myenv",
+            "--output",
+            dest.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!dest.exists(), "dry-run must not write the export file");
+    assert!(
+        out.stdout.is_empty(),
+        "dry-run must not print to stdout: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("would: write profile"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// A config at the config-dir root (`~/.config/podbox/<name>.toml`) is no
 /// longer discovered: only `profiles/<name>.toml` counts, so a root-level
 /// `dev.toml` must not shadow the bundled `dev` profile.

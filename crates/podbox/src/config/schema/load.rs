@@ -16,8 +16,9 @@ impl Config {
         // sibling, merged on top (spec 08/D6). The resolve path uses
         // `load_project_file`, which does the same merge plus derived-name
         // injection; this keeps plain `load` callers (list/doctor scans)
-        // consistent with it. Lenient/lookup loaders stay merge-free.
-        if path.file_name().is_some_and(|name| name == ".podbox.toml") {
+        // consistent with it. Plain lenient/lookup loaders stay merge-free;
+        // project-file callers use the project loaders instead.
+        if crate::config::project::is_project_file(path) {
             let local_path = crate::config::project::local_override_path(path);
             if local_path.is_file() {
                 let local_content = std::fs::read_to_string(&local_path).with_context(|| {
@@ -78,6 +79,13 @@ impl Config {
         let content = std::fs::read_to_string(path)
             .with_context(|| format!("failed to read definition file '{}'", path.display()))?;
         let merged = crate::config::extends::resolve_extends_chain(path, &content)?;
+        Self::lenient_from_merged(merged)
+    }
+
+    /// Deserialize and validate leniently (see [`load_lenient`](Self::load_lenient)):
+    /// shared by the plain and project-aware loaders so both demote validation
+    /// failures identically.
+    pub(crate) fn lenient_from_merged(merged: toml::Value) -> Result<Config> {
         let config = Config::from_merged(merged)?;
         let (warnings, result) = config.validate_with_warnings();
         // Nothing printed yet (this path never calls the auto-printing

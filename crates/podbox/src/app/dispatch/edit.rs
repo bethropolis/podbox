@@ -1,7 +1,6 @@
 use anyhow::Result;
 
 use super::super::ctx::Ctx;
-use super::super::handlers;
 use super::super::resolve::{self, ConfigResolveError};
 use crate::cli::Cli;
 use crate::ui;
@@ -10,17 +9,12 @@ use crate::ui;
 /// say so under `--dry-run` (an editor session is not a dry-run action).
 ///
 /// Edits the file the command actually runs against: the explicit `--config`
-/// path when given, otherwise the config for the positional name (which wins
-/// over `-C`, mirroring resolution) or `-C` itself.
-pub(super) fn edit_config_for_command(ctx: &Ctx, cli: &Cli) -> Result<()> {
+/// path when given, otherwise the already-resolved target (positional name
+/// wins over `-C`, then `$PODBOX_CONTAINER` and the active context).
+pub(super) fn edit_config_for_command(ctx: &Ctx, cli: &Cli, target: Option<&str>) -> Result<()> {
     let config_path = match &cli.global.config {
         Some(path) => path.clone(),
-        None => {
-            let name = handlers::extract_positional_name(&cli.command)
-                .or_else(|| cli.global.container.clone());
-            resolve::resolve_config_path(name.as_deref())
-                .map_err(ConfigResolveError::into_report)?
-        }
+        None => resolve::resolve_config_path(target).map_err(ConfigResolveError::into_report)?,
     };
     if ctx.dry_run {
         ui::would(&format!("open '{}' in $EDITOR", config_path.display()));

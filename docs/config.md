@@ -105,12 +105,16 @@ with error code `project_untrusted` (exit 2). Approvals live in
 `PODBOX_TRUST=all` proceeds for that run only and records nothing;
 `PODBOX_TRUST=none` refuses without prompting. Files in
 `~/.config/podbox/**` and explicit `--config` paths are trusted by
-definition.
+definition. The host-side `serve` daemon applies the same gate when
+started for a project box.
 
 ### `.podbox.local.toml` and `init --local`
 
 A sibling `.podbox.local.toml` next to `.podbox.toml` is merged on top
 of it (per-machine mounts/devices) and is part of the trust surface.
+This merge and the derived runtime name apply to every command that loads
+a project definition, including `remove`, `serve`, `compositor`, and
+`edit --rebuild`.
 It is meant to stay uncommitted: `podbox init --local` writes
 `.podbox.toml` in the current directory (with a `#:schema` header and
 a base hint from repo markers such as `Cargo.toml` → Rust) and appends

@@ -71,6 +71,54 @@ impl ProjectLocator {
     }
 }
 
+/// Whether a path names a project definition file (`.podbox.toml`).
+pub fn is_project_file(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == ".podbox.toml")
+}
+
+/// Classify a resolved definition file's origin.
+///
+/// A `.podbox.toml` found outside the config directory is a project file
+/// (gated, same-path mount by default); everything under the config
+/// directory is a profile; an explicit `--config` anywhere else is
+/// explicit (trusted, no default mount). The comparison canonicalizes
+/// both sides when possible so a symlinked config dir still classifies
+/// as `Profile`.
+pub fn origin_for_path(path: &Path, explicit: bool) -> ConfigOrigin {
+    let config_dir = super::config_dir();
+    let under_config = {
+        let path_canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let dir_canon = std::fs::canonicalize(&config_dir).unwrap_or_else(|_| config_dir.clone());
+        path_canon.starts_with(&dir_canon) || path.starts_with(&config_dir)
+    };
+    if under_config {
+        return ConfigOrigin::Profile(path.to_path_buf());
+    }
+    if is_project_file(path) && !explicit {
+        let root = path
+            .parent()
+            .map_or_else(|| std::path::PathBuf::from("."), Path::to_path_buf);
+        return ConfigOrigin::Project {
+            path: path.to_path_buf(),
+            root,
+        };
+    }
+    if explicit {
+        ConfigOrigin::Explicit(path.to_path_buf())
+    } else {
+        // A registry-recorded file that is not literally named
+        // `.podbox.toml` still came from a project: its parent queued it.
+        // Treat non-config-dir files as project files so the gate applies.
+        let root = path
+            .parent()
+            .map_or_else(|| std::path::PathBuf::from("."), Path::to_path_buf);
+        ConfigOrigin::Project {
+            path: path.to_path_buf(),
+            root,
+        }
+    }
+}
+
 /// Where a resolved definition came from.
 ///
 /// The trust gate and the `[project].mount` default both key off this:
@@ -120,6 +168,20 @@ impl ConfigOrigin {
             Self::Project { path, .. } => Some(path),
             Self::Embedded => None,
         }
+    }
+}
+
+/// Stamp the host-resolved origin facts onto a loaded definition.
+pub fn stamp_origin(config: &mut Config, path: &Path, origin: &ConfigOrigin) {
+    if let ConfigOrigin::Project { root, .. } = origin {
+        config.project_origin = true;
+        config.project_root = Some(root.clone());
+    } else if is_project_file(path)
+        && let Some(root) = path.parent()
+    {
+        // `--config <repo>/.podbox.toml`: trusted by definition, but an
+        // explicit same-path mount still needs its root.
+        config.project_root = Some(root.to_path_buf());
     }
 }
 
@@ -242,11 +304,10 @@ pub fn check_same_path_allowed(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Load a project definition: `extends` resolved, `.podbox.local.toml`
-/// merged on top when a sibling exists, and a derived `container.name`
-/// (and `image.name`) injected when the file omits them — after the
-/// merge, so an inherited name still counts as present.
-pub fn load_project_file(path: &Path) -> Result<Config> {
+/// Resolve a project file's `extends` chain, merge a sibling
+/// `.podbox.local.toml` on top, and inject derived names when omitted —
+/// after the merge, so an inherited name still counts as present.
+fn merged_project_value(path: &Path) -> Result<toml::Value> {
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read definition file '{}'", path.display()))?;
     let mut merged = super::extends::resolve_extends_chain(path, &content)?;
@@ -260,8 +321,43 @@ pub fn load_project_file(path: &Path) -> Result<Config> {
         super::merge::merge_toml_values(&mut merged, local_value);
     }
     inject_derived_names(&mut merged, path);
+    Ok(merged)
+}
+
+/// Load a project definition: `extends` resolved, `.podbox.local.toml`
+/// merged on top when a sibling exists, and a derived `container.name`
+/// (and `image.name`) injected when the file omits them — after the
+/// merge, so an inherited name still counts as present.
+pub fn load_project_file(path: &Path) -> Result<Config> {
+    let merged = merged_project_value(path)?;
     let text = toml::to_string(&merged).context("failed to serialize merged project definition")?;
     Config::parse(&text)
+}
+
+/// [`load_project_file`] with strict validation demoted to printed
+/// warnings, for cleanup commands that must still work on legacy files.
+pub fn load_project_file_lenient(path: &Path) -> Result<Config> {
+    let merged = merged_project_value(path)?;
+    Config::lenient_from_merged(merged)
+}
+
+/// Load any definition file, using the project loader for `.podbox.toml`
+/// and the plain loader for everything else.
+pub fn load_definition(path: &Path) -> Result<Config> {
+    if is_project_file(path) {
+        load_project_file(path)
+    } else {
+        Config::load(path)
+    }
+}
+
+/// [`load_definition`] with lenient validation for cleanup commands.
+pub fn load_definition_lenient(path: &Path) -> Result<Config> {
+    if is_project_file(path) {
+        load_project_file_lenient(path)
+    } else {
+        Config::load_lenient(path)
+    }
 }
 
 /// Fill missing `container.name` / `image.name` with the derived project

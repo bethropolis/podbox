@@ -74,7 +74,7 @@ fn socket_is_stale(owner: &str, kind: Option<&str>) -> bool {
     // the previous state so a later command still hears its warnings.
     let previous = crate::config::parse_warnings_quiet();
     crate::config::set_parse_warnings_quiet(true);
-    let loaded = crate::config::Config::load_lenient(&path);
+    let loaded = crate::config::project::load_definition_lenient(&path);
     crate::config::set_parse_warnings_quiet(previous);
     let Ok(cfg) = loaded else {
         return false; // cannot tell; never flag

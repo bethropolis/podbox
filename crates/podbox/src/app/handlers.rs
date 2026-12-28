@@ -162,6 +162,14 @@ pub(crate) fn run_profile_command(cmd: &crate::cli::ProfileCommand, dry_run: boo
             let p = crate::profiles::find(&args.name)
                 .ok_or_else(|| anyhow::anyhow!("Profile '{}' not found", args.name))?;
             if let Some(path) = &args.output {
+                if dry_run {
+                    crate::ui::would(&format!(
+                        "write profile '{}' to '{}'",
+                        args.name,
+                        path.display()
+                    ));
+                    return Ok(());
+                }
                 std::fs::write(path, &p.toml)
                     .with_context(|| format!("failed to write export '{}'", path.display()))?;
                 println!("Exported profile '{}' -> {}", args.name, path.display());
@@ -198,13 +206,40 @@ pub(crate) fn run_profile_command(cmd: &crate::cli::ProfileCommand, dry_run: boo
     Ok(())
 }
 
-/// Open the config in the user's editor, detect [image] changes, and offer to rebuild.
-pub(crate) fn run_edit(dry_run: bool, container: Option<&str>, rebuild_after: bool) -> Result<()> {
-    let config_path = super::resolve::resolve_config_path(container)
+/// Rebuild the definition the user just edited, applying the same
+/// project-aware loading and trust gate as `podbox build`.
+fn rebuild_edited(cli: &crate::cli::Cli, target: Option<&str>) -> Result<()> {
+    let (config, _, origin) = super::resolve::resolve_config_with_origin(cli, target)
         .map_err(super::resolve::ConfigResolveError::into_report)?;
+    commands::trust::ensure_trusted(&origin, &config, false)?;
+    let env = crate::env::resolve()?;
+    let xdg = crate::xdg::resolve(&config.integration.xdg_dirs)?;
+    commands::lifecycle::run_build(
+        &config,
+        &env,
+        &xdg,
+        false,
+        false,
+        false,
+        crate::cli::OutputFormat::Text,
+    )
+}
+
+/// Open the config in the user's editor, detect [image] changes, and offer to rebuild.
+pub(crate) fn run_edit(
+    dry_run: bool,
+    cli: &crate::cli::Cli,
+    container: Option<&str>,
+    rebuild_after: bool,
+) -> Result<()> {
+    let config_path = match &cli.global.config {
+        Some(path) => path.clone(),
+        None => super::resolve::resolve_config_path(container)
+            .map_err(super::resolve::ConfigResolveError::into_report)?,
+    };
 
     if dry_run {
-        println!("Would open: {}", config_path.display());
+        crate::ui::would(&format!("open '{}' in $EDITOR", config_path.display()));
         return Ok(());
     }
 
@@ -219,35 +254,11 @@ pub(crate) fn run_edit(dry_run: bool, container: Option<&str>, rebuild_after: bo
     if image_changed {
         println!("Image config changed.");
         if rebuild_after {
-            let config = Config::load(&config_path)?;
-            let env = crate::env::resolve()?;
-            let xdg = crate::xdg::resolve(&config.integration.xdg_dirs)?;
-            commands::lifecycle::run_build(
-                &config,
-                &env,
-                &xdg,
-                false,
-                false,
-                false,
-                crate::cli::OutputFormat::Text,
-            )?;
+            rebuild_edited(cli, container)?;
         } else if crate::codegen::distros::is_tty() {
             let ctx = crate::ui::Ctx::new(false, false, dry_run);
             match crate::ui::confirm(&ctx, "Rebuild now?", true) {
-                Ok(()) => {
-                    let config = Config::load(&config_path)?;
-                    let env = crate::env::resolve()?;
-                    let xdg = crate::xdg::resolve(&config.integration.xdg_dirs)?;
-                    commands::lifecycle::run_build(
-                        &config,
-                        &env,
-                        &xdg,
-                        false,
-                        false,
-                        false,
-                        crate::cli::OutputFormat::Text,
-                    )?;
-                }
+                Ok(()) => rebuild_edited(cli, container)?,
                 Err(PodboxError::ConfirmationRequired) => {
                     eprintln!("Run `podbox build` to apply changes.");
                 }

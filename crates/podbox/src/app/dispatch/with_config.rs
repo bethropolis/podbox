@@ -27,7 +27,7 @@ pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<&str>) -
     // Apply `--edit` before resolving: the command must run against what the
     // user just saved, not the pre-edit snapshot.
     if wants_edit(&cli.command) {
-        edit_config_for_command(ctx, cli)?;
+        edit_config_for_command(ctx, cli, target)?;
     }
     let (config, name, origin) = resolve::resolve_config_with_origin(cli, target)
         .map_err(ConfigResolveError::into_report)?;

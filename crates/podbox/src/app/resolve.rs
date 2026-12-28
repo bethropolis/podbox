@@ -199,7 +199,7 @@ pub(crate) fn resolve_config_path(
     // Short-circuit preserved: `read_active_context` is not called when
     // the env var already settles it (reading it can clean up a stale
     // `.active` file, which untargeted runs should not do needlessly).
-    let env_present = std::env::var_os("PODBOX_CONTAINER").is_some();
+    let env_present = std::env::var_os("PODBOX_CONTAINER").is_some_and(|value| !value.is_empty());
     let has_context = env_present || config::read_active_context().is_some();
     if env_present {
         trace_resolve(ResolveStep::Env, "PODBOX_CONTAINER");
@@ -278,52 +278,6 @@ fn choose_auto(has_context: bool, project: Option<PathBuf>, configs: &[PathBuf])
     }
 }
 
-/// Classify a resolved definition file's origin.
-///
-/// A `.podbox.toml` found outside the config directory is a project file
-/// (gated, same-path mount by default); everything under the config
-/// directory is a profile; an explicit `--config` anywhere else is
-/// explicit (trusted, no default mount). The comparison canonicalizes
-/// both sides when possible so a symlinked config dir still classifies
-/// as `Profile`.
-fn origin_for_path(path: &std::path::Path, explicit: bool) -> ConfigOrigin {
-    let config_dir = config::config_dir();
-    let under_config = {
-        let path_canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let dir_canon = std::fs::canonicalize(&config_dir).unwrap_or_else(|_| config_dir.clone());
-        path_canon.starts_with(&dir_canon) || path.starts_with(&config_dir)
-    };
-    let is_project_file = path.file_name().is_some_and(|name| name == ".podbox.toml");
-    if under_config {
-        return ConfigOrigin::Profile(path.to_path_buf());
-    }
-    if is_project_file && !explicit {
-        let root = path.parent().map_or_else(
-            || std::path::PathBuf::from("."),
-            std::path::Path::to_path_buf,
-        );
-        return ConfigOrigin::Project {
-            path: path.to_path_buf(),
-            root,
-        };
-    }
-    if explicit {
-        ConfigOrigin::Explicit(path.to_path_buf())
-    } else {
-        // A registry-recorded file that is not literally named
-        // `.podbox.toml` still came from a project: its parent queued it.
-        // Treat non-config-dir files as project files so the gate applies.
-        let root = path.parent().map_or_else(
-            || std::path::PathBuf::from("."),
-            std::path::Path::to_path_buf,
-        );
-        ConfigOrigin::Project {
-            path: path.to_path_buf(),
-            root,
-        }
-    }
-}
-
 /// Stamp the host-resolved origin facts onto the config (the skip-
 /// serialized fields codegen reads) and enforce the same-path deny-list
 /// for strict loads.
@@ -333,16 +287,7 @@ fn stamp_origin(
     origin: &ConfigOrigin,
     strict: bool,
 ) -> std::result::Result<(), ConfigResolveError> {
-    if let ConfigOrigin::Project { root, .. } = origin {
-        config.project_origin = true;
-        config.project_root = Some(root.clone());
-    } else if path.file_name().is_some_and(|name| name == ".podbox.toml") {
-        // `--config <repo>/.podbox.toml`: trusted by definition, but an
-        // explicit same-path mount still needs its root.
-        if let Some(root) = path.parent() {
-            config.project_root = Some(root.to_path_buf());
-        }
-    }
+    config::project::stamp_origin(config, path, origin);
     if strict
         && config.project.effective_mount(config.project_origin)
             == crate::config::types::project::ProjectMount::SamePath
@@ -359,22 +304,22 @@ fn stamp_origin(
     Ok(())
 }
 
-/// Load strict or lenient, project-aware: project files go through
-/// [`config::project::load_project_file`] (local override merged, derived
-/// name injected); lenient cleanup loads stay on the plain loader so a
-/// validation-rejected legacy file can still be deleted.
+/// Load strict or lenient, project-aware: project files go through the
+/// project loaders (local override merged, derived name injected); every
+/// other file keeps the plain loader. Lenient loads still demote validation
+/// failures so a rejected legacy file can be deleted.
 fn load_resolved(
     path: &std::path::Path,
     origin: &ConfigOrigin,
     lenient: bool,
     hint: bool,
 ) -> std::result::Result<Config, ConfigResolveError> {
-    let result = if lenient {
-        Config::load_lenient(path)
-    } else if origin.is_project() {
-        config::project::load_project_file(path)
-    } else {
-        Config::load(path)
+    let project = origin.is_project() || config::project::is_project_file(path);
+    let result = match (project, lenient) {
+        (true, true) => config::project::load_project_file_lenient(path),
+        (true, false) => config::project::load_project_file(path),
+        (false, true) => Config::load_lenient(path),
+        (false, false) => Config::load(path),
     };
     let mut config = result.map_err(|err| ConfigResolveError::Invalid {
         path: path.to_path_buf(),
@@ -422,12 +367,16 @@ fn resolve_origin_path(
                     hint: false,
                 });
             }
-            Ok((path.clone(), origin_for_path(path, true), false))
+            Ok((
+                path.clone(),
+                config::project::origin_for_path(path, true),
+                false,
+            ))
         }
         None => {
             let hinted = target_name.is_some();
             let path = lookup_path_with_wizard(cli, target_name)?;
-            let origin = origin_for_path(&path, false);
+            let origin = config::project::origin_for_path(&path, false);
             Ok((path, origin, hinted))
         }
     }

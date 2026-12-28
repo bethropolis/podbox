@@ -311,6 +311,10 @@ pub(crate) fn validate_cli_names(cli: &Cli) -> Result<()> {
 pub(crate) fn target_name(command: &Command, container: Option<&str>) -> Option<String> {
     handlers::extract_positional_name(command)
         .or_else(|| container.map(str::to_string))
-        .or_else(|| std::env::var("PODBOX_CONTAINER").ok())
+        .or_else(|| {
+            std::env::var("PODBOX_CONTAINER")
+                .ok()
+                .filter(|name| !name.is_empty())
+        })
         .or_else(config::read_active_context)
 }
