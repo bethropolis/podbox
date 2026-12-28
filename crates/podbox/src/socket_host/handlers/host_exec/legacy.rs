@@ -4,16 +4,16 @@ use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::config::Config;
+use crate::config::{Config, HostExecCwd};
 use crate::protocol::{ExecStream, HostMessage, write_frame};
-use crate::socket_host::HostActions;
+use crate::socket_host::{CwdMap, HostActions};
 
 use super::approval::authorize_host_exec;
-use super::{exit_code_and_signal, host_exec_failed, resolve_host_exec_request};
+use super::{Outcome, exit_code_and_signal, host_exec_failed, resolve_host_exec_request};
 
-/// How long a legacy (non fd-passing) host-exec child may run before it
-/// is killed. The fd-passing session instead honours the allowlist
-/// entry's own `timeout`, configured per command.
+/// Default cap for a legacy (non fd-passing) host-exec child when its
+/// allowlist entry sets no `timeout`. The fd-passing session instead uses
+/// the entry's own timeout or none at all.
 const HOST_EXEC_TIMEOUT: Duration = Duration::from_mins(1);
 
 /// Total output (stdout + stderr) a streaming host-exec child may produce
@@ -32,6 +32,17 @@ const EXEC_CHUNK_LEN: usize = 16 * 1024;
 /// than a frame (or not valid UTF-8) survives. Otherwise the whole output
 /// is buffered and sent as one frame per pipe, exactly as before, for
 /// guests that predate streaming.
+/// One legacy host-exec request: the command, its arguments, and whether the
+/// guest negotiated streaming output.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::socket_host) struct LegacyHostExec<'a> {
+    pub cmd: &'a str,
+    pub args: &'a [String],
+    pub streaming: bool,
+}
+
+/// Execute an allowlisted command on the host, relaying its output to the
+/// guest (or streaming it when the guest negotiated that capability).
 #[expect(
     clippy::disallowed_methods,
     reason = "host-exec child spawn with inherited/piped guest stdio; no process helper shapes this spawn"
@@ -39,12 +50,16 @@ const EXEC_CHUNK_LEN: usize = 16 * 1024;
 pub(in crate::socket_host) fn handle_host_exec(
     stream: &mut UnixStream,
     config: &Config,
+    cwd_map: &CwdMap,
     actions: &dyn HostActions,
     container: &str,
-    cmd: &str,
-    args: &[String],
-    streaming: bool,
-) -> anyhow::Result<()> {
+    request: LegacyHostExec<'_>,
+) -> anyhow::Result<Outcome> {
+    let LegacyHostExec {
+        cmd,
+        args,
+        streaming,
+    } = request;
     let canonical_path = match resolve_host_exec_request(&config.integration, cmd, args) {
         Ok(p) => p,
         Err(msg) => return host_exec_failed(stream, &msg),
@@ -55,21 +70,45 @@ pub(in crate::socket_host) fn handle_host_exec(
             &format!("Permission denied: '{cmd}' is not in the host-exec allowlist"),
         );
     };
+    // The legacy request carries no guest working directory, so its
+    // effective cwd is always the host home. Apply the same guardrails the
+    // fd-passing session enforces for that outcome before anything runs.
+    if entry.refuse_home_enabled() {
+        let msg = format!(
+            "host-exec: refusing '{cmd}': the legacy request carries no guest working directory \
+             and refuse_home = true forbids starting in the host home; set refuse_home = false \
+             explicitly"
+        );
+        return host_exec_failed(stream, &msg);
+    }
+    if config.integration.host_exec.cwd == HostExecCwd::Refuse {
+        let msg = format!(
+            "host-exec: refusing to execute '{cmd}': the legacy request carries no guest working \
+             directory and integration.host_exec.cwd = \"refuse\""
+        );
+        return host_exec_failed(stream, &msg);
+    }
     if let Err(msg) = authorize_host_exec(config, actions, container, cmd, entry, args) {
         return host_exec_failed(stream, &msg);
     }
+    let timeout = entry
+        .timeout_secs()
+        .map_or(HOST_EXEC_TIMEOUT, Duration::from_secs);
 
     match Command::new(&canonical_path)
         .args(args)
+        .current_dir(cwd_map.host_home())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
     {
         Ok(child) => {
             if streaming {
-                stream_child_output(stream, child, HOST_EXEC_TIMEOUT, MAX_HOST_EXEC_OUTPUT)
+                stream_child_output(stream, child, timeout, MAX_HOST_EXEC_OUTPUT)?;
+                Ok(Outcome::Ok)
             } else {
-                buffered_child_output(stream, child)
+                buffered_child_output(stream, child, timeout)?;
+                Ok(Outcome::Ok)
             }
         }
         Err(e) => {
@@ -89,8 +128,9 @@ pub(in crate::socket_host) fn handle_host_exec(
 fn buffered_child_output(
     stream: &mut UnixStream,
     child: std::process::Child,
+    timeout: Duration,
 ) -> anyhow::Result<()> {
-    let output = crate::process::wait_child_timeout(child, HOST_EXEC_TIMEOUT)?;
+    let output = crate::process::wait_child_timeout(child, timeout)?;
     if !output.stdout.is_empty() {
         write_frame(
             stream,

@@ -80,12 +80,17 @@ pub fn enabled_config() -> Config {
     cfg.integration.xdg_open.enabled = true;
     cfg.integration.clipboard = podbox::config::ClipboardAccess::Full;
     cfg.integration.host_exec.enabled = true;
+    let legacy_allowed = |path: &str| HostExecEntry::Detailed {
+        path: path.into(),
+        filter: false,
+        shim: true,
+        refuse_home: false,
+        timeout: None,
+        args: None,
+    };
     cfg.integration.host_exec.allowlist = Some(BTreeMap::from([
-        (
-            "echo".to_string(),
-            HostExecEntry::Simple("/bin/echo".into()),
-        ),
-        ("sh".to_string(), HostExecEntry::Simple("/bin/sh".into())),
+        ("echo".to_string(), legacy_allowed("/bin/echo")),
+        ("sh".to_string(), legacy_allowed("/bin/sh")),
     ]));
     cfg
 }

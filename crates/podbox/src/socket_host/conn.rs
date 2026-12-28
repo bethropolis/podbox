@@ -482,25 +482,36 @@ pub(crate) fn handle_connection(
                 }
                 // No `reset_failures` here (unlike sibling arms): this arm
                 // returns right after handling, so the counter is never read again.
-                if let Err(err) = handlers::handle_xdg_open(
+                match handlers::handle_xdg_open(
                     stream,
                     actions,
                     &config.integration.xdg_open.scheme_list(),
                     &uri,
                 ) {
-                    audit_event(
-                        &state.container_name,
-                        cap,
-                        action,
-                        "error",
-                        started,
-                        &cmd_name,
-                    );
-                    return Err(err);
+                    Ok(outcome) => {
+                        audit_event(
+                            &state.container_name,
+                            cap,
+                            action,
+                            outcome.audit_outcome(),
+                            started,
+                            &cmd_name,
+                        );
+                        // One request per connection: closing lets the guest's xdg-open exit.
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        audit_event(
+                            &state.container_name,
+                            cap,
+                            action,
+                            "error",
+                            started,
+                            &cmd_name,
+                        );
+                        return Err(err);
+                    }
                 }
-                audit_event(&state.container_name, cap, action, "ok", started, &cmd_name);
-                // One request per connection: closing lets the guest's xdg-open exit.
-                return Ok(());
             }
             GuestMessage::ClipboardSet { text } => {
                 match cap_gate(conn.has_cap(crate::protocol::CAP_CLIPBOARD), conn.failures) {
@@ -617,24 +628,30 @@ pub(crate) fn handle_connection(
                 // capability: a guest that never asked for it gets buffered
                 // frames, which it already understands.
                 let streaming = conn.has_cap(crate::protocol::CAP_HOST_EXEC_STREAM);
-                if let Err(err) = handlers::handle_host_exec(
+                match handlers::handle_host_exec(
                     stream,
                     config,
+                    cwd_map,
                     actions,
                     &state.container_name,
-                    &cmd,
-                    &args,
-                    streaming,
+                    handlers::LegacyHostExec {
+                        cmd: &cmd,
+                        args: &args,
+                        streaming,
+                    },
                 ) {
-                    audit_event(
-                        &state.container_name,
-                        cap,
-                        action,
-                        "error",
-                        started,
-                        &cmd_name,
-                    );
-                    return Err(err);
+                    Ok(outcome) => event_outcome = outcome.audit_outcome(),
+                    Err(err) => {
+                        audit_event(
+                            &state.container_name,
+                            cap,
+                            action,
+                            "error",
+                            started,
+                            &cmd_name,
+                        );
+                        return Err(err);
+                    }
                 }
             }
             GuestMessage::HostExecV2 {
@@ -696,7 +713,7 @@ pub(crate) fn handle_connection(
                 // The full field set is consumed by the handler; the
                 // descriptors already arrived with the frame.
                 let request = handlers::HostExecV2Request::from_message(cmd, args, env, cwd, tty);
-                if let Err(err) = handlers::handle_host_exec_v2(
+                match handlers::handle_host_exec_v2(
                     stream,
                     config,
                     cwd_map,
@@ -705,15 +722,18 @@ pub(crate) fn handle_connection(
                     request,
                     attached_fds,
                 ) {
-                    audit_event(
-                        &state.container_name,
-                        cap,
-                        action,
-                        "error",
-                        started,
-                        &cmd_name,
-                    );
-                    return Err(err);
+                    Ok(outcome) => event_outcome = outcome.audit_outcome(),
+                    Err(err) => {
+                        audit_event(
+                            &state.container_name,
+                            cap,
+                            action,
+                            "error",
+                            started,
+                            &cmd_name,
+                        );
+                        return Err(err);
+                    }
                 }
             }
             GuestMessage::HostExecSignal { sig } => {

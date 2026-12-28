@@ -155,6 +155,87 @@ fn host_exec_is_refused_when_disabled_by_config() {
     finish(c, h).unwrap();
 }
 
+#[test]
+fn legacy_request_is_refused_when_entry_forbids_host_home() {
+    let mut cfg = enabled_config();
+    cfg.integration
+        .host_exec
+        .allowlist
+        .as_mut()
+        .unwrap()
+        .insert(
+            "echo".to_string(),
+            HostExecEntry::Detailed {
+                path: "/bin/echo".into(),
+                filter: false,
+                shim: true,
+                refuse_home: true,
+                timeout: None,
+                args: None,
+            },
+        );
+    let (mut c, h) = start(cfg, Arc::default());
+    send(&mut c, &hello(&[CAP_HOST_EXEC]));
+    drop(recv(&mut c));
+    send(
+        &mut c,
+        &GuestMessage::HostExec {
+            cmd: "echo".into(),
+            args: vec!["must-not-run".into()],
+        },
+    );
+    match recv(&mut c) {
+        HostMessage::HostExecStderr { data } => {
+            assert!(data.contains("refuse_home"), "reason: {data:?}");
+        }
+        other => panic!("expected refuse_home refusal, got {other:?}"),
+    }
+    assert!(matches!(
+        recv(&mut c),
+        HostMessage::HostExecDone { exit_code: 1, .. }
+    ));
+    finish(c, h).unwrap();
+}
+
+#[test]
+fn legacy_request_honours_the_entry_timeout() {
+    let mut cfg = enabled_config();
+    cfg.integration
+        .host_exec
+        .allowlist
+        .as_mut()
+        .unwrap()
+        .insert(
+            "sleep".to_string(),
+            HostExecEntry::Detailed {
+                path: "/usr/bin/sleep".into(),
+                filter: false,
+                shim: true,
+                refuse_home: false,
+                timeout: Some(1),
+                args: None,
+            },
+        );
+    let (mut c, h) = start(cfg, Arc::default());
+    send(&mut c, &hello(&[CAP_HOST_EXEC]));
+    drop(recv(&mut c));
+    send(
+        &mut c,
+        &GuestMessage::HostExec {
+            cmd: "sleep".into(),
+            args: vec!["10".into()],
+        },
+    );
+    match recv(&mut c) {
+        HostMessage::HostExecDone { exit_code, signal } => {
+            assert_eq!(exit_code, 137);
+            assert_eq!(signal, Some(9));
+        }
+        other => panic!("expected timeout kill, got {other:?}"),
+    }
+    finish(c, h).unwrap();
+}
+
 /// The old request path is untouched for a guest that negotiated only
 /// the pre-fd capabilities, even on a host that also serves V2.
 #[test]

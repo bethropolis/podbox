@@ -7,9 +7,11 @@ mod approval;
 mod legacy;
 mod v2;
 
-pub(in crate::socket_host) use legacy::handle_host_exec;
+use super::Outcome;
+
 #[cfg(test)]
 pub(in crate::socket_host) use legacy::stream_child_output;
+pub(in crate::socket_host) use legacy::{LegacyHostExec, handle_host_exec};
 pub(crate) use v2::set_tty_helper_exe;
 pub(in crate::socket_host) use v2::{HostExecV2Request, handle_host_exec_v2};
 
@@ -91,8 +93,9 @@ pub(super) fn resolve_host_exec_request(
 
 /// Reply to a rejected host-exec request: the reason on stderr, then done
 /// with a failure status. Every rejection funnels through here so the
-/// guest always sees a complete stderr/done pair.
-pub(super) fn host_exec_failed(stream: &mut UnixStream, msg: &str) -> anyhow::Result<()> {
+/// guest always sees a complete stderr/done pair and the audit log records
+/// the denial as a refusal.
+pub(super) fn host_exec_failed(stream: &mut UnixStream, msg: &str) -> anyhow::Result<Outcome> {
     write_frame(
         stream,
         &HostMessage::HostExecStderr {
@@ -106,7 +109,7 @@ pub(super) fn host_exec_failed(stream: &mut UnixStream, msg: &str) -> anyhow::Re
             signal: None,
         },
     )?;
-    Ok(())
+    Ok(Outcome::Refused)
 }
 
 /// Filter guest-requested child env down to the shared presentation

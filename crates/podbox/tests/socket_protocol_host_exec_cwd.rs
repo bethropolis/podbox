@@ -435,7 +435,8 @@ fn refuse_home_rejects_a_symlinked_host_home_mapping() {
 }
 
 /// With cwd = "refuse", an unmappable guest path is a typed error naming
-/// the path, nothing runs, and the session stays usable.
+/// the path, nothing runs, and legacy requests are refused by the same
+/// policy because they carry no guest working directory.
 #[test]
 fn refuse_policy_rejects_an_unmapped_cwd_without_executing() {
     use podbox::config::HostExecCwd;
@@ -457,8 +458,8 @@ fn refuse_policy_rejects_an_unmapped_cwd_without_executing() {
         }
         other => panic!("expected typed Error, got {other:?}"),
     }
-    // Nothing was executed and the connection still works for the
-    // historical request shape.
+    // A legacy request carries no guest cwd, so the same `refuse` policy
+    // turns it down instead of silently running it in host home.
     send(
         &mut c,
         &GuestMessage::HostExec {
@@ -467,10 +468,15 @@ fn refuse_policy_rejects_an_unmapped_cwd_without_executing() {
         },
     );
     match recv(&mut c) {
-        HostMessage::HostExecStdout { data } => assert!(data.contains("after-refuse")),
-        other => panic!("expected the session to survive, got {other:?}"),
+        HostMessage::HostExecStderr { data } => {
+            assert!(data.contains("cwd = \"refuse\""), "reason: {data:?}");
+        }
+        other => panic!("expected legacy refusal, got {other:?}"),
     }
-    assert!(matches!(recv(&mut c), HostMessage::HostExecDone { .. }));
+    assert!(matches!(
+        recv(&mut c),
+        HostMessage::HostExecDone { exit_code: 1, .. }
+    ));
     finish(c, h).unwrap();
 }
 

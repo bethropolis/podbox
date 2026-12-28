@@ -14,7 +14,8 @@ use crate::socket_host::{CwdMap, PING_INTERVAL};
 
 use super::approval::authorize_host_exec;
 use super::{
-    allowlisted_exec_env, exit_code_and_signal, host_exec_failed, resolve_host_exec_request,
+    Outcome, allowlisted_exec_env, exit_code_and_signal, host_exec_failed,
+    resolve_host_exec_request,
 };
 
 /// Exactly how many descriptors a `HostExecV2` request carries: the child
@@ -163,7 +164,7 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     container: &str,
     request: HostExecV2Request,
     fds: Vec<OwnedFd>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Outcome> {
     let HostExecV2Request {
         cmd,
         args,
@@ -388,13 +389,18 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
             .and_then(|entry| entry.timeout_secs())
             .map(Duration::from_secs)
     };
-    run_child_with_signal_relay(stream, &mut child, timeout)
+    run_child_with_signal_relay(stream, &mut child, timeout)?;
+    Ok(Outcome::Ok)
 }
 
 /// Refuse a `HostExecV2` request before anything runs: a typed `Error`
 /// frame, with the request's descriptors (if any) dropped by the caller of
 /// this handler not being run.
-fn host_exec_v2_refused(stream: &mut UnixStream, reason: &str, code: &str) -> anyhow::Result<()> {
+fn host_exec_v2_refused(
+    stream: &mut UnixStream,
+    reason: &str,
+    code: &str,
+) -> anyhow::Result<Outcome> {
     write_frame(
         stream,
         &HostMessage::Error {
@@ -402,7 +408,7 @@ fn host_exec_v2_refused(stream: &mut UnixStream, reason: &str, code: &str) -> an
             code: Some(code.to_string()),
         },
     )?;
-    Ok(())
+    Ok(Outcome::Refused)
 }
 
 /// While a V2 child runs, the connection carries relay messages only:

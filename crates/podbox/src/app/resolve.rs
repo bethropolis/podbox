@@ -387,20 +387,12 @@ fn load_resolved(
 
 /// Resolve and load the definition for a command.
 ///
-/// Returns the merged config together with its runtime name (the name podman
-/// and systemd know; a config file name may differ). A named target carries
-/// the `--config`/`-C` hint on load failures; auto-detected ones keep the
-/// raw typed error.
-pub(crate) fn resolve_config(
-    cli: &Cli,
-    target_name: Option<&str>,
-) -> std::result::Result<(Config, String), ConfigResolveError> {
-    let (config, name, _) = resolve_config_with_origin(cli, target_name)?;
-    Ok((config, name))
-}
-
-/// [`resolve_config`] plus the definition's [`ConfigOrigin`] — the gate
-/// in dispatch needs the origin, and codegen reads the stamped fields.
+/// Returns the merged config, its runtime name (the name podman and systemd
+/// know; a config file name may differ), and the definition's
+/// [`ConfigOrigin`] — the trust gate in dispatch needs the origin, and
+/// codegen reads the stamped fields. A named target carries the
+/// `--config`/`-C` hint on load failures; auto-detected ones keep the raw
+/// typed error.
 pub(crate) fn resolve_config_with_origin(
     cli: &Cli,
     target_name: Option<&str>,

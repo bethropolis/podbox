@@ -219,3 +219,63 @@ fn local_override_wins_over_project_file() {
         text(&out)
     );
 }
+
+#[test]
+fn doctor_fix_requires_project_trust() {
+    let sb = Sandbox::new("doctor-trust");
+    let (dir, _) = write_project(&sb, "");
+
+    let out = sb.run_in(&dir, &["doctor", "--fix", "--yes"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(
+        text(&out).contains("not trusted"),
+        "expected the trust refusal: {}",
+        text(&out)
+    );
+    assert!(
+        sb.mutating_podman_calls().is_empty(),
+        "an untrusted project must not reach host-mutating fixes: {:?}",
+        sb.podman_calls()
+    );
+}
+
+#[test]
+fn doctor_fix_repairs_bare_memory_before_requiring_project_trust() {
+    let sb = Sandbox::new("doctor-bare-memory");
+    let (dir, file) = write_project(&sb, "");
+    let content = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("memory = \"2G\"", "memory = \"2\"");
+    std::fs::write(&file, content).unwrap();
+    // Seed the project registry so the named lookup can find the broken
+    // `.podbox.toml` before it parses.
+    let registry_file = sb.root.join("state/podbox/projects/projbox.json");
+    std::fs::create_dir_all(registry_file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &registry_file,
+        serde_json::json!({
+            "root": std::fs::canonicalize(&dir).unwrap(),
+            "file": std::fs::canonicalize(&file).unwrap(),
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let out = sb.run_in(&dir, &["doctor", "projbox", "--fix", "--yes"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(
+        text(&out).contains("not trusted"),
+        "trust must be required after the raw config repair: {}",
+        text(&out)
+    );
+    let repaired = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        repaired.contains("memory = \"2G\""),
+        "bare memory should be repaired first: {repaired}"
+    );
+    assert!(
+        sb.mutating_podman_calls().is_empty(),
+        "the trust refusal must happen before host-mutating fixes: {:?}",
+        sb.podman_calls()
+    );
+}

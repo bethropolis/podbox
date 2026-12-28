@@ -139,7 +139,14 @@ fn streamed_signal_death_reports_the_shell_convention_code() {
         .unwrap()
         .insert(
             "selfterm".to_string(),
-            HostExecEntry::Simple(script.to_string_lossy().into_owned()),
+            HostExecEntry::Detailed {
+                path: script.to_string_lossy().into_owned(),
+                filter: false,
+                shim: true,
+                refuse_home: false,
+                timeout: None,
+                args: None,
+            },
         );
     let (mut c, h) = start(cfg, Arc::default());
     send(&mut c, &hello_streaming());

@@ -1,6 +1,7 @@
 use std::os::unix::net::UnixStream;
 
 use super::super::actions::HostActions;
+use super::Outcome;
 use crate::protocol::{HostMessage, NotifyAction, write_frame};
 
 /// Caps for guest-supplied notification text, in chars.
@@ -193,9 +194,12 @@ pub(in crate::socket_host) fn handle_xdg_open(
     actions: &dyn HostActions,
     allowed: &[String],
     uri: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Outcome> {
     match validate_uri(uri, allowed) {
-        Ok(validated) => actions.open_uri(&validated)?,
+        Ok(validated) => {
+            actions.open_uri(&validated)?;
+            Ok(Outcome::Ok)
+        }
         Err(e) => {
             tracing::warn!("refused xdg-open request: {e}");
             write_frame(
@@ -205,9 +209,9 @@ pub(in crate::socket_host) fn handle_xdg_open(
                     code: None,
                 },
             )?;
+            Ok(Outcome::Refused)
         }
     }
-    Ok(())
 }
 
 /// Handle a `ClipboardSet` message from the guest.

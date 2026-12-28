@@ -604,6 +604,76 @@ pub fn risk_surface(config: &Config, project_root: &Path) -> Result<String> {
     for mount in &mounts {
         push(format!("container.mounts.extra={mount}"));
     }
+    let mut forwarded_env = config.container.env.forward.clone();
+    forwarded_env.sort();
+    for var in &forwarded_env {
+        push(format!("container.env.forward={var}"));
+    }
+
+    // Security posture: capabilities, isolation relaxations, and secrets.
+    // Secret sources can read host files/env or run a host command, so each
+    // entry's full definition is part of the surface.
+    let security = &config.security;
+    push(format!(
+        "security.cap_preset={}",
+        cap_preset_token(security.cap_preset)
+    ));
+    let mut cap_add = security.cap_add.clone();
+    cap_add.sort();
+    for cap in &cap_add {
+        push(format!("security.cap_add={cap}"));
+    }
+    push(format!(
+        "security.no_new_privileges={}",
+        security.no_new_privileges
+    ));
+    push(format!(
+        "security.security_label_disable={}",
+        security.security_label_disable
+    ));
+    push(format!(
+        "security.read_only_rootfs={}",
+        security.read_only_rootfs
+    ));
+    push(format!(
+        "security.userns={}",
+        security.userns.map_or("-", |mode| mode.as_str())
+    ));
+    push(format!(
+        "security.seccomp={}",
+        security.seccomp.as_deref().unwrap_or("-")
+    ));
+    push(format!(
+        "security.apparmor={}",
+        security.apparmor.as_deref().unwrap_or("-")
+    ));
+    let mut secrets: Vec<String> = security.secrets.iter().map(secret_surface_token).collect();
+    secrets.sort();
+    for secret in &secrets {
+        push(format!("security.secrets={secret}"));
+    }
+
+    // Desktop boundaries: D-Bus rules and the Wayland firewall.
+    push(format!(
+        "dbus.preset={}",
+        dbus_preset_token(config.dbus.preset)
+    ));
+    let mut dbus_talk = config.dbus.talk.clone();
+    dbus_talk.sort();
+    for svc in &dbus_talk {
+        push(format!("dbus.talk={svc}"));
+    }
+    let mut dbus_own = config.dbus.own.clone();
+    dbus_own.sort();
+    for name in &dbus_own {
+        push(format!("dbus.own={name}"));
+    }
+    push(format!("wayland.firewall={}", config.wayland.firewall));
+    let mut blocked_interfaces = config.wayland.blocked_interfaces.clone();
+    blocked_interfaces.sort();
+    for iface in &blocked_interfaces {
+        push(format!("wayland.blocked_interfaces={iface}"));
+    }
 
     // Storage: host caches grant real host directories; shared caches are
     // volumes, but their toggles are hashed too so enabling one is a
@@ -670,6 +740,16 @@ pub fn risk_surface(config: &Config, project_root: &Path) -> Result<String> {
     ));
     push(format!("integration.ssh_agent={}", integration.ssh_agent));
     push(format!("integration.gpg_agent={}", integration.gpg_agent));
+    let mut export_apps = integration.export.apps.clone();
+    export_apps.sort();
+    for app in &export_apps {
+        push(format!("integration.export.apps={app}"));
+    }
+    let mut export_bins = integration.export.bins.clone();
+    export_bins.sort();
+    for bin in &export_bins {
+        push(format!("integration.export.bins={bin}"));
+    }
     push(format!("integration.sync_fonts={}", integration.sync_fonts));
     push(format!("integration.sync_icons={}", integration.sync_icons));
     push(format!(
@@ -895,6 +975,61 @@ fn gpu_token(gpu: super::GpuMode) -> &'static str {
     }
 }
 
+/// The TOML token a `CapPreset` serializes to.
+fn cap_preset_token(preset: super::CapPreset) -> &'static str {
+    match preset {
+        super::CapPreset::None => "none",
+        super::CapPreset::Default => "default",
+        super::CapPreset::Monitoring => "monitoring",
+        super::CapPreset::Admin => "admin",
+    }
+}
+
+/// The TOML token a `DbusPreset` serializes to.
+fn dbus_preset_token(preset: super::DbusPreset) -> &'static str {
+    match preset {
+        super::DbusPreset::Flatpak => "flatpak",
+        super::DbusPreset::Gnome => "gnome",
+        super::DbusPreset::Kde => "kde",
+        super::DbusPreset::Portal => "portal",
+        super::DbusPreset::None => "none",
+    }
+}
+
+/// The TOML token a `SecretType` serializes to.
+fn secret_type_token(secret_type: super::SecretType) -> &'static str {
+    match secret_type {
+        super::SecretType::Env => "env",
+        super::SecretType::Mount => "mount",
+    }
+}
+
+/// Canonical single-line token for one `[security.secrets]` entry: every
+/// field that changes what touches the host or the container is included.
+fn secret_surface_token(secret: &super::SecretEntry) -> String {
+    match secret {
+        super::SecretEntry::Simple(name) => format!("simple:{name}"),
+        super::SecretEntry::Detailed {
+            name,
+            secret_type,
+            target,
+            mode,
+            source,
+            path,
+            encrypted,
+            env,
+        } => format!(
+            "detailed|name={name}|type={}|target={}|mode={}|source={}|path={}|encrypted={encrypted}|env={}",
+            secret_type_token(*secret_type),
+            target.as_deref().unwrap_or("-"),
+            mode.as_deref().unwrap_or("-"),
+            source.as_str(),
+            path.as_deref().unwrap_or("-"),
+            env.as_deref().unwrap_or("-"),
+        ),
+    }
+}
+
 /// The TOML token a `HostExecCwd` serializes to.
 fn host_exec_cwd_token(cwd: super::types::HostExecCwd) -> &'static str {
     match cwd {
@@ -1083,6 +1218,109 @@ mod tests {
         assert_eq!(
             risk_surface_hash(&base, root.path()).unwrap(),
             risk_surface_hash(&bigger, root.path()).unwrap()
+        );
+    }
+
+    #[test]
+    fn risk_surface_tracks_security_desktop_forwarding_and_export_fields() {
+        use super::risk_surface_hash;
+        let root = tempfile::tempdir().unwrap();
+        let base = minimal_config("");
+        let base_hash = risk_surface_hash(&base, root.path()).unwrap();
+        let variants: [(&str, &str); 13] = [
+            ("security secret", "[security]\nsecrets = [\"api-token\"]\n"),
+            (
+                "security cmd secret",
+                "[[security.secrets]]\nname = \"tok\"\nsource = \"cmd\"\npath = \"printf hi\"\n",
+            ),
+            (
+                "security cap_preset",
+                "[security]\ncap_preset = \"admin\"\n",
+            ),
+            (
+                "security cap_add",
+                "[security]\ncap_add = [\"SYS_ADMIN\"]\n",
+            ),
+            (
+                "security no_new_privileges",
+                "[security]\nno_new_privileges = false\n",
+            ),
+            (
+                "security security_label_disable",
+                "[security]\nsecurity_label_disable = false\n",
+            ),
+            (
+                "security read_only_rootfs",
+                "[security]\nread_only_rootfs = true\n",
+            ),
+            ("security userns", "[security]\nuserns = \"keep-id\"\n"),
+            ("security seccomp", "[security]\nseccomp = \"strict\"\n"),
+            ("security apparmor", "[security]\napparmor = \"podbox\"\n"),
+            (
+                "container env forward",
+                "[container.env]\nforward = [\"AWS_SECRET_ACCESS_KEY\"]\n",
+            ),
+            (
+                "integration export apps",
+                "[integration.export]\napps = [\"firefox.desktop\"]\n",
+            ),
+            (
+                "integration export bins",
+                "[integration.export]\nbins = [\"git\"]\n",
+            ),
+        ];
+        for (label, tail) in variants {
+            let hash = risk_surface_hash(&minimal_config(tail), root.path()).unwrap();
+            assert_ne!(base_hash, hash, "{label} must change the surface");
+        }
+
+        // D-Bus rules require the bus switch; compare against a bus-enabled base.
+        let bus_base = minimal_config("[integration]\ndbus = true\n");
+        let bus_hash = risk_surface_hash(&bus_base, root.path()).unwrap();
+        for (label, tail) in [
+            ("dbus preset", "[dbus]\npreset = \"gnome\"\n"),
+            ("dbus talk", "[dbus]\ntalk = [\"org.gnome.Shell\"]\n"),
+            ("dbus own", "[dbus]\nown = [\"org.example.App\"]\n"),
+        ] {
+            let hash = risk_surface_hash(
+                &minimal_config(&format!("[integration]\ndbus = true\n{tail}")),
+                root.path(),
+            )
+            .unwrap();
+            assert_ne!(bus_hash, hash, "{label} must change the surface");
+        }
+
+        // Wayland firewall and blocklist are both part of the surface.
+        for (label, tail) in [
+            ("wayland firewall", "[wayland]\nfirewall = false\n"),
+            (
+                "wayland blocked_interfaces",
+                "[wayland]\nblocked_interfaces = [\"wlr-screencopy-unstable-v1\"]\n",
+            ),
+        ] {
+            let hash = risk_surface_hash(&minimal_config(tail), root.path()).unwrap();
+            assert_ne!(base_hash, hash, "{label} must change the surface");
+        }
+    }
+
+    #[test]
+    fn risk_surface_orders_sorted_collections_by_content() {
+        use super::risk_surface_hash;
+        let root = tempfile::tempdir().unwrap();
+        let a = minimal_config(
+            "[security]\ncap_add = [\"SYS_ADMIN\", \"NET_ADMIN\"]\n\
+             [integration]\ndbus = true\n\
+             [dbus]\ntalk = [\"a.Service\", \"b.Service\"]\n",
+        );
+        let b = minimal_config(
+            "[security]\ncap_add = [\"NET_ADMIN\", \"SYS_ADMIN\"]\n\
+             [integration]\ndbus = true\n\
+             [dbus]\ntalk = [\"b.Service\", \"a.Service\"]\n",
+        );
+        assert_eq!(
+            risk_surface_hash(&a, root.path()).unwrap(),
+            risk_surface_hash(&b, root.path()).unwrap(),
+            "order-insensitive collections must hash identically"
         );
     }
 

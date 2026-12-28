@@ -79,9 +79,12 @@ Read-only commands (`config get`/`validate`, `inspect`, `diff`,
 `doctor`, `list`, `status`, …) and any `--dry-run` work untrusted.
 
 Trust pins the *risk surface*: the resolved values of
-`integration.host_exec.*`, socket-bearing integration switches
-(`dbus`, `ssh_agent`, `gpg_agent`, `wayland`, `x11`, `gpu`,
-`hardware.*`, …), `container.mounts.extra`, storage host paths
+`integration.host_exec.*`, the other socket-bearing integration switches
+(`dbus`, `ssh_agent`, `gpg_agent`, `wayland`, `x11`, `gpu`, `hardware.*`, …),
+`integration.export.*`, `container.mounts.extra`, `container.env.forward`,
+`[security]` (capabilities, isolation switches, seccomp/AppArmor profiles,
+and every secret entry including host-reading `source`/`path` values),
+`[dbus]` and `[wayland]` rules, storage host paths
 (`[storage.host_caches]` and custom entries), `dotfiles.source` and
 friends, `provision[*].run`, `image.run.commands`, `image.base` /
 `image.image`, `network.*`, the `[project].mount` value, plus the
@@ -593,8 +596,11 @@ refuse_home = false
 ```
 
 Simple entries such as `git = "/usr/bin/git"` keep the safe default. The
-guard applies to fd-passing `HostExecV2` requests; legacy non-fd requests
-remain unchanged for compatibility with older container images.
+guard also applies to legacy non-fd `HostExec` requests: those carry no
+guest working directory, so their effective directory is the host `$HOME`.
+They are refused when the entry keeps `refuse_home = true` or when
+`integration.host_exec.cwd = "refuse"`; with `refuse_home = false` and any
+other cwd policy they run in the host home.
 
 **Per-entry timeouts**
 
@@ -613,10 +619,11 @@ timeout = 300
 A configured `timeout` (whole seconds, ≥ 1) kills the command's process
 group and reports the death to the guest the way a signal death is always
 reported (`128 + signal`, with the signal named in the exit report). A
-fd-passing session with no configured timeout — and every legacy, non
-fd-passing session — keeps the historical behaviour. TTY sessions are
-never time-limited by it: an interactive child outliving its request is
-correct behaviour, not a leak.
+fd-passing session with no configured timeout is never time-limited; a
+legacy non-fd session falls back to the historical 60-second cap when the
+entry sets no `timeout` and honours the configured value when it does. TTY
+sessions are never time-limited by it: an interactive child outliving its
+request is correct behaviour, not a leak.
 
 **Argument policy (`args`)**
 
