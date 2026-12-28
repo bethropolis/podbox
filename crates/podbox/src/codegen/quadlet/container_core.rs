@@ -106,7 +106,12 @@ pub(crate) fn wayland_socket_path(config: &Config, display: &str, name: &str) ->
 
 pub(super) fn emit_auto_update(lines: &mut Vec<String>, config: &Config) {
     if config.lifecycle.auto_update {
-        if config.image.source().is_prebuilt() {
+        // Only a prebuilt image pulled straight from the registry updates
+        // from it. When an overlay is needed the unit runs the locally built
+        // overlay tag, so it updates like any other local image.
+        if config.image.source().is_prebuilt()
+            && !crate::codegen::containerfile::prebuilt_overlay_needed(config)
+        {
             lines.push("AutoUpdate=registry".into());
         } else {
             lines.push("AutoUpdate=local".into());

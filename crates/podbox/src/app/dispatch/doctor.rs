@@ -28,7 +28,7 @@ pub(super) fn dispatch_doctor(
             if apply_fix {
                 commands::trust::ensure_trusted(&origin, &config, ctx.dry_run)?;
             }
-            let env = crate::env::resolve()?;
+            let env = crate::env::resolve_for(&config)?;
             commands::runtime::run_doctor(&config, &env, apply_fix, yes, output)
         }
         Err(err) => {
@@ -49,7 +49,7 @@ pub(super) fn dispatch_doctor(
                 let (config, _, origin) = resolve::resolve_config_with_origin(cli, target)
                     .map_err(ConfigResolveError::into_report)?;
                 commands::trust::ensure_trusted(&origin, &config, ctx.dry_run)?;
-                let env = crate::env::resolve()?;
+                let env = crate::env::resolve_for(&config)?;
                 return commands::runtime::run_doctor(&config, &env, apply_fix, yes, output);
             }
             Err(err.into_report())

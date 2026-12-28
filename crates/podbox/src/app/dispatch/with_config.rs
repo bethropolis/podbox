@@ -44,7 +44,7 @@ pub(crate) fn dispatch_with_config(ctx: &Ctx, cli: &Cli, target: Option<&str>) -
         commands::trust::ensure_trusted(&origin, &config, dry)?;
     }
 
-    let env = crate::env::resolve()?;
+    let env = crate::env::resolve_for(&config)?;
     let xdg = crate::xdg::resolve(&config.integration.xdg_dirs)?;
 
     match &cli.command {

@@ -326,6 +326,200 @@ fn host_exec_v2_per_entry_timeout_spares_a_command_that_finishes_in_time() {
     finish(c, h).unwrap();
 }
 
+/// The per-entry timeout still fires when the guest keeps sending signal
+/// frames: the deadline and child reap are checked on every relay loop
+/// iteration, not only after a read poll times out.
+#[test]
+fn host_exec_v2_timeout_fires_during_a_stream_of_signal_frames() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("slow-stream.sh");
+    std::fs::write(&script, "#!/bin/sh\nsleep 100\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut cfg = fds_config();
+    cfg.integration
+        .host_exec
+        .allowlist
+        .as_mut()
+        .unwrap()
+        .insert(
+            "slowstream".to_string(),
+            HostExecEntry::Detailed {
+                path: script.to_string_lossy().into_owned(),
+                filter: true,
+                shim: false,
+                refuse_home: false,
+                timeout: Some(1),
+                args: None,
+            },
+        );
+    let (mut c, h) = start(cfg, Arc::default());
+    send(&mut c, &hello_fds());
+    drop(recv(&mut c));
+
+    send_v2_with_fds(
+        &mut c,
+        &v2("slowstream", vec![]),
+        &[pipe_pair().0, pipe_pair().1, pipe_pair().1],
+    );
+
+    let mut sender = c.try_clone().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let sender_stop = Arc::clone(&stop);
+    let pump = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !sender_stop.load(Ordering::Relaxed) && Instant::now() < deadline {
+            if write_frame(&mut sender, &GuestMessage::HostExecSignal { sig: 28 }).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+
+    let started = Instant::now();
+    match recv(&mut c) {
+        HostMessage::HostExecDone { exit_code, signal } => {
+            assert_eq!(exit_code, 137, "timeout is a SIGKILL death");
+            assert_eq!(signal, Some(9));
+        }
+        other => panic!("expected HostExecDone, got {other:?}"),
+    }
+    let elapsed = started.elapsed();
+    stop.store(true, Ordering::Relaxed);
+    pump.join().unwrap();
+    assert!(
+        elapsed < Duration::from_millis(2500),
+        "timeout was delayed by signal frames: {elapsed:?}"
+    );
+    finish(c, h).unwrap();
+}
+
+/// Closing the guest connection while a child runs kills its whole process
+/// group, not just the direct child: a background grandchild must not
+/// outlive the session.
+#[test]
+fn host_exec_v2_disconnect_kills_the_whole_process_group() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pidfile = dir.path().join("bg.pid");
+    let pidtmp = dir.path().join("bg.pid.tmp");
+    let script = dir.path().join("spawner.sh");
+    // Publish the pid with an atomic rename so a reader never sees a partial
+    // number (a live prefix could name an unrelated host process).
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nsleep 100 &\necho $! > '{}'\nmv '{}' '{}'\nwait\n",
+            pidtmp.display(),
+            pidtmp.display(),
+            pidfile.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut cfg = fds_config();
+    cfg.integration
+        .host_exec
+        .allowlist
+        .as_mut()
+        .unwrap()
+        .insert(
+            "spawner".to_string(),
+            HostExecEntry::Detailed {
+                path: script.to_string_lossy().into_owned(),
+                filter: true,
+                shim: false,
+                refuse_home: false,
+                timeout: None,
+                args: None,
+            },
+        );
+    let (mut c, h) = start(cfg, Arc::default());
+    send(&mut c, &hello_fds());
+    drop(recv(&mut c));
+
+    send_v2_with_fds(
+        &mut c,
+        &v2("spawner", vec![]),
+        &[pipe_pair().0, pipe_pair().1, pipe_pair().1],
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let bg_pid: u32 = loop {
+        if let Ok(text) = std::fs::read_to_string(&pidfile)
+            && let Ok(pid) = text.trim().parse()
+        {
+            break pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "child did not publish background pid"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    // Dropping the guest end makes the host relay see Eof and tear down the
+    // child's whole group before returning.
+    finish(c, h).unwrap();
+
+    fn dead(pid: u32) -> bool {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return true;
+        };
+        // Field 3 of /proc/<pid>/stat is the state; a zombie has exited.
+        stat.rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .is_some_and(|state| state == "Z")
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !dead(bg_pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        dead(bg_pid),
+        "background process {bg_pid} survived guest disconnect"
+    );
+}
+
+/// argv[0] for a `/proc/self/fd/<fd>` spawn stays the allowlisted canonical
+/// program path, not the transient descriptor path.
+#[test]
+fn host_exec_v2_argv0_is_the_canonical_program_path() {
+    use std::io::Read;
+    let (mut c, h) = start(fds_config(), Arc::default());
+    send(&mut c, &hello_fds());
+    drop(recv(&mut c));
+
+    let (out_r, out_w) = pipe_pair();
+    send_v2_with_fds(
+        &mut c,
+        &v2("sh", vec!["-c".into(), "printf '%s' \"$0\"".into()]),
+        &[pipe_pair().0, out_w, pipe_pair().1],
+    );
+    let mut seen = String::new();
+    std::fs::File::from(out_r)
+        .read_to_string(&mut seen)
+        .unwrap();
+    let canonical = std::fs::canonicalize("/bin/sh").unwrap();
+    assert_eq!(
+        seen,
+        canonical.to_string_lossy(),
+        "argv[0] must name the canonical binary, not /proc/self/fd"
+    );
+    assert!(matches!(
+        recv(&mut c),
+        HostMessage::HostExecDone { exit_code: 0, .. }
+    ));
+    finish(c, h).unwrap();
+}
+
 /// The env allowlist is the whole boundary: TERM reaches the child; an
 /// arbitrary variable and a forced `HOME` do not (the child keeps the
 /// host daemon's own `HOME`).

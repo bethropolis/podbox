@@ -192,9 +192,15 @@ pub fn emit_secrets(lines: &mut Vec<String>, config: &Config, warnings: &mut Vec
                     // systemd/file host credentials live in the service's
                     // $CREDENTIALS_DIRECTORY (%d); the matching
                     // LoadCredential= line is emitted under [Service]. Mount
-                    // the credential file into the container at a fixed path
-                    // and point env vars at the container path.
-                    match (value::raw(name), value::raw(&secret_container_path(name))) {
+                    // the credential file into the container at the target
+                    // (or the default /run/secrets/<name>) and point env vars
+                    // at the container path.
+                    let destination = if *secret_type == SecretType::Mount {
+                        mount_container_path(name, target.as_deref())
+                    } else {
+                        secret_container_path(name)
+                    };
+                    match (value::raw(name), value::raw(&destination)) {
                         (Ok(name_escaped), Ok(container_path)) => {
                             value::push_composed(
                                 lines,

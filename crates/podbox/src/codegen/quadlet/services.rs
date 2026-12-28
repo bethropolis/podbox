@@ -142,11 +142,16 @@ WantedBy={name}.service
 
 /// Generate the companion Wayland firewall `.service` unit.
 /// Returns `None` when the Wayland proxy is disabled in config.
-pub fn generate_compositor_service(name: &str, config: &Config) -> Option<String> {
+/// `podbox_bin` is the host-resolved path to the `podbox` executable.
+pub fn generate_compositor_service(
+    name: &str,
+    config: &Config,
+    podbox_bin: &str,
+) -> Option<String> {
     if !config.use_wayland_proxy() {
         return None;
     }
-    let podbox_bin = host_binary_path();
+    let podbox_bin = host_binary_path(podbox_bin);
 
     Some(format!(
         r#"[Unit]
@@ -189,8 +194,9 @@ pub fn generate_x11_service(config: &Config, satellite_path: &str, wayland_socke
 }
 
 /// Generate the companion host socket server `.service` unit.
-pub fn generate_host_service(name: &str) -> String {
-    let podbox_bin = host_binary_path();
+/// `podbox_bin` is the host-resolved path to the `podbox` executable.
+pub fn generate_host_service(name: &str, podbox_bin: &str) -> String {
+    let podbox_bin = host_binary_path(podbox_bin);
 
     format!(
         r#"[Unit]
@@ -208,13 +214,10 @@ WantedBy={name}.socket
     )
 }
 
-/// Path of the running host binary for `ExecStart=` lines.
+/// Escape the host-resolved binary path for `ExecStart=` lines.
 ///
-/// A hostile `current_exe` path cannot inject a second directive: control
-/// characters fall back to the install default instead of being emitted.
-fn host_binary_path() -> String {
-    let path = std::env::current_exe()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| "/usr/local/bin/podbox".into());
-    value::raw(&path).unwrap_or_else(|_| "/usr/local/bin/podbox".into())
+/// A hostile path cannot inject a second directive: control characters fall
+/// back to the install default instead of being emitted.
+fn host_binary_path(path: &str) -> String {
+    value::raw(path).unwrap_or_else(|_| "/usr/local/bin/podbox".into())
 }

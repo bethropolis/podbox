@@ -309,12 +309,15 @@ pub(super) fn emit_volumes(
                 .is_some_and(|spec| spec.container == container_path)
         });
         if !already_mounted {
-            match value::raw(&root.to_string_lossy()) {
-                Ok(escaped) => {
-                    value::push_composed(lines, format!("Volume={escaped}:{container_path}"))
-                }
-                Err(e) => warnings.push(format!("skipping project Volume= line: {e}")),
-            }
+            // Quote/escape both sides as one podman word: a project path can
+            // contain spaces, and `%` in either side must be doubled so
+            // systemd does not expand it as a specifier.
+            value::push_word(
+                lines,
+                warnings,
+                "Volume",
+                &format!("{}:{container_path}", root.to_string_lossy()),
+            );
             lines.push(String::new());
         }
     }

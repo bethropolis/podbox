@@ -83,8 +83,8 @@ pub(super) fn emit_shared_caches(
 /// A cache whose host directory does not exist is skipped with a warning
 /// rather than emitted: there is nothing on the host to reuse, and podman
 /// fails to start the container outright when a bind source is missing.
-/// `env.host_cache_dirs` is `None` for a preview host, so nothing is
-/// skipped there.
+/// `env.host_cache_dirs` and `env.host_cache_custom_dirs` are `None` for a
+/// preview host, so nothing is skipped there.
 pub(super) fn emit_host_caches(
     lines: &mut Vec<String>,
     caches: &HostCachesConfig,
@@ -119,8 +119,9 @@ pub(super) fn emit_host_caches(
             )),
         }
     }
+    let probed_custom = env.host_cache_custom_dirs.as_ref();
     for cache in &caches.custom {
-        if let Some(present) = probed
+        if let Some(present) = probed_custom
             && !present.contains(&cache.host_path)
         {
             warnings.push(format!(

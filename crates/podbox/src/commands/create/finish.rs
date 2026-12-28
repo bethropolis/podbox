@@ -21,7 +21,7 @@ pub(super) fn finish_create(
         if crate::podman::image_exists(&local_tag).unwrap_or(false) {
             println!("Image already exists, skipping build.");
         } else {
-            let env = crate::env::resolve()?;
+            let env = crate::env::resolve_for(cfg)?;
             let xdg = crate::xdg::resolve(&cfg.integration.xdg_dirs)?;
             crate::build::run(
                 cfg,
@@ -38,7 +38,7 @@ pub(super) fn finish_create(
         println!("podbox enable");
     } else {
         println!("Installing Quadlet files...");
-        let env = crate::env::resolve()?;
+        let env = crate::env::resolve_for(cfg)?;
         let xdg = crate::xdg::resolve(&cfg.integration.xdg_dirs)?;
         crate::quadlet_install::install(cfg, &env, &xdg, false)?;
     }

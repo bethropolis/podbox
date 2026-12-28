@@ -191,6 +191,44 @@ fn quadlet_host_cache_custom_expands_both_sides() {
 }
 
 #[test]
+fn host_cache_custom_is_skipped_when_probe_reports_it_missing() {
+    let mut config = load_config("minimal.toml");
+    config
+        .storage
+        .host_caches
+        .custom
+        .push(podbox::config::HostCacheConfig {
+            name: "zig".into(),
+            host_path: "~/.cache/zig".into(),
+            container_path: "~/.cache/zig".into(),
+        });
+    // A probed host with no custom paths present: the custom cache must be
+    // skipped with a warning, exactly like a missing builtin.
+    let mut env = default_env();
+    env.host_cache_custom_dirs = Some(Vec::new());
+    let (q, warnings) = quadlet::generate_container_with_warnings(&config, &env, &default_xdg());
+    assert!(!q.contains("Volume=%h/.cache/zig"), "{q}");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("zig") && w.contains("does not exist")),
+        "expected a warning: {warnings:?}"
+    );
+
+    // Present on the host: emitted normally.
+    env.host_cache_custom_dirs = Some(vec!["~/.cache/zig".into()]);
+    let (q, warnings) = quadlet::generate_container_with_warnings(&config, &env, &default_xdg());
+    assert!(
+        q.contains("Volume=%h/.cache/zig:/home/%u/.cache/zig:rw,z"),
+        "{q}"
+    );
+    assert!(
+        !warnings.iter().any(|w| w.contains("zig")),
+        "present custom cache must not warn: {warnings:?}"
+    );
+}
+
+#[test]
 fn quadlet_emits_no_cache_volumes_unless_configured() {
     let config = load_config("minimal.toml");
     let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
@@ -324,6 +362,53 @@ fn quadlet_auto_update_present_for_prebuilt() {
     config.lifecycle.auto_update = true;
     let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
     assert!(q.contains("AutoUpdate=registry"));
+}
+
+#[test]
+fn quadlet_auto_update_local_for_prebuilt_with_overlay() {
+    // An overlay is built locally on top of the prebuilt base, so the unit
+    // runs the local tag and must update like a custom build, not registry.
+    let mut config = load_config("prebuilt.toml");
+    config.lifecycle.auto_update = true;
+    config.image.run.commands.push("echo overlay".into());
+    let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
+    assert!(q.contains("Image=localhost/podbox-prebuilt:latest"), "{q}");
+    assert!(q.contains("AutoUpdate=local"), "{q}");
+    assert!(!q.contains("AutoUpdate=registry"), "{q}");
+}
+
+#[test]
+fn project_mount_quotes_spaces_and_escapes_percent() {
+    let mut config = podbox::config::Config::parse(
+        r#"
+[image]
+base = "fedora:44"
+name = "env"
+[container]
+name = "env"
+home = "~/containers/env"
+[project]
+mount = "same-path"
+"#,
+    )
+    .unwrap();
+    config.project_origin = true;
+    config.project_root = Some(PathBuf::from("/tmp/my project/100%"));
+    let (q, warnings) =
+        quadlet::generate_container_with_warnings(&config, &default_env(), &default_xdg());
+    assert!(
+        q.contains("Volume=\"/tmp/my project/100%%:/tmp/my project/100%%\""),
+        "project mount must be one quoted, percent-escaped word: {q}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    // Workspace destinations derive from the directory name too.
+    config.project.mount = podbox::config::types::project::ProjectMount::Workspace;
+    let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
+    assert!(
+        q.contains("Volume=\"/tmp/my project/100%%:/workspace/100%%\""),
+        "workspace project mount must escape both sides: {q}"
+    );
 }
 #[test]
 fn quadlet_auto_update_present_for_build() {

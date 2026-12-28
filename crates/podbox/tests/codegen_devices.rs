@@ -259,6 +259,51 @@ path = "/etc/credstore/aws"
 }
 
 #[test]
+fn quadlet_credential_mount_secret_honors_target() {
+    let config = config_with_secret(
+        r#"
+[[security.secrets]]
+name = "aws_creds"
+type = "mount"
+source = "systemd"
+target = "/run/secrets/aws"
+path = "/etc/credstore/aws"
+env = "AWS_FILE"
+"#,
+    );
+    let q = quadlet::generate_container(&config, &default_env(), &default_xdg());
+    assert!(
+        q.contains("LoadCredential=aws_creds:/etc/credstore/aws"),
+        "{q}"
+    );
+    assert!(
+        q.contains("Volume=%d/aws_creds:/run/secrets/aws:ro,z"),
+        "target must be the mounted container path:\n{q}"
+    );
+    assert!(
+        q.contains("Environment=AWS_FILE=/run/secrets/aws"),
+        "env var must point at the target:\n{q}"
+    );
+
+    // Bare names sit under /run/secrets, matching podman-store mounts.
+    let bare = config_with_secret(
+        r#"
+[[security.secrets]]
+name = "aws_creds"
+type = "mount"
+source = "file"
+target = "aws"
+path = "/home/user/aws_creds"
+"#,
+    );
+    let q = quadlet::generate_container(&bare, &default_env(), &default_xdg());
+    assert!(
+        q.contains("Volume=%d/aws_creds:/run/secrets/aws:ro,z"),
+        "{q}"
+    );
+}
+
+#[test]
 fn quadlet_systemd_secret_name_must_be_a_safe_filename() {
     let err = podbox::config::Config::parse(&format!(
         "{SECRET_BASE}\n[[security.secrets]]\nname = \"../evil\"\nsource = \"systemd\"\npath = \"/etc/credstore/x\"\n"

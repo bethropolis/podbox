@@ -51,11 +51,21 @@ pub fn install_with_ctx(
     let context_dir = crate::env::build_context_dir(name);
     let containerfile_path = context_dir.join("Containerfile");
 
+    // The host binary embedded in service units is resolved here (host
+    // side), keeping codegen pure and independent of the caller's cwd.
+    let exe = std::env::current_exe()
+        .ok()
+        .map(|p| p.to_string_lossy().to_string());
+    let podbox_bin = exe
+        .clone()
+        .unwrap_or_else(|| "/usr/local/bin/podbox".to_string());
+
     let socket_content = quadlet::generate_socket(config);
     let container_content = quadlet::generate_container(config, env, xdg);
-    let host_service_content = quadlet::generate_host_service(name);
+    let host_service_content = quadlet::generate_host_service(name, &podbox_bin);
     let dbus_proxy_content = quadlet::generate_dbus_proxy_service(name, config);
-    let compositor_service_content = quadlet::generate_compositor_service(name, config);
+    let compositor_service_content =
+        quadlet::generate_compositor_service(name, config, &podbox_bin);
     let x11_service_content = if let Some(deps) = &x11_dependencies {
         let display = env
             .wayland_display
@@ -111,15 +121,14 @@ pub fn install_with_ctx(
     // Unit files embed the invoking binary. Warn when it is a dev build
     // (target/, cache): those paths rot on rebuild or gc, and the fallback
     // is silent — services keep running stale code.
-    let exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| "podbox".into());
-    let stable = crate::export::stable_exe();
-    if exe != stable {
-        eprintln!(
-            "Warning: enabling with a dev binary ({exe}); generated units will reference it. \
-             Prefer the installed binary ({stable}) so services survive rebuilds."
-        );
+    if let Some(exe) = &exe {
+        let stable = crate::export::stable_exe();
+        if exe != &stable {
+            eprintln!(
+                "Warning: enabling with a dev binary ({exe}); generated units will reference it. \
+                 Prefer the installed binary ({stable}) so services survive rebuilds."
+            );
+        }
     }
 
     // Acquire exclusive install lock (auto-releases on panic/crash via kernel flock);

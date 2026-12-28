@@ -67,6 +67,7 @@ pub fn default_env() -> HostEnv {
         gpg_home: None,
         ssh_agent_socket: None,
         host_cache_dirs: None,
+        host_cache_custom_dirs: None,
     }
 }
 

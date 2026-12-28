@@ -301,12 +301,14 @@ path = "pass show api/token"          # run with `sh -c`; only for trusted defin
 ```
 
 `systemd` and `file` secrets emit `LoadCredential=<name>:<path>` under
-`[Service]` (so `%d`/`$CREDENTIALS_DIRECTORY` is populated), mount
-`Volume=%d/<name>:/run/secrets/<name>:ro,z`, and — for `type = "env"` —
-set the target variable to the container path; `env = "VAR"` on a
-`mount` secret exposes the container path in `VAR` without making the
-value an env variable itself. The credential name must be a safe filename
-(no `/` or `..`).
+`[Service]` (so `%d`/`$CREDENTIALS_DIRECTORY` is populated) and mount the
+credential at `type = "env"`'s fixed `/run/secrets/<name>`, or at
+`target` for `type = "mount"` (an absolute path, or a bare name under
+`/run/secrets/`; default `/run/secrets/<name>`). For `type = "env"` the
+target variable points at the container path; `env = "VAR"` on a `mount`
+secret exposes the container path in `VAR` without making the value an
+env variable itself. The credential name must be a safe filename (no `/`
+or `..`).
 
 `env` and `cmd` sources are materialized into the podman secret store by
 `podbox enable` and `podbox create` (`podman secret create --replace
@@ -322,7 +324,7 @@ variable set) and warns when secrets are combined with
 |-----|------|---------|-------------|
 | `name` | string | *required* | Secret name to read |
 | `type` | string | `"env"` | `env` (environment variable) or `mount` (file in the container) |
-| `target` | string | secret name | Destination name inside the container |
+| `target` | string | secret name | For `type = "env"`: the variable name. For `type = "mount"`: the destination inside the container (absolute, or a name under `/run/secrets/`) |
 | `mode` | string | — | File mode for `mount` secrets |
 | `source` | string | `"podman"` | `podman` (existing store entry), `systemd`/`file` (host credential file), `env` (host env variable), `cmd` (host command stdout) |
 | `path` | string | — | Source-specific: host credential file for `systemd`/`file`, environment variable name for `env`, or command line for `cmd` (required for those sources) |

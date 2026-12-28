@@ -104,7 +104,7 @@ fn quadlet_dbus_proxy_unit_generated_when_dbus_enabled() {
 }
 #[test]
 fn quadlet_host_service_has_restart_sec() {
-    let unit = quadlet::generate_host_service("myenv");
+    let unit = quadlet::generate_host_service("myenv", "/usr/local/bin/podbox");
     assert!(unit.contains("Restart=on-failure"));
     assert!(unit.contains("RestartSec=2s"));
 }
@@ -142,15 +142,14 @@ fn snapshot_dbus_proxy_service() {
 #[test]
 fn compositor_service_structure() {
     let config = load_config("full.toml");
-    let unit = quadlet::generate_compositor_service("myenv", &config)
+    let unit = quadlet::generate_compositor_service("myenv", &config, "/usr/local/bin/podbox")
         .expect("compositor service should be generated");
     assert!(unit.starts_with("[Unit]"));
     assert!(unit.contains("Description=Wayland Firewall Proxy for podbox container myenv"));
     assert!(unit.contains("PartOf=myenv.service"));
     assert!(unit.contains("[Service]"));
     assert!(unit.contains("Type=simple"));
-    assert!(unit.contains("ExecStart="));
-    assert!(unit.contains("compositor myenv"));
+    assert!(unit.contains("ExecStart=/usr/local/bin/podbox compositor myenv"));
     assert!(unit.contains("Restart=on-failure"));
     assert!(unit.contains("RestartSec=1s"));
     assert!(!unit.contains("RuntimeDirectory=podbox"));
@@ -180,20 +179,40 @@ fn x11_service_structure() {
 }
 #[test]
 fn host_service_structure() {
-    let unit = quadlet::generate_host_service("myenv");
-    // NOT snapshot-tested because `generate_host_service` embeds
-    // `current_exe()` which differs per test-binary path.
+    let unit = quadlet::generate_host_service("myenv", "/usr/local/bin/podbox");
     assert!(unit.starts_with("[Unit]"));
     assert!(unit.contains("Description=podbox host socket server -- myenv"));
     assert!(unit.contains("[Service]"));
     assert!(unit.contains("Type=simple"));
-    assert!(unit.contains("ExecStart="));
-    assert!(unit.contains("serve myenv"));
+    assert!(unit.contains("ExecStart=/usr/local/bin/podbox serve myenv"));
     assert!(unit.contains("Restart=on-failure"));
     assert!(unit.contains("RestartSec=2s"));
     assert!(!unit.contains("RuntimeDirectory=podbox"));
     assert!(unit.contains("[Install]"));
     assert!(unit.contains("WantedBy=myenv.socket"));
+}
+
+#[test]
+fn service_units_escape_and_fallback_the_host_binary_path() {
+    // Host-resolved path is passed in (codegen never reads current_exe).
+    let host = quadlet::generate_host_service("myenv", "/opt/100%/bin/podbox");
+    assert!(
+        host.contains("ExecStart=/opt/100%%/bin/podbox serve myenv"),
+        "{host}"
+    );
+    // A control character in the path cannot inject a second directive.
+    let fallback = quadlet::generate_host_service("myenv", "/bad\nExecStart=/bin/sh");
+    assert!(
+        fallback.contains("ExecStart=/usr/local/bin/podbox serve myenv"),
+        "{fallback}"
+    );
+    let config = load_config("full.toml");
+    let comp = quadlet::generate_compositor_service("myenv", &config, "/opt/100%/podbox")
+        .expect("compositor service");
+    assert!(
+        comp.contains("ExecStart=/opt/100%%/podbox compositor myenv"),
+        "{comp}"
+    );
 }
 
 #[test]

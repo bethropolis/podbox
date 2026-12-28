@@ -212,7 +212,7 @@ fn rebuild_edited(cli: &crate::cli::Cli, target: Option<&str>) -> Result<()> {
     let (config, _, origin) = super::resolve::resolve_config_with_origin(cli, target)
         .map_err(super::resolve::ConfigResolveError::into_report)?;
     commands::trust::ensure_trusted(&origin, &config, false)?;
-    let env = crate::env::resolve()?;
+    let env = crate::env::resolve_for(&config)?;
     let xdg = crate::xdg::resolve(&config.integration.xdg_dirs)?;
     commands::lifecycle::run_build(
         &config,

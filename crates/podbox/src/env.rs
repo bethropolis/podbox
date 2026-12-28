@@ -67,6 +67,11 @@ pub struct HostEnv {
     /// is skipped with a warning, because there is nothing on the host to
     /// reuse and podman would refuse to start the container.
     pub host_cache_dirs: Option<Vec<String>>,
+    /// Custom host cache `host_path` values that exist on this host, as
+    /// configured (e.g. `~/.cache/zig` or `/srv/cache`). Probed by
+    /// [`resolve_for`] because only the config knows which custom paths to
+    /// inspect. `None` means "not probed" (preview), like `host_cache_dirs`.
+    pub host_cache_custom_dirs: Option<Vec<String>>,
 }
 
 impl HostEnv {
@@ -107,6 +112,7 @@ impl HostEnv {
             ssh_agent_socket: Some(PathBuf::from("/run/user/1000/keyring/ssh")),
             // A preview has no host to probe, so nothing is skipped.
             host_cache_dirs: None,
+            host_cache_custom_dirs: None,
         }
     }
 }
@@ -267,7 +273,21 @@ pub fn resolve() -> Result<HostEnv> {
         gpg_home,
         ssh_agent_socket,
         host_cache_dirs: Some(probe_host_cache_dirs(&home)),
+        host_cache_custom_dirs: Some(Vec::new()),
     })
+}
+
+/// Resolve the host environment for `config`, also probing its custom host
+/// cache paths. Plain [`resolve`] cannot know those paths; codegen paths
+/// must use this so a present custom cache is mounted instead of skipped.
+#[cfg(feature = "cli")]
+pub fn resolve_for(config: &crate::config::Config) -> Result<HostEnv> {
+    let mut env = resolve()?;
+    env.host_cache_custom_dirs = Some(probe_custom_host_cache_dirs(
+        &env.home_dir,
+        &config.storage.host_caches.custom,
+    ));
+    Ok(env)
 }
 
 /// Username for `uid` from `/etc/passwd`, or `None`.
@@ -423,6 +443,31 @@ fn probe_host_cache_dirs(home: &Path) -> Vec<String> {
             home.join(rest).is_dir().then(|| format!("~/{rest}"))
         })
         .collect()
+}
+
+/// Custom host cache paths that exist on this host, keyed by the configured
+/// `host_path` string so codegen can match entries without re-probing.
+#[cfg(feature = "cli")]
+fn probe_custom_host_cache_dirs(
+    home: &Path,
+    caches: &[crate::config::HostCacheConfig],
+) -> Vec<String> {
+    caches
+        .iter()
+        .filter(|cache| custom_host_path_exists(home, &cache.host_path))
+        .map(|cache| cache.host_path.clone())
+        .collect()
+}
+
+/// Expand a custom `host_path` (`~/…` against the host home, or absolute)
+/// and test whether it is a directory.
+#[cfg(feature = "cli")]
+fn custom_host_path_exists(home: &Path, host_path: &str) -> bool {
+    match host_path.strip_prefix("~/") {
+        Some(rest) => home.join(rest).is_dir(),
+        None if host_path == "~" => home.is_dir(),
+        None => Path::new(host_path).is_dir(),
+    }
 }
 
 /// Canonical XDG user-directory names, in the order the wizard lists them.
@@ -760,6 +805,39 @@ mod tests {
         // Agents stay skipped until their sockets show up.
         assert!(!facts.prompt_applies(PromptTopic::SshAgent));
         assert!(!facts.prompt_applies(PromptTopic::GpgAgent));
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn custom_host_cache_probe_expands_tilde_and_checks_absolute() {
+        let home = tempfile::tempdir().unwrap();
+        let abs = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("present-cache")).unwrap();
+        let caches = vec![
+            crate::config::HostCacheConfig {
+                name: "present".into(),
+                host_path: "~/present-cache".into(),
+                container_path: "~/.cache/present".into(),
+            },
+            crate::config::HostCacheConfig {
+                name: "absent".into(),
+                host_path: "~/absent-cache".into(),
+                container_path: "~/.cache/absent".into(),
+            },
+            crate::config::HostCacheConfig {
+                name: "absolute".into(),
+                host_path: abs.path().to_string_lossy().into_owned(),
+                container_path: "~/.cache/abs".into(),
+            },
+        ];
+        let present = probe_custom_host_cache_dirs(home.path(), &caches);
+        assert_eq!(
+            present,
+            vec![
+                "~/present-cache".to_string(),
+                abs.path().to_string_lossy().into_owned()
+            ]
+        );
     }
 
     #[test]

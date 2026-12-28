@@ -9,8 +9,9 @@
 //! snippet serves every config and old guests ignore the env entirely.
 //!
 //! Standards are payload builders, not escape paths: every sequence goes
-//! through `_podbox_osc` (one place that spells `ESC ] code ; payload ST`)
-//! and public `podbox_osc CODE PAYLOAD` lets a standard newer than this
+//! through `_podbox_osc` (one place that spells `ESC ] code ; payload ST`,
+//! or BEL for bash prompt variables whose backslash would otherwise be
+//! consumed by prompt expansion) and public `podbox_osc CODE PAYLOAD` lets a standard newer than this
 //! snippet work after its code is enabled in config. The config grammar is
 //! open-ended for the same reason (see `config/types/integration.rs`).
 //!
@@ -77,8 +78,15 @@ _podbox_sanitize() {
 }
 
 # The one place an escape sequence is spelled: code, opaque payload, ST.
+# An optional third argument overrides the terminator; prompt variables use
+# BEL (`_podbox_osc_bel`) because ST's trailing backslash would otherwise
+# escape the next byte of bash's PS1 or of a user PS0.
 _podbox_osc() {
-  printf '\033]%s;%s\033\\' "$1" "$(_podbox_sanitize "$2")"
+  _podbox_osc_term=${3:-'\033\\'}
+  printf '\033]%s;%s%b' "$1" "$(_podbox_sanitize "$2")" "$_podbox_osc_term"
+}
+_podbox_osc_bel() {
+  _podbox_osc "$1" "$2" '\007'
 }
 
 # Public: emit any OSC code through the same gate and sanitizer, so a
@@ -231,10 +239,12 @@ _podbox_prompt_seen=0
 # trap was tried and rejected: it also fires for every PROMPT_COMMAND entry,
 # so another prompt hook produced a spurious C before each prompt and ate
 # the real command's mark. zsh and fish have real preexec hooks below.
+# PS0 is bash-only; its marks use BEL so a user PS0 starting with an escape
+# letter is not consumed by ST's trailing backslash.
 _podbox_ps0_marks=
-if _podbox_wants 133; then _podbox_ps0_marks="${_podbox_ps0_marks}$(_podbox_osc 133 C)"; fi
+if _podbox_wants 133; then _podbox_ps0_marks="${_podbox_ps0_marks}$(_podbox_osc_bel 133 C)"; fi
 # [H] bare 633;C marker only (VS Code's C carries the command line).
-if _podbox_wants 633; then _podbox_ps0_marks="${_podbox_ps0_marks}$(_podbox_osc 633 C)"; fi
+if _podbox_wants 633; then _podbox_ps0_marks="${_podbox_ps0_marks}$(_podbox_osc_bel 633 C)"; fi
 
 # zsh preexec: fires exactly once per submitted command line.
 _podbox_preexec() {
@@ -274,12 +284,22 @@ if _podbox_wants 133 || _podbox_wants 633; then
   _podbox_mark_a=
   _podbox_mark_b=
   if _podbox_wants 133; then
-    _podbox_mark_a=$(_podbox_osc 133 A)
-    _podbox_mark_b=$(_podbox_osc 133 B)
+    if [ -n "${BASH_VERSION:-}" ]; then
+      _podbox_mark_a=$(_podbox_osc_bel 133 A)
+      _podbox_mark_b=$(_podbox_osc_bel 133 B)
+    else
+      _podbox_mark_a=$(_podbox_osc 133 A)
+      _podbox_mark_b=$(_podbox_osc 133 B)
+    fi
   fi
   if _podbox_wants 633; then
-    _podbox_mark_a="${_podbox_mark_a}$(_podbox_osc 633 A)"
-    _podbox_mark_b="${_podbox_mark_b}$(_podbox_osc 633 B)"
+    if [ -n "${BASH_VERSION:-}" ]; then
+      _podbox_mark_a="${_podbox_mark_a}$(_podbox_osc_bel 633 A)"
+      _podbox_mark_b="${_podbox_mark_b}$(_podbox_osc_bel 633 B)"
+    else
+      _podbox_mark_a="${_podbox_mark_a}$(_podbox_osc 633 A)"
+      _podbox_mark_b="${_podbox_mark_b}$(_podbox_osc 633 B)"
+    fi
   fi
   if [ -n "${BASH_VERSION:-}" ]; then
     PS1="\[${_podbox_mark_a}\]${PS1}\[${_podbox_mark_b}\]"
@@ -539,7 +559,8 @@ mod tests {
     fn posix_snippet_emits_each_feature_sequence() {
         let sh = posix_snippet();
         for seq in [
-            "\\033]%s;%s\\033\\\\",
+            "printf '\\033]%s;%s%b'",
+            "_podbox_osc_term=${3:-'\\033\\\\'}",
             "_podbox_osc 7 ",
             "_podbox_osc 133 A",
             "_podbox_osc 133 B",
@@ -633,6 +654,65 @@ mod tests {
         // PROMPT_COMMAND may be an array (Arch/Omarchy /etc/bash.bashrc);
         // prepending must not flatten the other entries away.
         assert!(sh.contains("PROMPT_COMMAND=(_podbox_precmd \"${PROMPT_COMMAND[@]}\")"));
+    }
+
+    fn osc(code: &str, payload: &str) -> Vec<u8> {
+        format!("\x1b]{code};{payload}\x07").into_bytes()
+    }
+
+    #[test]
+    fn bash_prompt_variables_use_bel_and_decode_without_stray_bytes() {
+        use std::io::Write as _;
+        let sh = posix_snippet();
+        let guard = "[ -t 1 ] || return 0 2>/dev/null || exit 0";
+        assert!(sh.contains(guard), "guard line moved");
+        let script = format!(
+            "PODBOX_TERMINAL_OSC='133,633'\nPS1='prompt$ '\nPS0='\\n'\n{}\nprintf '%s<MARK>' \"${{PS1@P}}\"\nprintf '%s' \"${{PS0@P}}\"\n",
+            sh.replace(guard, "true"),
+        );
+        let mut child = std::process::Command::new("bash")
+            .args(["--noprofile", "--norc", "-s"])
+            .env("TERM", "xterm")
+            .env_remove("KITTY_SHELL_INTEGRATION")
+            .env_remove("VSCODE_INJECTION")
+            .env_remove("_PODBOX_OSC_LOADED")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("bash is required to verify prompt decoding");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "bash failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        let mut mark_a = osc("133", "A");
+        mark_a.extend(osc("633", "A"));
+        let mut mark_b = osc("133", "B");
+        mark_b.extend(osc("633", "B"));
+        let mut expected_ps1 = mark_a;
+        expected_ps1.extend_from_slice(b"prompt$ ");
+        expected_ps1.extend(mark_b);
+        let mut expected_ps0 = osc("133", "C");
+        expected_ps0.extend(osc("633", "C"));
+        expected_ps0.extend_from_slice(b"\n");
+        let mut expected = expected_ps1;
+        expected.extend_from_slice(b"<MARK>");
+        expected.extend(expected_ps0);
+        assert_eq!(
+            out.stdout,
+            expected,
+            "decoded stdout mismatch: {:?}",
+            String::from_utf8_lossy(&out.stdout)
+        );
     }
 
     #[test]

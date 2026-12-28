@@ -180,13 +180,15 @@ pub fn compile_quadlet(toml_str: &str) -> Result<JsValue, JsError> {
     let containerfile =
         podbox::codegen::containerfile::generate_preview(&config, "podbox-guest", &env);
 
-    // Companion units mirror `podbox enable`. Service binaries resolve via
-    // `current_exe`, which has no meaningful value on wasm — the preview
-    // falls back to the install path, matching a packaged host.
+    // Companion units mirror `podbox enable`. The host binary is resolved by
+    // the host CLI before codegen; on wasm there is no running executable, so
+    // the preview passes the packaged install path.
     let name = &config.container.name;
-    let host_service = podbox::codegen::quadlet::generate_host_service(name);
+    let podbox_bin = "/usr/local/bin/podbox";
+    let host_service = podbox::codegen::quadlet::generate_host_service(name, podbox_bin);
     let dbus_proxy_service = podbox::codegen::quadlet::generate_dbus_proxy_service(name, &config);
-    let compositor_service = podbox::codegen::quadlet::generate_compositor_service(name, &config);
+    let compositor_service =
+        podbox::codegen::quadlet::generate_compositor_service(name, &config, podbox_bin);
     let x11_service = config.integration.x11.then(|| {
         podbox::codegen::quadlet::generate_x11_service(
             &config,
@@ -347,9 +349,15 @@ mod tests {
         let toml = "[image]\nbase = \"fedora:44\"\nname = \"x\"\n\n[container]\nname = \"x\"\nhome = \"~/c/x\"\n\n[integration]\ndbus = true\nwayland = true\n\n[wayland]\nfirewall = true\n\n[dbus]\nown = [\"com.example.Test\"]\n";
         let (config, _) = Config::parse_with_warnings(toml).unwrap();
         let name = &config.container.name;
-        assert!(podbox::codegen::quadlet::generate_host_service(name).contains("serve"));
+        let podbox_bin = "/usr/local/bin/podbox";
+        assert!(
+            podbox::codegen::quadlet::generate_host_service(name, podbox_bin).contains("serve")
+        );
         assert!(podbox::codegen::quadlet::generate_dbus_proxy_service(name, &config).is_some());
-        assert!(podbox::codegen::quadlet::generate_compositor_service(name, &config).is_some());
+        assert!(
+            podbox::codegen::quadlet::generate_compositor_service(name, &config, podbox_bin)
+                .is_some()
+        );
     }
 
     // Native stand-in for `config_to_toml`: same serde types, but the input

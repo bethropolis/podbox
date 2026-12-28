@@ -4,7 +4,7 @@ use std::os::unix::process::CommandExt as _;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group};
 
 use crate::config::{Config, HostExecCwd};
 use crate::process::FdCapturingReader;
@@ -261,7 +261,7 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
     // interactive by definition.
     let mut exec_file: Option<std::fs::File> = None;
     let program_path: std::path::PathBuf = if tty {
-        canonical_path
+        canonical_path.clone()
     } else {
         match std::fs::File::open(&canonical_path) {
             Ok(file) => {
@@ -316,7 +316,12 @@ pub(in crate::socket_host) fn handle_host_exec_v2(
             }
         }
     } else {
+        // `/proc/self/fd/<fd>` is the executable *source* only: argv[0]
+        // stays the allowlisted canonical path, so a program that inspects
+        // its own name or re-execs itself sees what the user configured,
+        // not a transient descriptor path.
         let mut c = Command::new(&program_path);
+        c.arg0(&canonical_path);
         c.args(&args);
         c
     };
@@ -437,6 +442,35 @@ fn run_child_with_signal_relay(
 
     let mut exited: Option<std::process::ExitStatus> = None;
     while exited.is_none() {
+        // Check the child and the deadline on every iteration, not only
+        // after a read timeout: a peer sending a steady stream of signal
+        // frames would otherwise keep reads returning before the poll gap
+        // and never let the deadline fire.
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exited = Some(status);
+                break;
+            }
+            Ok(None) => {
+                // A child that exits inside the poll gap is reaped
+                // normally: the deadline never kills a command that
+                // finished on its own. Only a live child past its deadline
+                // gets the kill.
+                if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    tracing::warn!("host-exec: allowlist entry timeout expired; killing the child");
+                    let _ignored = kill_process_group(pgid, Signal::KILL); // best effort: teardown kill of the child's group; it may already have exited
+                    exited = Some(child.wait()?);
+                    break;
+                }
+            }
+            // A reap failure means the child is gone and unknown: fail
+            // loudly, the caller treats it as host drift.
+            Err(e) => {
+                stream.set_read_timeout(Some(PING_INTERVAL))?;
+                return Err(anyhow::Error::from(e));
+            }
+        }
+
         // A peer that attaches descriptors to a relay frame misuses the
         // session: capture and close them instead of leaving them for a
         // later (different) request.
@@ -457,7 +491,7 @@ fn run_child_with_signal_relay(
                 // The shim died without reporting: nothing is left to
                 // write output to, so the child should not keep running.
                 tracing::warn!("host-exec: peer closed the connection; killing the child");
-                let _ignored = kill_process(pgid, Signal::KILL); // best effort: teardown kill; the child may already have exited
+                let _ignored = kill_process_group(pgid, Signal::KILL); // best effort: teardown kill; the child may already have exited
                 child.wait()?;
                 stream.set_read_timeout(Some(PING_INTERVAL))?;
                 return Ok(());
@@ -466,31 +500,12 @@ fn run_child_with_signal_relay(
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut =>
             {
-                match child.try_wait() {
-                    Ok(Some(status)) => exited = Some(status),
-                    Ok(None) => {
-                        // A child that exits inside the poll gap is
-                        // reaped normally: the deadline never kills a
-                        // command that finished on its own. Only a live
-                        // child past its deadline gets the kill.
-                        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-                            tracing::warn!(
-                                "host-exec: allowlist entry timeout expired; killing the child"
-                            );
-                            let _ignored = kill_process_group(pgid, Signal::KILL); // best effort: teardown kill of the child's group; it may already have exited
-                        }
-                    }
-                    // A reap failure means the child is gone and unknown:
-                    // fail loudly, the caller treats it as host drift.
-                    Err(e) => {
-                        stream.set_read_timeout(Some(PING_INTERVAL))?;
-                        return Err(anyhow::Error::from(e));
-                    }
-                }
+                // No frame within the poll interval; loop back to reap or
+                // enforce the deadline.
             }
             Err(e) => {
                 tracing::warn!("host-exec: relay read failed: {e}");
-                let _ignored = kill_process(pgid, Signal::KILL); // best effort: teardown kill; the child may already have exited
+                let _ignored = kill_process_group(pgid, Signal::KILL); // best effort: teardown kill; the child may already have exited
                 drop(child.wait()); // best effort: reap after kill; the failure path is already being reported
                 stream.set_read_timeout(Some(PING_INTERVAL))?;
                 return Err(anyhow::Error::from(e));

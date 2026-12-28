@@ -17,11 +17,17 @@ impl DistroFamily {
     /// `arch`) and misses refs like `podbox:dev-latest` entirely.
     pub fn from_base_image(base: &str) -> Self {
         let base_lower = base.to_lowercase();
+        // Drop a pinned digest (`@sha256:...`) before parsing the tag: its
+        // colon would otherwise be mistaken for a tag separator, and the
+        // digest sits outside the repository/tag tokens we match.
+        let without_digest = base_lower
+            .split_once('@')
+            .map_or(base_lower.as_str(), |(prefix, _)| prefix);
         // Split off the tag: the last colon starts one unless a slash
         // follows it (a `registry:port/` prefix, not a tag).
-        let (repo, tag) = match base_lower.rsplit_once(':') {
+        let (repo, tag) = match without_digest.rsplit_once(':') {
             Some((repo, tag)) if !tag.contains('/') => (repo, tag),
-            _ => (base_lower.as_str(), ""),
+            _ => (without_digest, ""),
         };
         let last_segment = repo.rsplit('/').next().unwrap_or("");
         for token in [last_segment, tag] {
@@ -368,6 +374,25 @@ mod tests {
         assert_eq!(
             DistroFamily::from_base_image("unknown:latest"),
             DistroFamily::Unknown
+        );
+        // Digest pins carry their own colon after `@`; it is not a tag.
+        assert_eq!(
+            DistroFamily::from_base_image(
+                "fedora@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ),
+            DistroFamily::FedoraLike
+        );
+        assert_eq!(
+            DistroFamily::from_base_image(
+                "fedora:44@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ),
+            DistroFamily::FedoraLike
+        );
+        assert_eq!(
+            DistroFamily::from_base_image(
+                "localhost:5000/ubuntu@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ),
+            DistroFamily::DebianLike
         );
     }
 
