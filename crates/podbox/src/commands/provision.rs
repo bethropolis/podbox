@@ -85,7 +85,9 @@ pub fn sync(
         }
         return Ok(());
     }
-    execute(config, env, &steps, false, true)
+    execute(config, env, &steps, false, true)?;
+    crate::commands::runtime::invalidate_path_stamp(&config.container.name);
+    Ok(())
 }
 
 /// Steps for `create`: dotfiles first (handled by caller), then these.
@@ -108,5 +110,7 @@ pub fn run_for_create(config: &Config, env: &HostEnv, dry_run: bool) -> Result<(
     if steps.is_empty() {
         return Ok(());
     }
-    execute(config, env, &steps, false, false)
+    execute(config, env, &steps, false, false)?;
+    crate::commands::runtime::invalidate_path_stamp(&config.container.name);
+    Ok(())
 }

@@ -84,6 +84,7 @@ fn main() {
         "podbox-guest" => match args.get(1).map(std::string::String::as_str) {
             Some("--daemon") => daemon::run(),
             Some("--diagnose") => daemon::diagnose(),
+            Some("--refresh-path") => daemon::refresh_user_path(),
             Some("--entry") => {
                 let cmd = if args.len() > 2 {
                     args[2..].to_vec()
@@ -93,7 +94,9 @@ fn main() {
                 entry::run(&cmd);
             }
             _ => {
-                eprintln!("Usage: podbox-guest --daemon | --diagnose | --entry <cmd...>");
+                eprintln!(
+                    "Usage: podbox-guest --daemon | --diagnose | --refresh-path | --entry <cmd...>"
+                );
                 std::process::exit(1);
             }
         },

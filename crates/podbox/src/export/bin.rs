@@ -63,6 +63,9 @@ pub fn export_bin(container_name: &str, bin: &str) -> Result<()> {
     // Propagate: an un-chmodded shim is not executable, so reporting
     // success would export a broken launcher.
     std::fs::set_permissions(&shim_path, std::fs::Permissions::from_mode(0o755))?;
+    // The new shim's first invocation must refresh a stale container PATH
+    // rather than trusting an old host stamp.
+    crate::commands::runtime::invalidate_path_stamp(container_name);
 
     println!("Exported bin shim '{}' -> {}", bin, shim_path.display());
     Ok(())

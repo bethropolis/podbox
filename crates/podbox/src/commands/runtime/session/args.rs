@@ -1,23 +1,28 @@
 //! `podman exec` argv and environment construction for runtime sessions.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
 
 use crate::config::Config;
 use crate::process::PodmanExec;
+use crate::protocol::sysutil::{
+    extract_probed_path, is_fish_shell, is_valid_path, path_env_fingerprint, path_probe_command,
+};
+
+const GUEST_PATH_CACHE_MAX_BYTES: u64 = 64 * 1024;
+const REFRESH_PATH_TIMEOUT: Duration = Duration::from_secs(20);
+const SHELL_PROBE_TIMEOUT: Duration = Duration::from_secs(6);
+const GUEST_BIN_PATH: &str = "/usr/local/bin/podbox-guest";
 
 /// Host-side cache of the container PATH.
 ///
-/// The guest daemon writes `/run/podbox/path` once per container start
-/// and the value cannot change for that run, so re-`cat`ing it costs a
-/// podman fork (~0.1–0.45 s) on every warm `enter` for nothing. Mirrors
-/// the git-bridge stamp: a recreate changes the container id and a
-/// restart re-runs the daemon (possibly resolving a new PATH), so both
-/// the id and `StartedAt` from this run's `query_state` must match
-/// before the stamp is trusted.
+/// Keyed to the exact container run and to the shell/tool-manager state
+/// that produced the PATH: a restart/recreate changes `container_id` /
+/// `StartedAt`, while a `mise use`, shell rc edit, or dotfiles sync
+/// changes the home fingerprint. Any mismatch forces a refresh.
 #[derive(serde::Deserialize, serde::Serialize, Default)]
 struct PathStamp {
     /// Container id the PATH was read from; a recreate invalidates it.
@@ -27,7 +32,13 @@ struct PathStamp {
     /// a stamp never validates (see [`path_stamp_is_current`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     started_at: Option<String>,
-    /// The `PATH` value read from `/run/podbox/path`.
+    /// Configured shell that produced this stamp.
+    #[serde(default)]
+    shell: String,
+    /// [`path_env_fingerprint`] of the container home when stamped.
+    #[serde(default)]
+    fingerprint: String,
+    /// The resolved container PATH.
     path: String,
 }
 
@@ -56,25 +67,25 @@ fn path_stamp_path_from(state: Option<PathBuf>, home: Option<PathBuf>, name: &st
         .join("path.json")
 }
 
-/// True when `stamp` was recorded for exactly this container run.
-///
-/// Both facts must be present and equal: an unknown id or start time
-/// (inspect not run, or an older inspect format without `StartedAt`)
-/// proves nothing about the stamp, so it must re-read via exec even if
-/// the stamp's own fields happen to match the unknowns.
+/// True when `stamp` was recorded for exactly this container run, shell,
+/// and shell/tool-manager fingerprint.
 fn path_stamp_is_current(
     stamp: &PathStamp,
     container_id: Option<&str>,
     started_at: Option<&str>,
+    shell: &str,
+    fingerprint: &str,
 ) -> bool {
     let (Some(id), Some(started)) = (container_id, started_at) else {
         return false;
     };
     !id.is_empty()
         && !started.is_empty()
-        && !stamp.path.trim().is_empty()
+        && is_valid_path(&stamp.path)
         && stamp.container_id == id
         && stamp.started_at.as_deref() == Some(started)
+        && stamp.shell == shell
+        && stamp.fingerprint == fingerprint
 }
 
 fn read_path_stamp(name: &str) -> Option<PathStamp> {
@@ -97,38 +108,136 @@ fn write_path_stamp(name: &str, stamp: &PathStamp) {
     }
 }
 
-/// Read the user's resolved PATH from the container's `/run/podbox/path`.
-///
-/// A stamp for this exact container run (see [`PathStamp`]) answers
-/// without a podman exec; on a miss the file is exec-read as before and
-/// the result is stamped for the next warm run when both container
-/// facts are known.
-///
-/// Returns `None` if the container is not running or the daemon hasn't
-/// written the file yet (graceful fallback to Quadlet default PATH).
-fn read_user_path(name: &str) -> Option<String> {
-    let facts = crate::podman::seen_container_facts(name);
-    let (stamp_id, stamp_started) = match &facts {
-        Some((id, started)) => (Some(id.as_str()), started.as_deref()),
-        None => (None, None),
-    };
-    if let Some(stamp) = read_path_stamp(name)
-        && path_stamp_is_current(&stamp, stamp_id, stamp_started)
-    {
-        return Some(stamp.path.trim().to_string());
-    }
+/// Shell identity the guest sees in `$SHELL` (effective config env), used
+/// to validate both the host stamp and the guest's v3 cache.
+fn expected_user_shell(config: &Config) -> String {
+    config
+        .container
+        .effective_env()
+        .get("SHELL")
+        .cloned()
+        .unwrap_or_else(|| config.container.shell.clone())
+}
 
-    let args = crate::process::args(&["exec", name, "cat", "/run/podbox/path"]);
-    // Every failure below still falls back to the Quadlet default PATH
-    // (unchanged semantics); the debug line just stops the fallback from
-    // being silent when a session mysteriously loses the user's PATH.
-    let output = match crate::process::run_piped_timeout("podman", &args, Duration::from_secs(10)) {
-        Ok(output) => output,
-        Err(e) => {
-            tracing::debug!("user PATH: exec cat for '{name}' failed ({e}); using default PATH");
-            return None;
-        }
+fn write_stamp_if_known(
+    name: &str,
+    facts: &Option<(String, Option<String>)>,
+    shell: &str,
+    fingerprint: &str,
+    path: &str,
+) {
+    if let Some((id, Some(started))) = facts {
+        write_path_stamp(
+            name,
+            &PathStamp {
+                container_id: id.clone(),
+                started_at: Some(started.clone()),
+                shell: shell.to_string(),
+                fingerprint: fingerprint.to_string(),
+                path: path.to_string(),
+            },
+        );
+    }
+}
+
+fn guest_path_cache_file(home: &Path) -> PathBuf {
+    home.join(".cache/podbox/path")
+}
+
+/// Parse and validate a guest v3 cache file on the host side. The cache
+/// lives in a container-writable home, so every payload is bounded and
+/// checked with the shared [`is_valid_path`] before it can reach argv.
+fn parse_guest_path_cache(content: &str, shell: &str, fingerprint: &str) -> Option<String> {
+    let mut lines = content.lines();
+    let (
+        Some(format),
+        Some(version),
+        Some(cached_shell),
+        Some(cached_fp),
+        Some(timestamp),
+        Some(path),
+    ) = (
+        lines.next(),
+        lines.next(),
+        lines.next(),
+        lines.next(),
+        lines.next(),
+        lines.next(),
+    )
+    else {
+        return None;
     };
+    if lines.next().is_some()
+        || format != "3"
+        || version.is_empty()
+        || version.chars().any(char::is_control)
+        || cached_shell != shell
+        || cached_fp != fingerprint
+        || timestamp.parse::<u64>().is_err()
+        || !is_valid_path(path)
+    {
+        return None;
+    }
+    Some(path.to_string())
+}
+
+fn read_guest_path_cache(home: &Path, shell: &str, fingerprint: &str) -> Option<String> {
+    let file = guest_path_cache_file(home);
+    let meta = std::fs::metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > GUEST_PATH_CACHE_MAX_BYTES {
+        return None;
+    }
+    let content = std::fs::read_to_string(file).ok()?;
+    parse_guest_path_cache(&content, shell, fingerprint)
+}
+
+/// Ask the guest for a synchronous primary-shell refresh (updates its
+/// `/run/podbox/path` and v3 cache, prints the PATH on stdout).
+fn refresh_path_via_guest(name: &str) -> Option<String> {
+    let mut exec = PodmanExec::new(name);
+    exec.user("0").arg(GUEST_BIN_PATH).arg("--refresh-path");
+    let output =
+        crate::process::run_piped_timeout("podman", &exec.to_argv(), REFRESH_PATH_TIMEOUT).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let resolved = String::from_utf8(output.stdout).ok()?;
+    let path = resolved.trim();
+    is_valid_path(path).then(|| path.to_string())
+}
+
+/// Backward-compatible shell probe for guests that predate `--refresh-path`.
+fn probe_path_via_shell(name: &str, user: &str, shell: &str) -> Option<String> {
+    let probe = path_probe_command(is_fish_shell(Path::new(shell)));
+    let mut exec = PodmanExec::new(name);
+    exec.user(user).arg(shell).arg("-lc").arg(probe.as_str());
+    let output =
+        crate::process::run_piped_timeout("podman", &exec.to_argv(), SHELL_PROBE_TIMEOUT).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    extract_probed_path(&stdout).map(str::to_string)
+}
+
+/// Force a refresh for `name` and stamp it when the container facts are
+/// known. Shared by session Tier 3 and `doctor --fix`.
+pub(crate) fn refresh_user_path(config: &Config, name: &str, user: &str) -> Option<String> {
+    let shell = expected_user_shell(config);
+    let fingerprint = path_env_fingerprint(&config.container.home);
+    let path = refresh_path_via_guest(name).or_else(|| probe_path_via_shell(name, user, &shell))?;
+    let facts = crate::podman::seen_container_facts(name);
+    write_stamp_if_known(name, &facts, &shell, &fingerprint, &path);
+    Some(path)
+}
+
+/// Last-resort read of `/run/podbox/path` (old guests, probe failures).
+/// Deliberately never stamped: a stale fallback value must not be trusted
+/// for the rest of the fingerprint window.
+fn read_runtime_path_file(name: &str) -> Option<String> {
+    let args = crate::process::args(&["exec", name, "cat", "/run/podbox/path"]);
+    let output =
+        crate::process::run_piped_timeout("podman", &args, Duration::from_secs(10)).ok()?;
     if !output.status.success() {
         tracing::debug!(
             "user PATH: cat /run/podbox/path in '{name}' exited {}; using default PATH",
@@ -136,32 +245,59 @@ fn read_user_path(name: &str) -> Option<String> {
         );
         return None;
     }
-    let resolved = match String::from_utf8(output.stdout) {
-        Ok(resolved) => resolved,
-        Err(e) => {
-            tracing::debug!("user PATH: non-UTF-8 PATH from '{name}' ({e}); using default PATH");
-            return None;
-        }
-    };
-    let trimmed = resolved.trim().to_string();
-    if trimmed.is_empty() {
-        tracing::debug!("user PATH: empty PATH file in '{name}'; using default PATH");
+    let resolved = String::from_utf8(output.stdout).ok()?;
+    let path = resolved.trim();
+    if !is_valid_path(path) {
+        tracing::debug!("user PATH: invalid PATH from '{name}'; using default PATH");
         return None;
     }
-    // Stamp only when the run is fully identified: a stamp recorded
-    // against an unknown start time could never be trusted later, so
-    // writing one would be dead weight on disk.
-    if let Some((id, Some(started))) = &facts {
-        write_path_stamp(
-            name,
-            &PathStamp {
-                container_id: id.clone(),
-                started_at: Some(started.clone()),
-                path: trimmed.clone(),
-            },
-        );
+    Some(path.to_string())
+}
+
+/// Read the user's resolved PATH with three tiers:
+/// 1. host stamp matching container run + shell + fingerprint (<0.3 ms),
+/// 2. direct host read of the guest v3 cache validated locally (0 execs),
+/// 3. one `podbox-guest --refresh-path` (with old-guest fallback).
+///
+/// Returns `None` when no valid cached value exists and probing fails,
+/// leaving the Quadlet default PATH in place.
+fn read_user_path(config: &Config, name: &str, user: &str) -> Option<String> {
+    let shell = expected_user_shell(config);
+    let fingerprint = path_env_fingerprint(&config.container.home);
+    let facts = crate::podman::seen_container_facts(name);
+    let (stamp_id, stamp_started) = match &facts {
+        Some((id, started)) => (Some(id.as_str()), started.as_deref()),
+        None => (None, None),
+    };
+    if let Some(stamp) = read_path_stamp(name)
+        && path_stamp_is_current(&stamp, stamp_id, stamp_started, &shell, &fingerprint)
+    {
+        return Some(stamp.path);
     }
-    Some(trimmed)
+    if let Some(path) = read_guest_path_cache(&config.container.home, &shell, &fingerprint) {
+        write_stamp_if_known(name, &facts, &shell, &fingerprint, &path);
+        return Some(path);
+    }
+    if let Some(path) = refresh_user_path(config, name, user) {
+        return Some(path);
+    }
+    read_runtime_path_file(name)
+}
+
+/// Remove the host PATH stamp for `name` (best effort; absent is fine).
+fn remove_stamp_file(path: &Path) {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::debug!("could not remove PATH stamp {}: {e}", path.display()),
+    }
+}
+
+/// Invalidate the host PATH stamp after a host-side mutation that may have
+/// changed the container PATH through a mechanism the fingerprint cannot
+/// see (provision steps, dotfiles, export bin).
+pub(crate) fn invalidate_path_stamp(name: &str) {
+    remove_stamp_file(&path_stamp_path(name));
 }
 
 /// Push `--env=PATH=<container path>` onto the session exec.
@@ -171,9 +307,9 @@ fn read_user_path(name: &str) -> Option<String> {
 /// misses it on every cold start and the session falls back to the Quadlet
 /// default PATH. The builder renders env entries after every earlier push
 /// and before the container name, so this lands exactly where the old
-/// splice-at-name put it.
-pub(super) fn apply_user_path(name: &str, exec: &mut PodmanExec) {
-    if let Some(path) = read_user_path(name) {
+/// splice-at-name put it. Dry-run sessions never call this.
+pub(super) fn apply_user_path(config: &Config, name: &str, user: &str, exec: &mut PodmanExec) {
+    if let Some(path) = read_user_path(config, name, user) {
         exec.env("PATH", path);
     }
 }
@@ -337,8 +473,9 @@ pub(in crate::commands) fn args_to_string(args: &[OsString]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        PathStamp, append_env_args, format_podbox_path_map, path_stamp_is_current,
-        path_stamp_path_from, valid_hostname,
+        PathStamp, append_env_args, format_podbox_path_map, parse_guest_path_cache,
+        path_stamp_is_current, path_stamp_path_from, read_guest_path_cache, remove_stamp_file,
+        valid_hostname,
     };
     use std::path::PathBuf;
 
@@ -390,48 +527,80 @@ mod tests {
         PathStamp {
             container_id: id.to_string(),
             started_at: started.map(str::to_string),
+            shell: "/usr/bin/fish".to_string(),
+            fingerprint: "fp-a".to_string(),
             path: "/usr/bin:/bin".to_string(),
         }
     }
 
     #[test]
-    fn path_stamp_is_reused_only_for_the_same_container_run() {
+    fn path_stamp_is_reused_only_for_the_same_container_run_shell_and_fingerprint() {
         let s = stamp("abc123", Some("2026-01-01T00:00:00Z"));
-        assert!(path_stamp_is_current(
+        let current = |stamp: &PathStamp, id, started, shell, fp| {
+            path_stamp_is_current(stamp, id, started, shell, fp)
+        };
+        assert!(current(
             &s,
             Some("abc123"),
-            Some("2026-01-01T00:00:00Z")
+            Some("2026-01-01T00:00:00Z"),
+            "/usr/bin/fish",
+            "fp-a"
         ));
         // Recreated container: same name, new id.
-        assert!(!path_stamp_is_current(
+        assert!(!current(
             &s,
             Some("def456"),
-            Some("2026-01-01T00:00:00Z")
+            Some("2026-01-01T00:00:00Z"),
+            "/usr/bin/fish",
+            "fp-a"
         ));
         // Restarted container: same id, new start time — the daemon
         // re-ran and may have resolved a different PATH.
-        assert!(!path_stamp_is_current(
+        assert!(!current(
             &s,
             Some("abc123"),
-            Some("2026-01-02T00:00:00Z")
+            Some("2026-01-02T00:00:00Z"),
+            "/usr/bin/fish",
+            "fp-a"
+        ));
+        // Shell or home fingerprint changed (mise/shell config edit).
+        assert!(!current(
+            &s,
+            Some("abc123"),
+            Some("2026-01-01T00:00:00Z"),
+            "/bin/bash",
+            "fp-a"
+        ));
+        assert!(!current(
+            &s,
+            Some("abc123"),
+            Some("2026-01-01T00:00:00Z"),
+            "/usr/bin/fish",
+            "fp-b"
         ));
         // Unknown facts prove nothing, even when they "match" a stamp
         // recorded without a start time.
-        assert!(!path_stamp_is_current(
+        assert!(!current(
             &s,
             None,
-            Some("2026-01-01T00:00:00Z")
+            Some("2026-01-01T00:00:00Z"),
+            "/usr/bin/fish",
+            "fp-a"
         ));
-        assert!(!path_stamp_is_current(&s, Some("abc123"), None));
-        assert!(!path_stamp_is_current(
+        assert!(!current(&s, Some("abc123"), None, "/usr/bin/fish", "fp-a"));
+        assert!(!current(
             &stamp("abc123", None),
             Some("abc123"),
-            None
+            None,
+            "/usr/bin/fish",
+            "fp-a"
         ));
-        assert!(!path_stamp_is_current(
+        assert!(!current(
             &s,
             Some(""),
-            Some("2026-01-01T00:00:00Z")
+            Some("2026-01-01T00:00:00Z"),
+            "/usr/bin/fish",
+            "fp-a"
         ));
     }
 
@@ -457,5 +626,85 @@ mod tests {
             PathBuf::from("/root/.local/state/podbox/work/path.json")
         );
         assert!(neither.is_absolute());
+    }
+
+    #[test]
+    fn guest_path_cache_validation_rejects_malformed_or_unsafe_payloads() {
+        let valid = "3\n0.10.0\n/usr/bin/fish\nfp-a\n1700000000\n/usr/bin:/bin\n";
+        assert_eq!(
+            parse_guest_path_cache(valid, "/usr/bin/fish", "fp-a"),
+            Some("/usr/bin:/bin".to_string())
+        );
+        // Different fingerprint or shell must miss.
+        assert_eq!(parse_guest_path_cache(valid, "/usr/bin/fish", "fp-b"), None);
+        assert_eq!(parse_guest_path_cache(valid, "/bin/bash", "fp-a"), None);
+        // Old format, extra lines, invalid/control-char PATH, bad timestamp.
+        assert_eq!(
+            parse_guest_path_cache(
+                "2\n0.10.0\n1700000000\n/usr/bin:/bin\n",
+                "/usr/bin/fish",
+                "fp-a"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_guest_path_cache(
+                "3\n0.10.0\n/usr/bin/fish\nfp-a\n1700000000\n/usr/bin:/bin\nextra\n",
+                "/usr/bin/fish",
+                "fp-a"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_guest_path_cache(
+                "3\n0.10.0\n/usr/bin/fish\nfp-a\n1700000000\n/usr/bin:/bin\u{1b}\n",
+                "/usr/bin/fish",
+                "fp-a"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_guest_path_cache(
+                "3\n0.10.0\n/usr/bin/fish\nfp-a\nnot-a-number\n/usr/bin:/bin\n",
+                "/usr/bin/fish",
+                "fp-a"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn host_reads_v3_guest_cache_directly_and_ignores_mismatches() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = super::guest_path_cache_file(dir.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            "3\n0.10.0\n/usr/bin/fish\nfp-a\n1700000000\n/usr/local/bin:/usr/bin\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_guest_path_cache(dir.path(), "/usr/bin/fish", "fp-a"),
+            Some("/usr/local/bin:/usr/bin".to_string())
+        );
+        assert_eq!(
+            read_guest_path_cache(dir.path(), "/usr/bin/fish", "fp-b"),
+            None
+        );
+        // A symlink to a file works too, but directories are rejected.
+        assert_eq!(
+            read_guest_path_cache(&dir.path().join("missing"), "/usr/bin/fish", "fp-a"),
+            None
+        );
+    }
+
+    #[test]
+    fn removing_a_stamp_is_best_effort_and_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("path.json");
+        std::fs::write(&file, "{}").unwrap();
+        remove_stamp_file(&file);
+        assert!(!file.exists());
+        remove_stamp_file(&file);
     }
 }

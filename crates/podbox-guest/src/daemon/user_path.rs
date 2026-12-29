@@ -1,60 +1,41 @@
 use std::collections::HashSet;
+use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-fn run_command_with_timeout(
-    mut cmd: Command,
-    timeout: std::time::Duration,
-) -> Option<std::process::Output> {
+use podbox_protocol::sysutil::{
+    PATH_VALUE_MAX_LEN, is_fish_shell, path_env_fingerprint, path_probe_command,
+};
+
+const RUN_PATH_FILE: &str = "/run/podbox/path";
+/// Cache format version; bumped from v2 with shell + fingerprint fields.
+const PATH_CACHE_FORMAT: &str = "3";
+const PATH_CACHE_TTL_SECS: u64 = 24 * 3600;
+const PATH_CACHE_FILE_MAX_LEN: u64 = (PATH_VALUE_MAX_LEN + 1024) as u64;
+const PRIMARY_INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(6);
+const PRIMARY_LOGIN_TIMEOUT: Duration = Duration::from_secs(3);
+const FALLBACK_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn is_valid_path(path: &str) -> bool {
+    podbox_protocol::sysutil::is_valid_path(path)
+}
+
+fn extract_probed_path(output: &str) -> Option<&str> {
+    podbox_protocol::sysutil::extract_probed_path(output)
+}
+
+fn path_probe(shell: &Path) -> String {
+    path_probe_command(is_fish_shell(shell))
+}
+
+fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Option<std::process::Output> {
     let child = cmd.spawn().ok()?;
     podbox_protocol::sysutil::wait_child_timeout(child, timeout).ok()
-}
-
-/// Marker-delimited probe output: interactive shells print MOTD/greetings
-/// to stdout (fastfetch art, color codes), which would otherwise be captured
-/// as part of `$PATH`. The markers isolate the actual value.
-const PATH_MARKER_START: &str = "__podbox_path__";
-const PATH_MARKER_END: &str = "__podbox_path_end__";
-
-/// Extract the probed PATH from shell output: the text between the markers.
-///
-/// Returns `None` when either marker is missing. Interactive shells may
-/// print banners (fastfetch, MOTD) to stdout, so we trust *only* what sits
-/// between our own markers; an unmarked result is garbage, not a PATH.
-fn extract_probed_path(output: &str) -> Option<&str> {
-    let (_, rest) = output.split_once(PATH_MARKER_START)?;
-    let (path, _) = rest.split_once(PATH_MARKER_END)?;
-    Some(path.trim())
-}
-
-/// Validate that a candidate string is a sane colon-separated PATH: non-empty,
-/// and every entry is absolute and free of whitespace/control characters.
-fn is_valid_path(p: &str) -> bool {
-    if p.is_empty() {
-        return false;
-    }
-    p.split(':').all(|entry| {
-        !entry.is_empty()
-            && entry.starts_with('/')
-            && !entry.chars().any(char::is_whitespace)
-            && !entry.chars().any(char::is_control)
-    })
-}
-
-/// Build the probe command for a given shell. Keeping the markers out of the
-/// variable name is the whole point: `$PATH__podbox_path_end__` would be read
-/// as a single (unset) variable in fish/bash/zsh. Fish stores PATH as a list,
-/// so it gets joined explicitly.
-fn path_probe(shell: &std::path::Path) -> String {
-    let is_fish = shell
-        .file_name()
-        .is_some_and(|n| n == std::ffi::OsStr::new("fish"));
-    if is_fish {
-        format!("printf '%s%s%s' {PATH_MARKER_START} (string join : $PATH) {PATH_MARKER_END}")
-    } else {
-        format!("printf '%s%s%s' {PATH_MARKER_START} \"$PATH\" {PATH_MARKER_END}")
-    }
 }
 
 /// System directories that must always be reachable even if a probe missed them.
@@ -86,17 +67,14 @@ fn merge_system_path(probed: &str) -> String {
     out.join(":")
 }
 
-/// Persistent PATH cache: freshness window and sanity cap.
-const PATH_CACHE_TTL_SECS: u64 = 24 * 3600;
-const PATH_CACHE_MAX_LEN: usize = 16 * 1024;
-
-fn path_cache_file(home: &str) -> PathBuf {
-    PathBuf::from(home).join(".cache/podbox/path")
+/// Fast stat-only baseline PATH used to seed `/run/podbox/path` while a
+/// background probe runs (and when no shell probe succeeds).
+fn baseline_path(user: &str) -> String {
+    let home = format!("/home/{user}");
+    merge_system_path(&format!(
+        "{home}/.local/bin:{home}/.cargo/bin:{home}/.local/share/mise/shims:{home}/go/bin:/run/podbox/bin"
+    ))
 }
-
-/// Cache format version. Bumped so caches written by older guests (which may
-/// contain a poisoned PATH) are ignored and re-probed.
-const PATH_CACHE_FORMAT: &str = "2";
 
 fn unix_now_secs() -> Option<u64> {
     std::time::SystemTime::now()
@@ -105,166 +83,377 @@ fn unix_now_secs() -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
-/// Read a cached PATH: accepted only on guest-version match, age under TTL,
-/// and sane content. Anything else returns `None` (re-probe).
-fn read_path_cache(home: &str, now_secs: u64) -> Option<String> {
-    let content = std::fs::read_to_string(path_cache_file(home)).ok()?;
-    let mut parts = content.splitn(4, '\n');
-    let format = parts.next()?;
-    let version = parts.next()?;
-    let stamp: u64 = parts.next()?.trim().parse().ok()?;
-    let path = parts.next()?.trim_end_matches('\n');
-    if format != PATH_CACHE_FORMAT {
-        return None;
-    }
-    if version != crate::VERSION {
-        return None;
-    }
-    if now_secs.saturating_sub(stamp) > PATH_CACHE_TTL_SECS {
-        return None;
-    }
-    if path.is_empty()
-        || path.len() > PATH_CACHE_MAX_LEN
-        || path.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r')
-        || !is_valid_path(path)
-    {
-        return None;
-    }
-    Some(path.to_string())
+fn path_cache_file(home: &Path) -> PathBuf {
+    home.join(".cache/podbox/path")
 }
 
-/// Persist a probed PATH for future boots. Best-effort: failures are silent
-/// (worst case is today's behavior — probe every boot).
-fn write_path_cache(home: &str, uid: u32, gid: u32, path: &str, now_secs: u64) {
-    if !is_valid_path(path) {
+/// Atomic same-directory write (temp file + rename), leaving no temp file
+/// behind on failure. Concurrent readers never observe a partial payload.
+fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "path has no parent directory")
+    })?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    std::fs::create_dir_all(parent)?;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+    let result = std::fs::write(&tmp, content).and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp); // best effort: temp-file cleanup after a failed atomic write
+    }
+    result
+}
+
+/// Cache outcome: fresh entries answer with zero work, stale entries seed
+/// `/run` immediately while a background probe refreshes, misses probe.
+#[derive(Debug, PartialEq, Eq)]
+enum CacheState {
+    Fresh(String),
+    Stale(String),
+    Miss,
+}
+
+fn classify_cache(content: &str, now_secs: u64, shell: &str, live_fp: &str) -> CacheState {
+    let mut lines = content.lines();
+    let (Some(format), Some(version), Some(cached_shell), Some(cached_fp), Some(stamp), Some(path)) = (
+        lines.next(),
+        lines.next(),
+        lines.next(),
+        lines.next(),
+        lines.next(),
+        lines.next(),
+    ) else {
+        return CacheState::Miss;
+    };
+    if lines.next().is_some()
+        || format != PATH_CACHE_FORMAT
+        || version != crate::VERSION
+        || cached_shell != shell
+        || !is_valid_path(path)
+    {
+        return CacheState::Miss;
+    }
+    let Ok(stamp) = stamp.parse::<u64>() else {
+        return CacheState::Miss;
+    };
+    if cached_fp == live_fp && now_secs.saturating_sub(stamp) <= PATH_CACHE_TTL_SECS {
+        CacheState::Fresh(path.to_string())
+    } else {
+        CacheState::Stale(path.to_string())
+    }
+}
+
+fn read_path_cache(home: &Path, now_secs: u64, shell: &str, live_fp: &str) -> CacheState {
+    let file = path_cache_file(home);
+    let Ok(meta) = std::fs::metadata(&file) else {
+        return CacheState::Miss;
+    };
+    if !meta.is_file() || meta.len() > PATH_CACHE_FILE_MAX_LEN {
+        return CacheState::Miss;
+    }
+    let Ok(content) = std::fs::read_to_string(&file) else {
+        return CacheState::Miss;
+    };
+    classify_cache(&content, now_secs, shell, live_fp)
+}
+
+/// Persist a v3 cache entry. Best-effort: failures are silent (worst case
+/// is re-probing next boot), and ownership is fixed up because the daemon
+/// runs as root while the home volume belongs to the user.
+fn write_path_cache(
+    home: &Path,
+    uid: u32,
+    gid: u32,
+    shell: &str,
+    fingerprint: &str,
+    path: &str,
+    now_secs: u64,
+) {
+    if !is_valid_path(path)
+        || shell.is_empty()
+        || shell.chars().any(char::is_control)
+        || fingerprint.is_empty()
+        || fingerprint.chars().any(char::is_control)
+    {
         return;
     }
     let file = path_cache_file(home);
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent); // best effort: pre-create the cache dir; the write below is best-effort too
-        // `create_dir_all` may create `~/.cache` and `~/.cache/podbox` as
-        // root; chown both so the user can write the cache later.
         let _ = std::os::unix::fs::chown(parent, Some(uid), Some(gid)); // best effort: cache ownership fix; a miss only disables the PATH cache
         if let Some(cache_dir) = parent.parent() {
             let _ = std::os::unix::fs::chown(cache_dir, Some(uid), Some(gid)); // best effort: cache ownership fix; a miss only disables the PATH cache
         }
     }
     let content = format!(
-        "{}\n{}\n{}\n{}",
-        PATH_CACHE_FORMAT,
-        crate::VERSION,
-        now_secs,
-        path
+        "{PATH_CACHE_FORMAT}\n{}\n{shell}\n{fingerprint}\n{now_secs}\n{path}\n",
+        crate::VERSION
     );
-    if std::fs::write(&file, &content).is_ok() {
+    if write_atomic(&file, &content).is_ok() {
         let _ = std::os::unix::fs::chown(&file, Some(uid), Some(gid)); // best effort: cache ownership fix; a miss only disables the PATH cache
     }
 }
 
-/// Resolve the user's full PATH by spawning their configured shell in
-/// interactive mode and capturing `$PATH`.  Writes the result to
-/// `/run/podbox/path` for consumption by the host-side `read_user_path()`.
-///
-/// Probing is skipped when a fresh persistent cache exists: the home volume
-/// survives container recreation, so only the first-ever boot (and any boot
-/// a day after the last probe) pays for shell spawns.
-///
-/// Silently skips on any error (no file = host falls back to Quadlet default).
-#[expect(
-    clippy::similar_names,
-    reason = "the PATH-merging locals mirror the path/prefix steps they apply in order"
-)]
-pub(super) fn resolve_user_path() {
-    let host_user = std::env::var("HOST_USER").ok();
-    let host_uid = std::env::var("HOST_UID")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok());
-    let host_gid = std::env::var("HOST_GID")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok());
+/// Everything the probe needs, resolved once from the guest environment.
+#[derive(Debug, Clone)]
+struct ProbeContext {
+    user: String,
+    uid: u32,
+    gid: u32,
+    home: PathBuf,
+    shell: String,
+    run_path: PathBuf,
+}
 
-    let (Some(ref user), Some(uid), Some(gid)) = (host_user.as_ref(), host_uid, host_gid) else {
-        return;
-    };
-    let home = format!("/home/{user}");
+fn passwd_shell(user: &str) -> Option<String> {
+    let content = std::fs::read_to_string("/etc/passwd").ok()?;
+    content.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        (fields.next()? == user)
+            .then(|| fields.nth(5).map(str::to_string))
+            .flatten()
+    })
+}
 
-    // Fast path: a fresh persistent cache (home volume survives recreation).
-    if let Some(now) = unix_now_secs()
-        && let Some(cached) = read_path_cache(&home, now)
-    {
-        // Merge system defaults before publishing; a failed probe leaves the
-        // current PATH untouched (we simply don't write here on failure).
-        let merged = merge_system_path(&cached);
-        let _ = std::fs::write("/run/podbox/path", &merged); // best effort: host falls back to its default PATH when this file is missing
-        return;
+fn primary_shell(user: &str) -> String {
+    if let Ok(shell) = std::env::var("SHELL") {
+        let trimmed = shell.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
     }
+    passwd_shell(user).unwrap_or_else(|| "/bin/sh".to_string())
+}
 
-    // Determine the best shell for PATH resolution.
-    // The user's interactive shell (e.g. fish) adds bun, cargo,
-    // mise, etc. to PATH via its config — the passwd shell may be /bin/sh
-    // which won't source those.  Try fish first, then passwd, then bash.
-    let passwd_shell = std::fs::read_to_string("/etc/passwd")
-        .ok()
-        .and_then(|p| {
-            p.lines()
-                .find(|l| l.starts_with(&format!("{user}:")))
-                .and_then(|l| l.split(':').nth(6))
-                .map(std::string::ToString::to_string)
+impl ProbeContext {
+    fn from_env() -> Option<Self> {
+        let user = std::env::var("HOST_USER").ok().filter(|u| !u.is_empty())?;
+        let uid = std::env::var("HOST_UID").ok()?.parse::<u32>().ok()?;
+        let gid = std::env::var("HOST_GID").ok()?.parse::<u32>().ok()?;
+        let shell = primary_shell(&user);
+        Some(Self {
+            home: PathBuf::from(format!("/home/{user}")),
+            user,
+            uid,
+            gid,
+            shell,
+            run_path: PathBuf::from(RUN_PATH_FILE),
         })
-        .unwrap_or_else(|| "/bin/sh".to_string());
+    }
+}
 
-    let mut candidates = vec![
-        PathBuf::from("/usr/bin/fish"),
-        PathBuf::from(&passwd_shell),
-        PathBuf::from("/bin/bash"),
-        PathBuf::from("/bin/sh"),
-    ];
-    candidates.sort();
-    candidates.dedup();
+/// Where a successful PATH value came from; only a primary interactive
+/// probe may be persisted to the 24h cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeSource {
+    PrimaryInteractive,
+    PrimaryLogin,
+    Fallback,
+}
 
-    let mut best_path = String::new();
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProbeOutcome {
+    path: String,
+    source: ProbeSource,
+}
 
-    for shell in &candidates {
-        if !shell.exists() {
+fn run_probe(ctx: &ProbeContext, shell: &Path, flag: &str, timeout: Duration) -> Option<String> {
+    if !shell.exists() {
+        return None;
+    }
+    let probe = path_probe(shell);
+    let mut cmd = Command::new(shell);
+    cmd.args([flag, &probe])
+        .uid(ctx.uid)
+        .gid(ctx.gid)
+        .env("HOME", ctx.home.as_os_str())
+        .env("USER", &ctx.user)
+        .env("LOGNAME", &ctx.user)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let output = run_command_with_timeout(cmd, timeout)?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    extract_probed_path(&stdout).map(str::to_string)
+}
+
+fn probe_user_path(ctx: &ProbeContext) -> ProbeOutcome {
+    let primary = Path::new(&ctx.shell);
+    if let Some(path) = run_probe(ctx, primary, "-ic", PRIMARY_INTERACTIVE_TIMEOUT) {
+        return ProbeOutcome {
+            path,
+            source: ProbeSource::PrimaryInteractive,
+        };
+    }
+    if let Some(path) = run_probe(ctx, primary, "-lc", PRIMARY_LOGIN_TIMEOUT) {
+        return ProbeOutcome {
+            path,
+            source: ProbeSource::PrimaryLogin,
+        };
+    }
+    tracing::warn!(
+        shell = %ctx.shell,
+        "guest: primary shell PATH probe failed (interactive 6s, login 3s); using fallback"
+    );
+    for candidate in ["/bin/bash", "/bin/sh"] {
+        let candidate_path = Path::new(candidate);
+        if candidate_path == primary {
             continue;
         }
-        // Interactive (-ic) on purpose: user configs (fish config.fish, .bashrc)
-        // may extend PATH only in interactive mode. Those configs may also print
-        // banners/MOTD to stdout — that is exactly why we use markers and
-        // validate the result instead of trusting raw output.
-        let probe = path_probe(shell);
-        let mut cmd = Command::new(shell);
-        cmd.args(["-ic", &probe])
-            .uid(uid)
-            .gid(gid)
-            .env("HOME", format!("/home/{user}"))
-            .env("USER", user)
-            .env("LOGNAME", user)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
-
-        if let Some(output) = run_command_with_timeout(cmd, std::time::Duration::from_secs(2))
-            && output.status.success()
+        if let Some(path) = run_probe(ctx, candidate_path, "-ic", FALLBACK_PROBE_TIMEOUT)
+            .or_else(|| run_probe(ctx, candidate_path, "-lc", FALLBACK_PROBE_TIMEOUT))
         {
-            let resolved = String::from_utf8_lossy(&output.stdout);
-            if let Some(trimmed) = extract_probed_path(&resolved)
-                && is_valid_path(trimmed)
-                && trimmed.len() > best_path.len()
-            {
-                best_path = trimmed.to_string();
-            }
+            return ProbeOutcome {
+                path,
+                source: ProbeSource::Fallback,
+            };
         }
     }
+    ProbeOutcome {
+        path: baseline_path(&ctx.user),
+        source: ProbeSource::Fallback,
+    }
+}
 
-    if best_path.is_empty() {
+/// Publish a probe result: `/run/podbox/path` always gets the merged PATH;
+/// only a primary interactive probe is persisted to the cache.
+fn publish_outcome(
+    ctx: &ProbeContext,
+    live_fp: &str,
+    now_secs: u64,
+    outcome: &ProbeOutcome,
+) -> String {
+    let merged = merge_system_path(&outcome.path);
+    if let Err(e) = write_atomic(&ctx.run_path, &merged) {
+        tracing::warn!("guest: failed to write {}: {e}", ctx.run_path.display());
+    }
+    match outcome.source {
+        ProbeSource::PrimaryInteractive => {
+            write_path_cache(
+                &ctx.home, ctx.uid, ctx.gid, &ctx.shell, live_fp, &merged, now_secs,
+            );
+        }
+        ProbeSource::PrimaryLogin => {
+            tracing::debug!("guest: primary login probe succeeded; not persisting cache");
+        }
+        ProbeSource::Fallback => {
+            tracing::warn!(
+                shell = %ctx.shell,
+                "guest: PATH probe used a fallback shell; result not cached"
+            );
+        }
+    }
+    merged
+}
+
+fn spawn_refresh(ctx: ProbeContext) {
+    let _ = std::thread::Builder::new()
+        .name("podbox-path-refresh".to_string())
+        .spawn(move || {
+            let live_fp = path_env_fingerprint(&ctx.home);
+            let outcome = probe_user_path(&ctx);
+            let now = unix_now_secs().unwrap_or(0);
+            let _ = publish_outcome(&ctx, &live_fp, now, &outcome);
+        });
+}
+
+/// Resolve the user's full PATH at daemon startup.
+///
+/// Fresh cache: one `stat()` pass and an atomic `/run` write, no shell.
+/// Stale cache or miss: seed `/run` immediately (old value or a fast
+/// baseline) and refresh in the background so container boot never blocks
+/// on shell startup. Writes `/run/podbox/path` for the host side.
+pub(super) fn resolve_user_path() {
+    let Some(ctx) = ProbeContext::from_env() else {
         return;
+    };
+    let now = unix_now_secs().unwrap_or(0);
+    let live_fp = path_env_fingerprint(&ctx.home);
+    match read_path_cache(&ctx.home, now, &ctx.shell, &live_fp) {
+        CacheState::Fresh(path) => {
+            let merged = merge_system_path(&path);
+            if let Err(e) = write_atomic(&ctx.run_path, &merged) {
+                tracing::warn!("guest: failed to write {}: {e}", ctx.run_path.display());
+            }
+        }
+        CacheState::Stale(old_path) => {
+            let merged = merge_system_path(&old_path);
+            if let Err(e) = write_atomic(&ctx.run_path, &merged) {
+                tracing::warn!("guest: failed to write {}: {e}", ctx.run_path.display());
+            }
+            spawn_refresh(ctx);
+        }
+        CacheState::Miss => {
+            let baseline = baseline_path(&ctx.user);
+            if let Err(e) = write_atomic(&ctx.run_path, &baseline) {
+                tracing::warn!("guest: failed to write {}: {e}", ctx.run_path.display());
+            }
+            spawn_refresh(ctx);
+        }
     }
+}
 
-    let merged = merge_system_path(&best_path);
-    let _ = std::fs::write(PathBuf::from("/run/podbox/path"), &merged); // best effort: host falls back to its default PATH when this file is missing
-    if let Some(now) = unix_now_secs() {
-        write_path_cache(&home, uid, gid, &best_path, now);
+/// `podbox-guest --refresh-path`: synchronous primary probe ignoring the
+/// cache. Updates `/run/podbox/path` (and the cache for a primary
+/// interactive probe) and prints the resolved PATH on stdout for the host.
+/// Fails when only a fallback probe succeeded so the host can try its own
+/// shell probe instead of caching a degraded value.
+pub(super) fn refresh_user_path() -> Result<(), String> {
+    let ctx = ProbeContext::from_env()
+        .ok_or_else(|| "HOST_USER/HOST_UID/HOST_GID not available".to_string())?;
+    let live_fp = path_env_fingerprint(&ctx.home);
+    let outcome = probe_user_path(&ctx);
+    if outcome.source == ProbeSource::Fallback {
+        return Err(format!("primary shell '{}' PATH probe failed", ctx.shell));
     }
+    let now = unix_now_secs().unwrap_or(0);
+    let resolved = publish_outcome(&ctx, &live_fp, now, &outcome);
+    println!("{resolved}");
+    Ok(())
+}
+
+/// Extra diagnostic lines for `podbox-guest --diagnose`.
+pub(super) fn diagnostic_lines() -> Vec<String> {
+    let Some(ctx) = ProbeContext::from_env() else {
+        return vec!["primary shell: unavailable (HOST_* env missing)".to_string()];
+    };
+    let live_fp = path_env_fingerprint(&ctx.home);
+    let now = unix_now_secs().unwrap_or(0);
+    let mut lines = vec![
+        format!("primary shell: {}", ctx.shell),
+        format!("PATH fingerprint (live): {live_fp}"),
+    ];
+    match std::fs::read_to_string(path_cache_file(&ctx.home)) {
+        Ok(content) => {
+            let state = classify_cache(&content, now, &ctx.shell, &live_fp);
+            let mut parts = content.lines();
+            let format = parts.next().unwrap_or("?");
+            let version = parts.next().unwrap_or("?");
+            let _shell = parts.next();
+            let cached_fp = parts.next().unwrap_or("none");
+            let stamp = parts.next().and_then(|s| s.parse::<u64>().ok());
+            let age = stamp.map_or_else(
+                || "unknown age".to_string(),
+                |s| format!("{}s ago", now.saturating_sub(s)),
+            );
+            let state = match state {
+                CacheState::Fresh(_) => "fresh",
+                CacheState::Stale(_) => "stale",
+                CacheState::Miss => "miss",
+            };
+            lines.push(format!(
+                "PATH cache: format v{format}, guest {version}, {state}, cached fingerprint {cached_fp}, {age}"
+            ));
+        }
+        Err(_) => lines.push("PATH cache: missing".to_string()),
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -286,20 +475,13 @@ mod tests {
     fn extract_probed_path_empty_when_markers_empty() {
         assert_eq!(
             extract_probed_path("noise__podbox_path____podbox_path_end__tail"),
-            Some("")
+            None
         );
-        assert!(!is_valid_path(""));
-    }
-
-    #[test]
-    fn extract_probed_path_rejects_start_without_end() {
-        assert_eq!(extract_probed_path("banner\n__podbox_path__"), None);
     }
 
     #[test]
     fn path_probe_fish_contains_string_join() {
-        let fish = std::path::Path::new("/usr/bin/fish");
-        let p = path_probe(fish);
+        let p = path_probe(Path::new("/usr/bin/fish"));
         assert!(p.contains("string join :"));
         assert!(!p.contains("$PATH__podbox"));
         assert!(!p.contains("$PATH_"));
@@ -307,8 +489,7 @@ mod tests {
 
     #[test]
     fn path_probe_bash_uses_quoted_path() {
-        let bash = std::path::Path::new("/bin/bash");
-        let p = path_probe(bash);
+        let p = path_probe(Path::new("/bin/bash"));
         assert!(p.contains("\"$PATH\""));
         assert!(!p.contains("$PATH__podbox"));
         assert!(!p.contains("$PATH_"));
@@ -324,7 +505,7 @@ mod tests {
         assert!(!is_valid_path("fastfetch banner"));
     }
 
-    fn cache_dir(name: &str) -> PathBuf {
+    fn cache_root(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("podbox-pathcache-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
@@ -332,73 +513,168 @@ mod tests {
         dir
     }
 
+    fn test_context(name: &str) -> (ProbeContext, PathBuf) {
+        let root = cache_root(name);
+        let home = root.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let ctx = ProbeContext {
+            user: "bet".to_string(),
+            uid: 1000,
+            gid: 1000,
+            home,
+            shell: "/usr/bin/fish".to_string(),
+            run_path: root.join("run-path"),
+        };
+        (ctx, root)
+    }
+
     #[test]
     fn path_cache_roundtrip_when_fresh() {
-        let home = cache_dir("fresh");
-        let home_str = home.to_string_lossy().to_string();
-        write_path_cache(&home_str, 1000, 1000, "/usr/bin:/bin", 1_700_000_000);
-        assert_eq!(
-            read_path_cache(&home_str, 1_700_000_000 + 3600),
-            Some("/usr/bin:/bin".to_string())
+        let (ctx, root) = test_context("fresh");
+        write_path_cache(
+            &ctx.home,
+            1000,
+            1000,
+            &ctx.shell,
+            "fingerprint-a",
+            "/usr/bin:/bin",
+            1_700_000_000,
         );
-        let _ = std::fs::remove_dir_all(&home); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
+        assert_eq!(
+            read_path_cache(&ctx.home, 1_700_000_000 + 3600, &ctx.shell, "fingerprint-a"),
+            CacheState::Fresh("/usr/bin:/bin".to_string())
+        );
+        let _ = std::fs::remove_dir_all(root); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     #[test]
-    fn path_cache_ignores_invalid_and_old_format() {
-        let home = cache_dir("invalid");
-        let home_str = home.to_string_lossy().to_string();
-        // Invalid cached value (banner, not a PATH).
-        let file = home.join(".cache/podbox/path");
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(
-            &file,
-            format!(
-                "{}\n{}\n{}\n{}",
-                PATH_CACHE_FORMAT,
-                crate::VERSION,
-                1_700_000_000_u64,
-                "fastfetch banner"
+    fn path_cache_rejects_bad_format_version_shell_fingerprint_and_age() {
+        let (ctx, root) = test_context("invalid");
+        let file = path_cache_file(&ctx.home);
+        let write = |content: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, content).unwrap();
+        };
+        let ver = crate::VERSION;
+        // v2 cache is a clean miss for migration.
+        write(&format!("2\n{ver}\n1700000000\n/usr/bin:/bin\n"));
+        assert_eq!(
+            read_path_cache(&ctx.home, 1_700_000_001, &ctx.shell, "fp"),
+            CacheState::Miss
+        );
+        // Invalid PATH value.
+        write(&format!(
+            "3\n{ver}\n/usr/bin/fish\nfp\n1700000000\nfastfetch banner\n"
+        ));
+        assert_eq!(
+            read_path_cache(&ctx.home, 1_700_000_001, &ctx.shell, "fp"),
+            CacheState::Miss
+        );
+        // Wrong shell / wrong version are misses.
+        write(&format!(
+            "3\n{ver}\n/bin/bash\nfp\n1700000000\n/usr/bin:/bin\n"
+        ));
+        assert_eq!(
+            read_path_cache(&ctx.home, 1_700_000_001, &ctx.shell, "fp"),
+            CacheState::Miss
+        );
+        write("3\nv0.0.0\n/usr/bin/fish\nfp\n1700000000\n/usr/bin:/bin\n");
+        assert_eq!(
+            read_path_cache(&ctx.home, 1_700_000_001, &ctx.shell, "fp"),
+            CacheState::Miss
+        );
+        // Changed fingerprint or expired age is stale, keeping the old path
+        // as a seed for the background refresh.
+        write(&format!(
+            "3\n{ver}\n/usr/bin/fish\nfp\n1700000000\n/usr/bin:/bin\n"
+        ));
+        assert_eq!(
+            read_path_cache(&ctx.home, 1_700_000_001, &ctx.shell, "other-fp"),
+            CacheState::Stale("/usr/bin:/bin".to_string())
+        );
+        assert_eq!(
+            read_path_cache(
+                &ctx.home,
+                1_700_000_000 + PATH_CACHE_TTL_SECS + 1,
+                &ctx.shell,
+                "fp"
             ),
-        )
-        .unwrap();
-        assert_eq!(read_path_cache(&home_str, 1_700_000_000 + 1), None);
-        // Old format (3 lines, no format header).
-        std::fs::write(
-            &file,
-            format!(
-                "{}\n{}\n{}",
-                crate::VERSION,
-                1_700_000_000_u64,
-                "/usr/bin:/bin"
-            ),
-        )
-        .unwrap();
-        assert_eq!(read_path_cache(&home_str, 1_700_000_000 + 1), None);
-        let _ = std::fs::remove_dir_all(&home); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
+            CacheState::Stale("/usr/bin:/bin".to_string())
+        );
+        // Missing and empty files are misses.
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(
+            read_path_cache(&ctx.home, 1_700_000_001, &ctx.shell, "fp"),
+            CacheState::Miss
+        );
+        write("");
+        assert_eq!(
+            read_path_cache(&ctx.home, 1_700_000_001, &ctx.shell, "fp"),
+            CacheState::Miss
+        );
+        let _ = std::fs::remove_dir_all(root); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 
     #[test]
-    fn path_cache_rejects_stale_version_and_age() {
-        let home = cache_dir("stale");
-        let home_str = home.to_string_lossy().to_string();
-        write_path_cache(&home_str, 1000, 1000, "/usr/bin:/bin", 1_700_000_000);
-        // Wrong version line.
-        let file = home.join(".cache/podbox/path");
-        let bad = std::fs::read_to_string(&file)
+    fn fallback_and_login_probes_are_never_cached() {
+        let (ctx, root) = test_context("sources");
+        let cache = path_cache_file(&ctx.home);
+        let fallback = ProbeOutcome {
+            path: "/usr/bin:/bin".to_string(),
+            source: ProbeSource::Fallback,
+        };
+        let run = publish_outcome(&ctx, "fp", 1_700_000_000, &fallback);
+        assert!(run.contains("/usr/bin"));
+        assert!(ctx.run_path.is_file());
+        assert!(!cache.exists(), "fallback result must not be cached");
+
+        let login = ProbeOutcome {
+            path: "/usr/local/bin:/usr/bin".to_string(),
+            source: ProbeSource::PrimaryLogin,
+        };
+        publish_outcome(&ctx, "fp", 1_700_000_000, &login);
+        assert!(!cache.exists(), "login-only result must not be cached");
+
+        let primary = ProbeOutcome {
+            path: "/usr/local/bin:/usr/bin".to_string(),
+            source: ProbeSource::PrimaryInteractive,
+        };
+        let resolved = publish_outcome(&ctx, "fp", 1_700_000_000, &primary);
+        assert_eq!(
+            read_path_cache(&ctx.home, 1_700_000_000, &ctx.shell, "fp"),
+            CacheState::Fresh(resolved)
+        );
+        let _ = std::fs::remove_dir_all(root); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
+    }
+
+    #[test]
+    fn atomic_writes_leave_no_temp_files() {
+        let (ctx, root) = test_context("atomic");
+        write_path_cache(
+            &ctx.home,
+            1000,
+            1000,
+            &ctx.shell,
+            "fp",
+            "/usr/bin:/bin",
+            1_700_000_000,
+        );
+        write_atomic(&ctx.run_path, "/usr/bin:/bin").unwrap();
+        let cache_dir = path_cache_file(&ctx.home);
+        let names: Vec<String> = std::fs::read_dir(cache_dir.parent().unwrap())
             .unwrap()
-            .replacen(crate::VERSION, "v0.0.0", 1);
-        std::fs::write(&file, bad).unwrap();
-        assert_eq!(read_path_cache(&home_str, 1_700_000_000 + 1), None);
-        // Expired.
-        write_path_cache(&home_str, 1000, 1000, "/usr/bin:/bin", 1_700_000_000);
-        assert_eq!(
-            read_path_cache(&home_str, 1_700_000_000 + PATH_CACHE_TTL_SECS + 1),
-            None
-        );
-        // Empty and overlong content.
-        std::fs::write(home.join(".cache/podbox/path"), "").unwrap();
-        assert_eq!(read_path_cache(&home_str, 1_700_000_000 + 1), None);
-        let _ = std::fs::remove_dir_all(&home); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["path".to_string()]);
+        let run_dir = ctx.run_path.parent().unwrap();
+        let run_names: Vec<String> = std::fs::read_dir(run_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(".run-path.tmp"))
+            .collect();
+        assert!(run_names.is_empty(), "temp file left behind: {run_names:?}");
+        let _ = std::fs::remove_dir_all(root); // best effort: temp-dir teardown (tests and pre-cleanup); a leftover dir is harmless and retried next run
     }
 }

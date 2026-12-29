@@ -18,6 +18,8 @@ pub use doctor::run_doctor;
 pub use doctor::try_fix_bare_memory_for_target;
 pub use logs::run_logs;
 pub(super) use session::args_to_string;
-pub(crate) use session::{run_exec, run_run, run_shell_enter};
+pub(crate) use session::{
+    invalidate_path_stamp, refresh_user_path, run_exec, run_run, run_shell_enter,
+};
 pub use status::run_status;
 pub use watchdog::run_stdin_watchdog;

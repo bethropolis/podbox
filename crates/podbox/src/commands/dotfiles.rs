@@ -269,6 +269,7 @@ pub fn provision(config: &Config, env: &HostEnv, dry_run: bool) -> Result<()> {
             b"done\n",
         )
         .context("writing dotfiles provisioning stamp")?;
+        crate::commands::runtime::invalidate_path_stamp(&config.container.name);
         println!("Dotfiles provisioned for '{}'", config.container.name);
     }
     Ok(())

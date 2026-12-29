@@ -19,7 +19,7 @@ fn install_running_stub(sb: &Sandbox) {
     std::fs::write(
         &podman,
         format!(
-            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in\n  *'.State.Status'*) echo 'running stub-container-id';;\n  *'/run/podbox/path'*) echo '/usr/local/bin:/usr/bin:/bin';;\nesac\nexit 0\n",
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in\n  *'.State.Status'*) echo 'running stub-container-id';;\n  *'--refresh-path'*) echo '/usr/local/bin:/usr/bin:/bin';;\n  *'/run/podbox/path'*) echo '/usr/local/bin:/usr/bin:/bin';;\nesac\nexit 0\n",
             log.display()
         ),
     )

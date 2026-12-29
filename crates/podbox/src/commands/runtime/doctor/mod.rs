@@ -131,6 +131,7 @@ pub fn run_doctor(
     collect!(container::check_orphaned_snapshots());
     collect!(container::check_orphaned_projects());
     collect!(integration::check_dead_exports(fix, yes));
+    collect!(integration::check_exported_bins(config, env, fix, yes));
     collect!(integration::check_desktop_entries());
 
     match output {

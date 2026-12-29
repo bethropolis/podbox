@@ -19,4 +19,7 @@ pub enum GuestError {
 
     #[error("host did not accept capability '{0}' (is it enabled in the podbox config?)")]
     CapabilityRefused(String),
+
+    #[error("PATH refresh failed: {0}")]
+    RefreshPath(String),
 }

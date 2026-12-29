@@ -12,6 +12,7 @@ mod args;
 
 pub(in crate::commands) use args::args_to_string;
 use args::{append_env_args, append_forwarded_env, append_terminal_env, apply_user_path};
+pub(crate) use args::{invalidate_path_stamp, refresh_user_path};
 
 /// Enter a shell inside the container.
 pub(crate) fn run_shell_enter(ctx: RunContext<'_>, here: bool) -> Result<()> {
@@ -46,7 +47,7 @@ pub(crate) fn run_shell_enter(ctx: RunContext<'_>, here: bool) -> Result<()> {
     )?;
     // The daemon writes /run/podbox/path on startup, so the PATH is only
     // readable once the box is running.
-    apply_user_path(name, &mut exec);
+    apply_user_path(config, name, &env.username, &mut exec);
     git_bridge::prepare(ctx, &env.username, here.then_some(&workdir), &mut exec);
     watchdog::spawn_stdin_watchdog();
     let err = crate::process::exec_replace("podman", &exec.to_argv());
@@ -107,7 +108,7 @@ pub(crate) fn run_exec(
     // The daemon writes /run/podbox/path on startup, so the PATH is only
     // readable once the box is running. Root sessions keep the image PATH.
     if !root {
-        apply_user_path(name, &mut exec);
+        apply_user_path(config, name, &env.username, &mut exec);
     }
     git_bridge::prepare(
         ctx,
@@ -149,7 +150,7 @@ pub(crate) fn run_run(ctx: RunContext<'_>, app: &str, app_args: &[String]) -> Re
     )?;
     // The daemon writes /run/podbox/path on startup, so the PATH is only
     // readable once the box is running.
-    apply_user_path(name, &mut exec);
+    apply_user_path(config, name, &env.username, &mut exec);
     git_bridge::prepare(ctx, &env.username, None, &mut exec);
     crate::process::spawn_interactive_checked("podman", &exec.to_argv())
 }

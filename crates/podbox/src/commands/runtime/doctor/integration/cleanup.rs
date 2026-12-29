@@ -2,8 +2,10 @@
 //! desktop entries that no longer launch.
 
 use std::path::Path;
+use std::time::Duration;
 
 use crate::config::Config;
+use crate::env::HostEnv;
 
 use super::super::Check;
 use super::super::fix::confirm_fix;
@@ -271,6 +273,173 @@ pub(crate) fn check_dead_exports(fix: bool, yes: bool) -> Vec<Check> {
     out
 }
 
+/// Exported bin shims that belong to `container`, sorted by name.
+fn exported_bin_names_in(bin_dir: &Path, container: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(bin_dir) else {
+        return names;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            continue;
+        }
+        if let Some(content) = read_prefix(&path, 4096)
+            && let Some(name) = crate::export::shim_exec_container(&content)
+            && name == container
+            && let Some(file_name) = path.file_name()
+        {
+            names.push(file_name.to_string_lossy().into_owned());
+        }
+    }
+    names.sort();
+    names
+}
+
+/// Read the live `/run/podbox/path` from a running container.
+fn read_runtime_path_file(name: &str) -> Option<String> {
+    let args = crate::process::args(&["exec", name, "cat", "/run/podbox/path"]);
+    let output =
+        crate::process::run_piped_timeout("podman", &args, Duration::from_secs(10)).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    let path = stdout.trim();
+    crate::protocol::sysutil::is_valid_path(path).then(|| path.to_string())
+}
+
+/// Registry of names reported missing by the container check; used to keep
+/// only expected lines when podman emits noise.
+fn parse_missing_bins(stdout: &str, bins: &[String]) -> Vec<String> {
+    let mut missing: Vec<String> = Vec::new();
+    for line in stdout.lines() {
+        let line = line.trim();
+        if line.is_empty()
+            || !bins.iter().any(|bin| bin == line)
+            || missing.iter().any(|m| m == line)
+        {
+            continue;
+        }
+        missing.push(line.to_string());
+    }
+    missing
+}
+
+/// Resolve every shim binary under the container's runtime PATH in one
+/// `podman exec`. Returns the still-missing names, or `None` when the probe
+/// itself could not run.
+fn missing_exported_bins(name: &str, runtime_path: &str, bins: &[String]) -> Option<Vec<String>> {
+    if bins.is_empty() {
+        return Some(Vec::new());
+    }
+    let script =
+        "for b in \"$@\"; do command -v -- \"$b\" >/dev/null 2>&1 || printf '%s\\n' \"$b\"; done";
+    let mut args = crate::process::args(&[
+        "exec",
+        &format!("--env=PATH={runtime_path}"),
+        name,
+        "sh",
+        "-c",
+        script,
+        "podbox-probe",
+    ]);
+    args.extend(bins.iter().map(std::ffi::OsString::from));
+    let output =
+        crate::process::run_piped_timeout("podman", &args, Duration::from_secs(10)).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    Some(parse_missing_bins(&stdout, bins))
+}
+
+/// Verify exported bin shims for this container resolve on its current
+/// runtime PATH. Under `--fix`, refresh the PATH through the guest and
+/// re-check. Skips silently when there are no exported bins, the box is
+/// not running, or no runtime PATH is available.
+pub(crate) fn check_exported_bins(
+    config: &Config,
+    env: &HostEnv,
+    fix: bool,
+    yes: bool,
+) -> Vec<Check> {
+    let Some(bin_dir) = dirs::home_dir().map(|h| h.join(".local/bin")) else {
+        return Vec::new();
+    };
+    let name = &config.container.name;
+    let bins = exported_bin_names_in(&bin_dir, name);
+    if bins.is_empty() {
+        return Vec::new();
+    }
+    if !matches!(
+        crate::podman::query_state(name),
+        Ok(crate::podman::ContainerState::Running)
+    ) {
+        return Vec::new();
+    }
+    let Some(runtime_path) = read_runtime_path_file(name) else {
+        return Vec::new();
+    };
+    let Some(missing) = missing_exported_bins(name, &runtime_path, &bins) else {
+        return Vec::new();
+    };
+    if missing.is_empty() {
+        return Vec::new();
+    }
+
+    if fix
+        && confirm_fix(
+            &format!(
+                "Refresh container PATH for missing exported bin(s): {}",
+                missing.join(", ")
+            ),
+            yes,
+        )
+    {
+        return match crate::commands::runtime::refresh_user_path(config, name, &env.username) {
+            Some(new_path) => {
+                let still_missing = missing_exported_bins(name, &new_path, &bins)
+                    .unwrap_or_else(|| missing.clone());
+                if still_missing.is_empty() {
+                    vec![Check::new(
+                        "exported bins",
+                        "pass",
+                        format!(
+                            "refreshed container PATH; {} exported bin(s) resolve",
+                            bins.len()
+                        ),
+                    )]
+                } else {
+                    vec![Check::new(
+                        "exported bins",
+                        "fail",
+                        format!(
+                            "still unresolved after PATH refresh: {}",
+                            still_missing.join(", ")
+                        ),
+                    )]
+                }
+            }
+            None => vec![Check::new(
+                "exported bins",
+                "fail",
+                "could not refresh container PATH (guest unavailable)",
+            )],
+        };
+    }
+
+    vec![Check::new(
+        "exported bins",
+        "warn",
+        format!(
+            "{} exported bin(s) not on the container PATH (run `podbox doctor --fix` to refresh): {}",
+            missing.len(),
+            missing.join(", ")
+        ),
+    )]
+}
+
 /// Exported desktop entries (066): entries must still be launchable. Two
 /// failure modes — a stale `TryExec=` naming a binary that only exists in
 /// the container (some launchers hide the entry entirely), and validation
@@ -450,5 +619,39 @@ home = "~/env"
             issues.iter().any(|i| i.contains("desktop-file-validate")),
             "{issues:?}"
         );
+    }
+
+    #[test]
+    fn exported_bin_scan_matches_only_this_containers_shims() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = |name: &str, container: &str| {
+            format!(
+                "#!/bin/sh\nexec '/usr/bin/podbox' --container '{container}' exec -- '{name}' \"$@\"\n"
+            )
+        };
+        std::fs::write(dir.path().join("cowsay"), shim("cowsay", "cachy")).unwrap();
+        std::fs::write(dir.path().join("rg"), shim("rg", "cachy")).unwrap();
+        std::fs::write(dir.path().join("other"), shim("other", "dev")).unwrap();
+        std::fs::write(dir.path().join("plain"), "#!/bin/sh\necho hi\n").unwrap();
+        assert_eq!(
+            exported_bin_names_in(dir.path(), "cachy"),
+            vec!["cowsay".to_string(), "rg".to_string()]
+        );
+    }
+
+    #[test]
+    fn missing_bin_output_is_filtered_to_requested_names() {
+        let bins = vec!["cowsay".to_string(), "rg".to_string()];
+        assert_eq!(
+            parse_missing_bins("cowsay\nnoise\ncowsay\n", &bins),
+            vec!["cowsay".to_string()]
+        );
+        assert_eq!(parse_missing_bins("", &bins), Vec::<String>::new());
+    }
+
+    #[test]
+    fn exported_bin_check_skips_containers_with_no_shims() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(exported_bin_names_in(dir.path(), "env").is_empty());
     }
 }

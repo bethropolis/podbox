@@ -22,7 +22,7 @@ use idle::{
     IDLE_CONFIRM_MS, TrackedProcess, has_event, idle_poll_ms, scan_user_processes, track_processes,
 };
 use setup::{check_version_drift, install_interceptors, write_path_injection};
-use user_path::resolve_user_path;
+use user_path::{diagnostic_lines, resolve_user_path};
 
 /// Register SIGTERM/SIGINT handlers via the shared sysutil flag.
 ///
@@ -118,6 +118,9 @@ pub fn diagnose() -> Result<(), GuestError> {
         }
         Err(_) => println!("  (directory missing)"),
     }
+    for line in diagnostic_lines() {
+        println!("{line}");
+    }
     match std::fs::read_to_string("/run/podbox/path") {
         Ok(contents) => println!("/run/podbox/path: {}", contents.trim()),
         Err(_) => println!("/run/podbox/path: not present"),
@@ -168,6 +171,11 @@ pub fn diagnose() -> Result<(), GuestError> {
     );
     println!("diagnose: ok");
     Ok(())
+}
+
+/// `podbox-guest --refresh-path`: synchronous PATH probe for the host.
+pub fn refresh_user_path() -> Result<(), GuestError> {
+    user_path::refresh_user_path().map_err(GuestError::RefreshPath)
 }
 
 /// Phase of the guest daemon lifecycle (spec 13/SM7): startup →
