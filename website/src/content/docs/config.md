@@ -79,9 +79,12 @@ Read-only commands (`config get`/`validate`, `inspect`, `diff`,
 `doctor`, `list`, `status`, …) and any `--dry-run` work untrusted.
 
 Trust pins the *risk surface*: the resolved values of
-`integration.host_exec.*`, socket-bearing integration switches
-(`dbus`, `ssh_agent`, `gpg_agent`, `wayland`, `x11`, `gpu`,
-`hardware.*`, …), `container.mounts.extra`, storage host paths
+`integration.host_exec.*`, the other socket-bearing integration switches
+(`dbus`, `ssh_agent`, `gpg_agent`, `wayland`, `x11`, `gpu`, `hardware.*`, …),
+`integration.export.*`, `container.mounts.extra`, `container.env.forward`,
+`[security]` (capabilities, isolation switches, seccomp/AppArmor profiles,
+and every secret entry including host-reading `source`/`path` values),
+`[dbus]` and `[wayland]` rules, storage host paths
 (`[storage.host_caches]` and custom entries), `dotfiles.source` and
 friends, `provision[*].run`, `image.run.commands`, `image.base` /
 `image.image`, `network.*`, the `[project].mount` value, plus the
@@ -102,12 +105,16 @@ with error code `project_untrusted` (exit 2). Approvals live in
 `PODBOX_TRUST=all` proceeds for that run only and records nothing;
 `PODBOX_TRUST=none` refuses without prompting. Files in
 `~/.config/podbox/**` and explicit `--config` paths are trusted by
-definition.
+definition. The host-side `serve` daemon applies the same gate when
+started for a project box.
 
 ### `.podbox.local.toml` and `init --local`
 
 A sibling `.podbox.local.toml` next to `.podbox.toml` is merged on top
 of it (per-machine mounts/devices) and is part of the trust surface.
+This merge and the derived runtime name apply to every command that loads
+a project definition, including `remove`, `serve`, `compositor`, and
+`edit --rebuild`.
 It is meant to stay uncommitted: `podbox init --local` writes
 `.podbox.toml` in the current directory (with a `#:schema` header and
 a base hint from repo markers such as `Cargo.toml` → Rust) and appends
@@ -294,12 +301,14 @@ path = "pass show api/token"          # run with `sh -c`; only for trusted defin
 ```
 
 `systemd` and `file` secrets emit `LoadCredential=<name>:<path>` under
-`[Service]` (so `%d`/`$CREDENTIALS_DIRECTORY` is populated), mount
-`Volume=%d/<name>:/run/secrets/<name>:ro,z`, and — for `type = "env"` —
-set the target variable to the container path; `env = "VAR"` on a
-`mount` secret exposes the container path in `VAR` without making the
-value an env variable itself. The credential name must be a safe filename
-(no `/` or `..`).
+`[Service]` (so `%d`/`$CREDENTIALS_DIRECTORY` is populated) and mount the
+credential at `type = "env"`'s fixed `/run/secrets/<name>`, or at
+`target` for `type = "mount"` (an absolute path, or a bare name under
+`/run/secrets/`; default `/run/secrets/<name>`). For `type = "env"` the
+target variable points at the container path; `env = "VAR"` on a `mount`
+secret exposes the container path in `VAR` without making the value an
+env variable itself. The credential name must be a safe filename (no `/`
+or `..`).
 
 `env` and `cmd` sources are materialized into the podman secret store by
 `podbox enable` and `podbox create` (`podman secret create --replace
@@ -315,7 +324,7 @@ variable set) and warns when secrets are combined with
 |-----|------|---------|-------------|
 | `name` | string | *required* | Secret name to read |
 | `type` | string | `"env"` | `env` (environment variable) or `mount` (file in the container) |
-| `target` | string | secret name | Destination name inside the container |
+| `target` | string | secret name | For `type = "env"`: the variable name. For `type = "mount"`: the destination inside the container (absolute, or a name under `/run/secrets/`) |
 | `mode` | string | — | File mode for `mount` secrets |
 | `source` | string | `"podman"` | `podman` (existing store entry), `systemd`/`file` (host credential file), `env` (host env variable), `cmd` (host command stdout) |
 | `path` | string | — | Source-specific: host credential file for `systemd`/`file`, environment variable name for `env`, or command line for `cmd` (required for those sources) |
@@ -593,8 +602,11 @@ refuse_home = false
 ```
 
 Simple entries such as `git = "/usr/bin/git"` keep the safe default. The
-guard applies to fd-passing `HostExecV2` requests; legacy non-fd requests
-remain unchanged for compatibility with older container images.
+guard also applies to legacy non-fd `HostExec` requests: those carry no
+guest working directory, so their effective directory is the host `$HOME`.
+They are refused when the entry keeps `refuse_home = true` or when
+`integration.host_exec.cwd = "refuse"`; with `refuse_home = false` and any
+other cwd policy they run in the host home.
 
 **Per-entry timeouts**
 
@@ -613,10 +625,11 @@ timeout = 300
 A configured `timeout` (whole seconds, ≥ 1) kills the command's process
 group and reports the death to the guest the way a signal death is always
 reported (`128 + signal`, with the signal named in the exit report). A
-fd-passing session with no configured timeout — and every legacy, non
-fd-passing session — keeps the historical behaviour. TTY sessions are
-never time-limited by it: an interactive child outliving its request is
-correct behaviour, not a leak.
+fd-passing session with no configured timeout is never time-limited; a
+legacy non-fd session falls back to the historical 60-second cap when the
+entry sets no `timeout` and honours the configured value when it does. TTY
+sessions are never time-limited by it: an interactive child outliving its
+request is correct behaviour, not a leak.
 
 **Argument policy (`args`)**
 

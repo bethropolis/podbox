@@ -10,7 +10,7 @@
 
 import { engineDefault, configToToml } from './engine';
 import type { StudioValues } from './useStudioState';
-import type { SecretItem } from './types';
+import { isBareSecret, type SecretItem } from './types';
 
 type V = Record<string, any>;
 
@@ -120,13 +120,17 @@ export function stateToConfig(s: StudioValues): V {
     security: {},
   };
 
-  // [dotfiles] — no table while only defaults are filled in.
-  const dotfiles: V = { source: s.dotfilesSource, target: s.dotfilesTarget, clone_on: s.dotfilesCloneOn };
+  // [dotfiles] — no table while only defaults are filled in. A blank target
+  // omits the key so the engine default (~/.dotfiles) applies instead of an
+  // empty path failing validation.
+  const dotfilesTarget = s.dotfilesTarget.trim();
+  const dotfiles: V = { source: s.dotfilesSource, clone_on: s.dotfilesCloneOn };
+  if (dotfilesTarget) dotfiles.target = s.dotfilesTarget;
   if (s.dotfilesInstall) dotfiles.install = s.dotfilesInstall;
   if (
     s.dotfilesSource ||
     s.dotfilesInstall ||
-    (s.dotfilesTarget && s.dotfilesTarget !== engineDefault('dotfiles.target')) ||
+    (dotfilesTarget && dotfilesTarget !== engineDefault('dotfiles.target')) ||
     s.dotfilesCloneOn !== 'host'
   ) {
     config.dotfiles = dotfiles;
@@ -221,9 +225,9 @@ export function stateToConfig(s: StudioValues): V {
   const isDefaultSchemes = (list: string[]): boolean =>
     list.length === 0 || (list.length === DEFAULT_XDG_OPEN_SCHEMES.length && DEFAULT_XDG_OPEN_SCHEMES.every((c, i) => list[i] === c));
   const schemes = s.intXdgOpenSchemes.filter((c) => c.trim()).map((c) => c.trim());
-  if (schemes.length === 0) {
+  if (isDefaultSchemes(schemes)) {
     if (s.intXdgOpen) integration.xdg_open = true;
-  } else if (!isDefaultSchemes(schemes)) {
+  } else {
     integration.xdg_open = { enabled: s.intXdgOpen, allowed_schemes: schemes };
   }
   if (s.hostExecEnabled) {
@@ -346,15 +350,3 @@ export function emittedToml(values: StudioValues): string {
   return configToToml(stateToConfig(values)) ?? '';
 }
 
-/** True when the entry is exactly what `secrets = ["name"]` expands to. */
-function isBareSecret(s: SecretItem): boolean {
-  return (
-    s.secretType === 'env' &&
-    !s.target.trim() &&
-    !s.mode.trim() &&
-    s.source === 'podman' &&
-    !s.path.trim() &&
-    !s.env.trim() &&
-    !s.encrypted
-  );
-}

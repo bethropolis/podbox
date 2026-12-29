@@ -85,6 +85,11 @@ const cases: Array<[string, Partial<StudioValues>]> = [
   // round-trips it through import back to the same emission.
   ["project-workspace", { projectMount: "workspace" }],
   ["project-same-path", { projectMount: "same-path" }],
+  // A populated default xdg-open allowlist is the same as an empty list:
+  // the bool shorthand must still be emitted, not dropped.
+  ["xdg-open-default-schemes", { intXdgOpen: true, intXdgOpenSchemes: ["http", "https", "mailto"] }],
+  // Blank dotfiles target omits the key so the engine default applies.
+  ["dotfiles-blank-target", { dotfilesSource: "host:~/.dotfiles" }],
   // [integration.terminal]: the OSC feature tag list plus a non-default
   // path_map ride the fixed-point import loop like every case above.
   ["terminal-osc", { intTerminalOsc: ["7", "133", "title"], intTerminalPathMap: "off" }],
@@ -550,6 +555,19 @@ console.log("\nAll Studio presets round-trip through the Rust engine.");
     console.error("✗ xdg-open-schemes: default allowlist must stay the bool shorthand");
     process.exit(1);
   }
+  // A limit naming exactly the three default schemes is still the default.
+  const explicitDefault = configToToml(
+    stateToConfig(
+      studioReducer(defaults, {
+        type: "patch",
+        patch: { intXdgOpen: true, intXdgOpenSchemes: ["http", "https", "mailto"] },
+      }),
+    ),
+  ) ?? "";
+  if (!explicitDefault.includes("xdg_open = true") || explicitDefault.includes("[integration.xdg_open]")) {
+    console.error(`✗ xdg-open-schemes: default schemes must emit the bool shorthand:\n${explicitDefault}`);
+    process.exit(1);
+  }
   // Importing the emitted shape must land back in exactly the same state.
   const reimported = studioReducer(values, {
     type: "patch",
@@ -566,6 +584,24 @@ console.log("\nAll Studio presets round-trip through the Rust engine.");
     process.exit(1);
   }
   console.log("✓ xdg-open-schemes: table form accepted by the Rust engine");
+}
+
+// dotfiles: a blank target leaves the key out so the engine default applies.
+{
+  const toml = configToToml(
+    stateToConfig(
+      studioReducer(defaults, { type: "patch", patch: { dotfilesSource: "host:~/.dotfiles" } }),
+    ),
+  ) ?? "";
+  if (!toml.includes("[dotfiles]") || !toml.includes('source = "host:~/.dotfiles"')) {
+    console.error(`✗ dotfiles-blank-target: expected a [dotfiles] table with source:\n${toml}`);
+    process.exit(1);
+  }
+  if (toml.includes("target =")) {
+    console.error(`✗ dotfiles-blank-target: blank target must be omitted:\n${toml}`);
+    process.exit(1);
+  }
+  console.log("✓ dotfiles-blank-target: blank target omitted for the engine default");
 }
 
 // Clipboard access: engine-served tokens, canonical TOML spellings, and

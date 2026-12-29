@@ -83,6 +83,12 @@ The named features in the table above are thin wrappers over that
 helper, not separate escape-spelling paths, and unknown codes are not
 dropped from `PODBOX_TERMINAL_OSC`.
 
+Prompt variables are the one exception to ST: bash's `PS1` and `PS0`
+marks terminate with BEL (`_podbox_osc_bel`, still through the same
+helper and sanitizer), because ST's trailing backslash would be consumed
+by bash's prompt expansion and escape the next character of the prompt
+or a user `PS0`.
+
 ### Notify fallback
 
 With `"notify-fallback"` enabled, a container `notify-send` that cannot
