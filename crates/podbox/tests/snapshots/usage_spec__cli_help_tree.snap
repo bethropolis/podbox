@@ -3,7 +3,7 @@ source: crates/podbox/tests/usage_spec.rs
 expression: "test::help_tree(Cli::spec(), Page::Long)"
 ---
 === podbox ===
-podbox 0.10.0
+podbox 0.11.0
 Podman-native container environment manager
 
 Usage: podbox [FLAGS] <SUBCOMMAND>
